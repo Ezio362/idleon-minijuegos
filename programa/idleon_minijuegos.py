@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-13"
+PROGRAMA_VERSION = "2026.12.17-14"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -53,6 +53,17 @@ _diag_lock = threading.Lock()  # un diagnóstico a la vez: no pisar el temporal
 _log_fh = open(LOG_PATH, "a", encoding="utf-8", buffering=1)  # line-buffered
 
 _salida_lineas = []          # últimas líneas para la ventana
+# Jose 2026-12-17: «el diagnóstico tiene que ayudarte a hacer que
+# el programa quede totalmente funcional». Eventos estructurados
+# con hora (no solo texto de log): estados, tiros, cooldowns,
+# minería, envío WhatsApp paso a paso, loop y aprendizaje.
+_EVENTOS_DIAG = []
+_EVENTOS_DIAG_CLAVES = (
+    "ESTADO", "DECISION", "RESULTADO", "APRENDIZAJE", "SIN_CLIC",
+    "LOOP", "RECUPERACION", "PARADA", "SIN_AVANCE", "COOLDOWN",
+    "BANNER", "MINERIA", "CTRL", "AVISO", "DESARROLLO", "VENTANA",
+    "FOCO", "ITEM", "DIALOGO", "GAME_OVER", "OBJETIVO", "ERROR",
+    "INICIO", "CAPTURA", "DIAGNOSTICO", "ACTUALIZ", "SONDA")
 _salida_oyentes = []         # callbacks de la ventana (output)
 
 def _a_salida(linea):
@@ -73,6 +84,13 @@ def log(evento, **datos):
             v = f"{v:.2f}"
         partes.append(f"{k}={v}")
     linea = f"{ts} [{evento}]" + (" " + " ".join(partes) if partes else "") + "\n"
+    if evento.startswith(_EVENTOS_DIAG_CLAVES):
+        _EVENTOS_DIAG.append({
+            "hora": ts, "evento": evento,
+            "datos": {k: (round(v, 2) if isinstance(v, float)
+                          else str(v)[:400])
+                      for k, v in datos.items()}})
+        del _EVENTOS_DIAG[:-600]
     with _log_lock:
         try:
             _log_fh.write(linea)
@@ -109,6 +127,16 @@ LIMITE_SIN_AVANCE_S = 90.0
 LOOP_VENTANA_S = 300.0
 LOOP_SECUENCIA_REPETICIONES = 3
 LOOP_ACCION_REPETICIONES = 5
+# diag-9c03: jugando<->aprendiendo en canastas sin clicar; cada
+# deteccion intentaba una recuperacion que BORRABA el historial y
+# regalaba otros 90 s, asi el loop duro 4:22 y Jose a los 3:30
+# seguia sin envio (0 datos nuevos y minimo 5 min recopilando).
+# Ahora la recuperacion da una gracia corta, no borra la evidencia
+# y el episodio de atasco tiene tope: pasado eso, parada + envio
+# inmediato aunque no haya datos nuevos ni 5 min.
+RECUPERACION_GRACIA_S = 25.0
+RECUPERACION_MAX_EPISODIO = 3
+ATASCO_EPISODIO_MAX_S = 120.0
 
 # Cooldown por actividad: solo bloquea la actividad que el banner real
 # nombró/confirmó en ESTA sesión (o la que se intentó y el juego
@@ -684,7 +712,7 @@ def _correccion_rapida(control_disparo, error, historial,
     """Nuevo objetivo de un salto proporcional al error observado.
 
     control_disparo = valor REAL con el que se disparó (ángulo del
-    brazo / dy predicha), no el objetivo: corregir desde el objetivo
+    dardo / dy predicha), no el objetivo: corregir desde el objetivo
     arrastra el error de puntería del clic. La pendiente
     error/control se estima por secante con el tiro anterior del
     historial [[control, error], ...] si es plausible; si no, la de
@@ -742,10 +770,10 @@ def _parsear_banner_ocr(texto):
 
 # Pantalla inicial de dardos: el clic ES un lanzamiento; si no pega en
 # el tablero la partida no empieza. Mecánica según Jose (2026-12-17):
-# «no se trata de dar click en el color, el brazo sube y baja y es
+# «no se trata de dar click en el color, el dardo sube y baja y es
 # como apuntas, al dar click se dispara a la altura que vaya el
 # dardo». El clic puede ser en cualquier parte de la ventana: lo que
-# importa es el MOMENTO según el ángulo del brazo. Nada de probar
+# importa es el MOMENTO según el ángulo del dardo. Nada de probar
 # puntos de clic: un solo punto seguro y disparar cuando el ángulo
 # detectado llega al objetivo aprendido.
 # Evidencia diag-0227 (16 lanzamientos, texto nunca desapareció): el
@@ -753,11 +781,11 @@ def _parsear_banner_ocr(texto):
 # pero disparando a ángulo detectado ~-20° el dardo ya va ~160 px
 # por debajo de la línea predicha a mitad de vuelo (cola en ~(660,388)
 # en 960x573) y cae bajo el tablero. La caída real es mucho mayor que
-# el drop_px del modelo: hay que disparar con el brazo más arriba
-# (ángulo detectado más negativo; el brazo llega a ~-29°) y aprender
+# el drop_px del modelo: hay que disparar con el dardo más arriba
+# (ángulo del dardo más negativo; oscila entre ~-18° y ~-58°) y aprender
 # el ángulo objetivo observando dónde cruza el dardo el tablero.
 INICIO_DARDOS_MAX_LANZAMIENTOS = 8  # con observación y ajuste, no a ciegas
-DARTS_ANGULO_OBJETIVO_INICIAL = -26.0  # grados detectados, ver arriba
+DARTS_ANGULO_OBJETIVO_INICIAL = -45.0  # grados detectados, ver arriba
 SIN_CLIC_AVISO_S = 6.0  # diag-0311: 45 s sin disparar es demasiado
 
 DEFAULTS = {
@@ -807,7 +835,7 @@ def load_cfg():
         except Exception:
             pass
     # Concepto viejo (ronda de puntos de clic): el punto no importa,
-    # importa el ángulo del brazo. Fuera de calibracion.json.
+    # importa el ángulo del dardo. Fuera de calibracion.json.
     cfg.pop("darts_inicio_clic", None)
     # diag-0223/0236: hoops_target_dy quedó contaminado en 45 por
     # falsos «paso» del icono de recompensa; el aprendizaje topa a
@@ -827,7 +855,7 @@ def load_cfg():
         if cfg["hoops_target_dy"] >= 29.9:
             cfg["hoops_target_dy"] = 0.0
     # diag-0311: el ángulo objetivo quedó en -31.75°, inalcanzable en
-    # partida (el brazo llega a -24.6° ahí; -30.75° era de la
+    # partida (el dardo llega a -24.6° ahí; -30.75° era de la
     # pantalla inicial, con el personaje en otro sitio). La
     # corrección vieja usaba el modelo geométrico (~9 px/grado)
     # cuando la sensibilidad real medida es ~39 px/grado: a -26°
@@ -840,6 +868,18 @@ def load_cfg():
         v = cfg.get("darts_angulo_objetivo")
         if v is not None and float(v) < -27.0:
             cfg["darts_angulo_objetivo"] = -23.5
+    # Jose 2026-12-17: es el DARDO el que sube y baja, no el brazo.
+    # El ángulo ahora se mide directo del dardo (cola amarilla + eje,
+    # rango visto -18..-58°); el objetivo e historial guardados eran
+    # del proxy de píxeles blancos del cuerpo y ya no sirven en esta
+    # escala: se reinician una vez y el aprendizaje los reencuentra.
+    if not cfg.get("darts_objetivo_v3"):
+        cfg["darts_objetivo_v3"] = True
+        cfg["darts_angulo_objetivo"] = None
+        cfg["darts_hand"] = None
+        hist = cfg.get("aprendizaje_hist")
+        if isinstance(hist, dict):
+            hist["darts"] = []
     hacer = cfg.get("hacer")
     if not isinstance(hacer, dict):
         hacer = {}
@@ -904,9 +944,15 @@ def detect_red(frame, near=None, origin=(0, 0), esc=1.0, full=None):
         cands.sort(key=lambda c: -c["area"])
     return cands[0]
 
-def detect_arm_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
-    """Ángulo del brazo/dardo: PCA de píxeles blancos cerca de la mano (frame = ROI
-    alrededor de la mano). Devuelve (ángulo_rad, mano_xy en pantalla) o None."""
+def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
+    """Ángulo del DARDO que sube y baja en la mano (Jose 2026-12-17:
+    es el dardo el que oscila, el dardo del personaje está quieto).
+    Localiza la cola amarilla del dardo cerca de la mano y mide la
+    dirección de su eje (píxeles grises/blancos del vástago) con un
+    barrido de rayos desde la cola. Devuelve (ángulo_rad, cola_xy
+    en pantalla) o None. El detector anterior medía píxeles blancos
+    del cuerpo/dardo cerca de la mano: un proxy indirecto cuyo
+    objetivo aprendido (-28°) quedaba inalcanzable en partida."""
     h, w = frame.shape[:2]
     W, H = full or (int(w / esc), int(h / esc))
     ox, oy = origin
@@ -921,40 +967,53 @@ def detect_arm_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
         return None
     crop = frame[y0:y1, x0:x1]
     hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
-    white = cv2.inRange(hsv, np.array([0, 0, 232]), np.array([180, 45, 255]))
-    comps = _components(white)  # locales, solo para elegir el componente grande
-    if comps:
-        big = max(comps, key=lambda c: c["area"])
-        n, lab = cv2.connectedComponents(white, 8)
-        lbl = lab[int(big["cy"]), int(big["cx"])]
-        white = np.where(lab == lbl, 255, 0).astype(np.uint8)
-    ys, xs = np.where(white > 0)
-    if len(xs) < 60 * esc ** 2:
+    yellow = cv2.inRange(hsv, np.array([18, 120, 140]),
+                         np.array([38, 255, 255]))
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(yellow, 8)
+    cands = []
+    for i in range(1, n):
+        area, bw, bh = stats[i][4], stats[i][2], stats[i][3]
+        if area < 20 * esc ** 2 or bw > 45 * esc or bh > 45 * esc:
+            continue
+        cx, cy = cents[i][0] + x0, cents[i][1] + y0
+        dist = math.hypot(cx - hx, cy - hy)
+        # La cola en la mano queda cerca de la pista; un dardo ya en
+        # vuelo (cola lejos) no es el dardo que oscila.
+        if dist <= max(58.0, W * 0.06) * esc:
+            cands.append((dist, cx, cy))
+    if not cands:
         return None
-    right = xs > (x1 - x0) * 0.45
-    if right.sum() < 20 * esc ** 2:
+    cands.sort()
+    tx, ty = cands[0][1], cands[0][2]
+    lx, ly = tx - x0, ty - y0
+    # Vástago del dardo: gris/blanco de baja saturación. Las franjas
+    # beige del fondo tienen más saturación y no cuentan.
+    shaft = ((hsv[:, :, 1] < 55) & (hsv[:, :, 2] > 90)).astype(np.float32)
+    scores = []
+    for adeg in np.arange(-78.0, 18.0, 0.5):
+        a = math.radians(float(adeg))
+        ssum, cnt = 0.0, 0
+        d = 14.0 * esc
+        while d <= 68.0 * esc:
+            x = int(round(lx + d * math.cos(a)))
+            y = int(round(ly + d * math.sin(a)))
+            if 0 <= x < crop.shape[1] and 0 <= y < crop.shape[0]:
+                ssum += shaft[max(0, y - 1):y + 2,
+                              max(0, x - 1):x + 2].max()
+                cnt += 1
+            d += 2.0 * esc
+        scores.append((float(adeg), ssum / cnt if cnt else 0.0))
+    best_deg, best_score = max(scores, key=lambda t: t[1])
+    if best_score < 0.45:
         return None
-    tip_x = xs[right].max()
-    tip_ys = ys[right][xs[right] >= tip_x - 3]
-    tip = np.array([ox + (tip_x + x0) / esc, oy + (tip_ys.mean() + y0) / esc], float)
-    left = xs < (x1 - x0) * 0.45
-    if left.sum() < 20 * esc ** 2:
-        return None
-    shoulder = np.array([ox + (xs[left].mean() + x0) / esc,
-                         oy + (ys.min() + (ys.max() - ys.min()) * 0.38 + y0) / esc], float)
-    yellow = cv2.inRange(hsv, np.array([18, 120, 140]), np.array([38, 255, 255]))
-    yc = [c for c in _components(yellow, (ox + x0 / esc, oy + y0 / esc), esc)
-          if c["area"] >= 8]
-    end = tip
-    for c in yc:
-        p = np.array([c["cx"], c["cy"]])
-        if p[0] > tip[0] + 5 and abs(p[1] - tip[1]) < R / esc * 0.7:
-            end = p
-            break
-    dx, dy = end - shoulder
-    if dx < 15:
-        return None
-    return math.atan2(dy, dx), (float(end[0]), float(end[1]))
+    # Refinar con el centroide de los ángulos cercanos al pico.
+    cerca = [(d, sc) for d, sc in scores
+             if abs(d - best_deg) <= 3.0 and sc >= best_score - 0.15]
+    peso = sum(sc for _, sc in cerca)
+    if peso > 0:
+        best_deg = sum(d * sc for d, sc in cerca) / peso
+    tail = (float(ox + tx / esc), float(oy + ty / esc))
+    return math.radians(best_deg), tail
 
 def detect_platform(frame, near=None, origin=(0, 0), esc=1.0, full=None):
     """Plataforma amarilla/dorada a la izquierda (Hoops). y=borde superior."""
@@ -1076,7 +1135,7 @@ def detect_texto_inicio(frame, origin=(0, 0), esc=1.0, full=None):
     """Texto blanco «Hit the board to start the game!» centro-arriba de
     la pantalla inicial de dardos (captura real 960x573: ~1250 px
     blancos y 44 componentes-letra en la zona x 25-72%, y 12-23%;
-    en minería esa zona da 30 px / 7 comp). El brazo OSCILA también
+    en minería esa zona da 30 px / 7 comp). El dardo OSCILA también
     en pantalla inicial (ángulo -29..-18° en el log de Jose, impacto
     siempre 150-292 px arriba del rojo): sin este texto el programa
     «aprendía» y pasaba a jugando sin que la partida empezara.
@@ -2241,7 +2300,7 @@ class App:
         self.prev = None  # (t, valor) para velocidad
         # estadísticas de la sesión (para el resumen del log)
         self.stats = {"frames": 0, "frames_darts": 0, "frames_hoops": 0,
-                      "det_red": 0, "det_arm": 0, "det_platform": 0, "det_rim": 0,
+                      "det_red": 0, "det_dardo": 0, "det_platform": 0, "det_rim": 0,
                       "clicks": 0, "test_clicks": 0, "active_s": 0.0}
         self._active_since = None
         self._last_periodic = 0.0
@@ -2359,6 +2418,13 @@ class App:
         self._loop_hist = []        # [{t, tipo, nombre, destino, estado}]
         self._loop_disparado = False
         self._loop_info = None
+        self._tiros_diag = []       # cada tiro: control/objetivo/resultado
+        self._sin_clic_historial = []
+        self._loop_detecciones = 0
+        self._loop_suprimir_hasta = 0
+        self._atasco_desde = None
+        self._avance_episodio = set()
+        self._aprendizaje_episodio = set()
         self._tiro_pendiente = None   # tiro esperando resultado observable
         self._sonda = {}
         # Admin: no se pide por defecto. Solo una vez si el juego
@@ -2387,7 +2453,7 @@ class App:
         self._inicio_sin_disparo = 0  # clics sin dardo visible en vuelo
         self._inicio_bloqueo_hasta = 0.0  # no retomar al instante tras no arrancar
         self._angulo_min_obs = None  # ángulo más arriba visto (objetivo alcanzable)
-        self._angulo_fase = None     # inicio/jugando: el rango del brazo cambia
+        self._angulo_fase = None     # inicio/jugando: el rango del dardo cambia
         self._angulo_fase_desde = 0.0
         self._angulos_recientes = []  # (t, grados) ventana corta
         # Objetivo aprendido en esta sesión aún sin evidencia de
@@ -2482,7 +2548,7 @@ class App:
         log("RESUMEN", motivo=motivo, activo_s=f"{activo:.1f}", frames=s["frames"],
             frames_dardos=s["frames_darts"], frames_canastas=s["frames_hoops"],
             det_rojo=f"{s['det_red']}/{s['frames_darts']} ({pct(s['det_red'], s['frames_darts'])})",
-            det_brazo=f"{s['det_arm']}/{s['frames_darts']} ({pct(s['det_arm'], s['frames_darts'])})",
+            det_dardo=f"{s['det_dardo']}/{s['frames_darts']} ({pct(s['det_dardo'], s['frames_darts'])})",
             det_plataforma=f"{s['det_platform']}/{s['frames_hoops']} ({pct(s['det_platform'], s['frames_hoops'])})",
             det_aro=f"{s['det_rim']}/{s['frames_hoops']} ({pct(s['det_rim'], s['frames_hoops'])})",
             clics=s["clicks"], clics_prueba_habria_dado=s["test_clicks"],
@@ -2523,13 +2589,16 @@ class App:
         barra = ttk.Scrollbar(self.root, orient="vertical",
                               command=lienzo.yview)
         lienzo.configure(yscrollcommand=barra.set)
-        barra.pack(side="right", fill="y")
+        # Jose: sin barra de scroll si todo cabe; la barra solo
+        # aparece si de verdad no cabe en la pantalla.
+        self._barra_ventana = barra
         lienzo.pack(side="left", fill="both", expand=True)
         f = ttk.Frame(lienzo, padding=14)
         ventana_id = lienzo.create_window((0, 0), window=f, anchor="nw")
         def _al_redimensionar(evento):
             lienzo.itemconfigure(ventana_id, width=evento.width)
             lienzo.configure(scrollregion=lienzo.bbox("all"))
+            self._ajustar_barra_ventana()
             ancho_texto = max(300, evento.width - 50)
             for etiqueta in getattr(self, "_etiquetas_wrap", []):
                 try:
@@ -2626,6 +2695,13 @@ class App:
         self.btn_actualizar = ttk.Button(
             btns, text="⬆ Actualizar", command=self._actualizar_manual)
         self.btn_actualizar.pack(side="left", padx=2)
+        # Jose 2026-12-17: botón para probar el envío del
+        # diagnóstico por la misma vía WhatsApp, sin esperar
+        # recopilación ni datos nuevos.
+        self.btn_probar_envio = ttk.Button(
+            btns, text="✉ Probar envío a Natalia",
+            command=self._probar_envio)
+        self.btn_probar_envio.pack(side="left", padx=2)
         # Jose: si tiene algún error, que salga en el output del
         # programa. Últimas líneas del log, errores en rojo.
         out_f = ttk.LabelFrame(f, text="Salida (errores y avisos)",
@@ -2661,8 +2737,23 @@ class App:
         # Tamaño inicial: todo el contenido, sin pasarse de la
         # pantalla; el tamaño que Jose deje se guarda y se reusa.
         self.root.update_idletasks()
-        req_w = f.winfo_reqwidth() + barra.winfo_reqwidth() + 8
+        # diag-9c03: la ventana abría 420x340 cortada con scroll.
+        # El ancho requerido salía del lienzo ya estrecho
+        # (circular). Ancho mínimo real del contenido (etiquetas
+        # wrap 640 + padding) según escala, y alto medido a ese
+        # ancho; si el contenido crece después, _crecer_ventana.
+        try:
+            escala = float(self.root.tk.call("tk", "scaling")) / 1.3333
+        except Exception:
+            escala = 1.0
+        ancho_min = int(690 * max(1.0, escala))
+        lienzo.itemconfigure(ventana_id,
+                             width=max(ancho_min, f.winfo_reqwidth()))
+        self.root.update_idletasks()
+        req_w = max(ancho_min, f.winfo_reqwidth()) + 8
         req_h = f.winfo_reqheight() + 8
+        self._contenido_ventana = f
+        self._lienzo_id = ventana_id
         w, h = _tamano_ventana(
             req_w, req_h, self.root.winfo_screenwidth(),
             self.root.winfo_screenheight(),
@@ -2672,10 +2763,55 @@ class App:
         self._ventana_guardada = (w, h)
         self._ventana_guardar_despues = None
         self.root.bind("<Configure>", self._al_cambiar_tamano)
+        self.root.after(600, self._crecer_ventana_si_falta)
+        self._ajustar_barra_ventana()
         log("VENTANA", contenido="%dx%d" % (req_w, req_h),
             abierta="%dx%d" % (w, h),
             pantalla="%dx%d" % (self.root.winfo_screenwidth(),
                                 self.root.winfo_screenheight()))
+
+    def _ajustar_barra_ventana(self):
+        """Barra de scroll solo si el contenido no cabe."""
+        try:
+            f = self._contenido_ventana
+            alto_contenido = f.winfo_reqheight()
+            alto_visible = self._lienzo.winfo_height()
+            barra = self._barra_ventana
+            if alto_contenido > alto_visible + 4:
+                if not barra.winfo_ismapped():
+                    barra.pack(side="right", fill="y")
+            elif barra.winfo_ismapped():
+                barra.pack_forget()
+        except Exception:
+            pass
+
+    def _crecer_ventana_si_falta(self):
+        """Si el contenido creció (textos de estado/desarrollo)
+        y la ventana quedó corta, crecer hasta mostrarlo todo,
+        sin pasar del 96% de la pantalla. No pelea si Jose la
+        achicó a mano hace poco."""
+        try:
+            f = self._contenido_ventana
+            self.root.update_idletasks()
+            req_w = max(self.root.winfo_width(),
+                        f.winfo_reqwidth() + 8)
+            req_h = f.winfo_reqheight() + 8
+            w, h = self.root.winfo_width(), self.root.winfo_height()
+            if req_h <= h + 4 and req_w <= w + 4:
+                self._ajustar_barra_ventana()
+                return
+            nw, nh = _tamano_ventana(
+                req_w, req_h, self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight(), None)
+            if (nw, nh) != (w, h):
+                self._ventana_guardada = (nw, nh)
+                self.root.geometry("%dx%d" % (nw, nh))
+                log("VENTANA", nota="creció para mostrar todo",
+                    abierta="%dx%d" % (nw, nh),
+                    contenido="%dx%d" % (req_w, req_h))
+            self.root.after(400, self._ajustar_barra_ventana)
+        except Exception:
+            pass
 
     def _al_cambiar_tamano(self, evento):
         if evento.widget is not self.root:
@@ -2727,6 +2863,10 @@ class App:
             pass
         self._actualizar_check_diagnostico()
         self._actualizar_etiquetas()
+        self._revisiones_ventana = getattr(
+            self, "_revisiones_ventana", 0) + 1
+        if self._revisiones_ventana % 5 == 0:
+            self._crecer_ventana_si_falta()
         try:
             self.root.after(1000, self._revisar_check_diagnostico)
         except Exception:
@@ -2947,7 +3087,7 @@ class App:
     def _punto_clic_seguro(self, full):
         """Único punto de clic para disparar dardos. Según Jose el
         clic puede ser en cualquier parte de la ventana; lo que
-        importa es el momento según el ángulo del brazo. Punto a la
+        importa es el momento según el ángulo del dardo. Punto a la
         izquierda, lejos del HUD de arriba, del tablero a la derecha,
         del personaje al centro y del botón EXIT abajo a la derecha."""
         W, H = full
@@ -3059,7 +3199,7 @@ class App:
         now = time.time()
         if mode == "darts":
             self._health["tablero"] = (bool(det.get("red")), now)
-            self._health["brazo"] = (bool(det.get("arm")), now)
+            self._health["dardo"] = (bool(det.get("arm")), now)
         else:
             self._health["plataforma"] = (bool(det.get("platform")), now)
             self._health["aro"] = (bool(det.get("rim")), now)
@@ -3147,7 +3287,7 @@ class App:
                 "frames_canastas": s["frames_hoops"],
                 "deteccion_pct": {
                     "tablero_rojo": pct(s["det_red"], s["frames_darts"]),
-                    "brazo": pct(s["det_arm"], s["frames_darts"]),
+                    "dardo": pct(s["det_dardo"], s["frames_darts"]),
                     "plataforma": pct(s["det_platform"], s["frames_hoops"]),
                     "aro": pct(s["det_rim"], s["frames_hoops"])},
                 "clics": s["clicks"], "clics_prueba_habria_dado": s["test_clicks"],
@@ -3371,6 +3511,14 @@ class App:
                        "intentos": self.intentos, "sin_confirmar": self.sin_confirmar,
                        "ocr_windows": getattr(self, "_ocr_windows_estado", {}),
                        "admin": getattr(self, "_admin_info", {}),
+                       "eventos": list(_EVENTOS_DIAG),
+                       "tiros": getattr(self, "_tiros_diag", []),
+                       "sin_clic_historial": getattr(
+                           self, "_sin_clic_historial", []),
+                       "ventana_programa": {
+                           "guardada": self.cfg.get("ventana"),
+                           "actual": list(getattr(
+                               self, "_ventana_guardada", ()) or ())},
                        "cfg": self.cfg, "resumen": self._summary_dict(),
                        "python": sys.version.split()[0], "plataforma": platform.platform(),
                        "log": os.path.basename(LOG_PATH)}
@@ -3415,8 +3563,11 @@ class App:
                            f"Actualizado: {generado}.\n"
                            "Este archivo siempre se llama diagnostico-natalia.zip "
                            "y se sobrescribe en cada generación: trae lo último.\n"
-                           "Trae: log de la sesión, ajustes/calibración y resumen en JSON,\n"
-                           "y capturas anotadas (calibración y cada clic/clic de prueba).\n")
+                           "Trae: eventos con hora, cada tiro (ángulo/dy, objetivo,\n"
+                           "resultado, error), historial sin-clic, cooldowns, minería,\n"
+                           "pasos del envío WhatsApp, loop, aprendizaje/tablas, sonda\n"
+                           "de datos directos, log, ajustes/calibración y capturas\n"
+                           "anotadas por evento (solo duplicados fuera).\n")
                 # Solo capturas de ESTA sesión: las de corridas
                 # anteriores confundían (diag-unico traía canastas
                 # viejas en una corrida solo de dardos).
@@ -3448,8 +3599,9 @@ class App:
                         continue
                     gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
                     h = _hash_perceptual(gris)
-                    if any(int((h != otro).sum()) <= 6
-                           for otro in hashes):
+                    if not es_fallo and any(
+                            int((h != otro).sum()) <= 6
+                            for otro in hashes):
                         descartado["capturas_casi_identicas"] = \
                             descartado.get(
                                 "capturas_casi_identicas", 0) + 1
@@ -3457,7 +3609,7 @@ class App:
                     hashes.append(h)
                     por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
                     elegidas.append((cap, img))
-                    if len(elegidas) >= 14:
+                    if len(elegidas) >= 24:
                         break
                 descartado["capturas_incluidas"] = len(elegidas)
                 for cap, img in reversed(elegidas):
@@ -3962,7 +4114,32 @@ class App:
                         "el archivo igual" % e)
             return None
 
-    def _dev_enviar(self, motivo, cal, parada=None):
+    def _probar_envio(self):
+        """Botón «Probar envío a Natalia»: manda el diagnóstico +
+        captura por la MISMA vía WhatsApp (ventana Chrome ya
+        abierta), con verificación; el paso del fallo queda en
+        Salida. No espera recopilación ni datos nuevos y no
+        cambia checkboxes ni pasa a solo-minar."""
+        if getattr(self, "_dev_enviando", False):
+            self._set_status("Ya hay un envío en curso; espera a "
+                             "que termine.")
+            return
+        dev = self._dev_cfg()
+        if not (dev.get("chat_whatsapp") or "").strip():
+            log("ERROR", contexto="probar_envio",
+                detalle="escribe el nombre del chat de WhatsApp "
+                        "en la ventana para poder probar")
+            self._set_status("Escribe el nombre del chat de "
+                             "WhatsApp y vuelve a dar al botón.")
+            return
+        log("DESARROLLO_PRUEBA_ENVIO",
+            nota="Jose dio al botón Probar envío a Natalia")
+        threading.Thread(
+            target=self._dev_enviar,
+            args=("prueba_boton", {}),
+            kwargs={"prueba": True}, daemon=True).start()
+
+    def _dev_enviar(self, motivo, cal, parada=None, prueba=False):
         """Manda el diagnóstico por WhatsApp Web desde esta PC.
         Solo se da por mandado si se verifica en el chat; si
         falla, sigue minando/corriendo y reintenta con espera."""
@@ -4007,6 +4184,7 @@ class App:
                 _whatsapp.enviar_diagnostico_whatsapp(
                     EXE_DIR, nombre_chat, ruta,
                     "diagnóstico IdleOn v" + PROGRAMA_VERSION
+                    + (" — prueba de envío (botón)" if prueba else "")
                     + ((" — me detuve: " + parada["detalle"])
                        if parada else ""),
                     registro=_reg, captura_ruta=captura,
@@ -4034,6 +4212,10 @@ class App:
             del intentos[:-20]
             self._persistir()
             if resultado != "ok":
+                log("ERROR", contexto="envio_whatsapp",
+                    resultado=resultado, detalle=detalle,
+                    nota="paso del fallo arriba en DESARROLLO_"
+                         "WHATSAPP_VIA; no se contó como mandado")
                 if parada:
                     parada["intentos_envio"] = parada.get(
                         "intentos_envio", 0) + 1
@@ -4047,7 +4229,15 @@ class App:
             log("DESARROLLO_ENVIO_WHATSAPP",
                 resultado=resultado, detalle=detalle,
                 motivo=motivo)
-            if resultado == "ok":
+            if resultado == "ok" and prueba:
+                self._dev_estado = (
+                    "Prueba de envío OK: el diagnóstico y la "
+                    "captura llegaron al chat «%s»." % nombre_chat)
+                self._dev_fallos = 0
+                if self.running:
+                    self._traer_idleon_al_frente(
+                        "tras la prueba de envío")
+            elif resultado == "ok":
                 if parada:
                     self._parada_enviada_id = parada["id"]
                 dev["ultimo_envio_t"] = time.time()
@@ -4072,6 +4262,11 @@ class App:
                         "solo mino mientras Natalia sube la "
                         "versión nueva.")
                     self._dev_solo_minar()
+            elif prueba:
+                self._dev_estado = (
+                    "Prueba de envío FALLÓ (%s): %s — el paso "
+                    "exacto quedó en la Salida."
+                    % (resultado, detalle))
             elif resultado == "chrome_abierto":
                 self._dev_estado = (
                     "Tu Chrome ya está abierto con WhatsApp: "
@@ -4389,6 +4584,12 @@ class App:
         self._loop_hist = []
         self._loop_disparado = False
         self._loop_info = None
+        self._loop_detecciones = 0
+        self._loop_suprimir_hasta = 0
+        self._atasco_desde = None
+        self._avance_episodio = set()
+        self._aprendizaje_episodio = set()
+        self._recuperaciones = []
         log("PROGRESO_REINICIO", avance=tipo, limite_s=LIMITE_SIN_AVANCE_S)
 
     # ---------- detector de loop: secuencia/acción repetida sin hito ----------
@@ -4399,9 +4600,16 @@ class App:
     def _hito_loop(self, tipo):
         """Hito real: reinicia el historial de loop. Tiros repetidos con
         resultado y cambios de actividad tras cooldown nunca disparan."""
-        if tipo.startswith(self._HITOS_LOOP) and self._loop_hist:
+        if tipo.startswith(self._HITOS_LOOP):
+            if self._loop_hist:
+                log("LOOP_HISTORIAL_REINICIO", hito=tipo)
             self._loop_hist = []
-            log("LOOP_HISTORIAL_REINICIO", hito=tipo)
+            self._loop_detecciones = 0
+            self._loop_suprimir_hasta = 0
+            self._atasco_desde = None
+            self._avance_episodio = set()
+            self._aprendizaje_episodio = set()
+            self._recuperaciones = []
 
     @staticmethod
     def _token_loop(entrada, con_destino=False):
@@ -4432,9 +4640,28 @@ class App:
                             "repeticiones": len(indices),
                             "desde": hist[indices[0]]["t"],
                             "hasta": hist[indices[-1]]["t"]}
-        # (a)/(c) secuencia de 2-4 repetida 3+ veces (L=2 es alternancia)
-        for largo in (2, 3, 4):
-            total = largo * LOOP_SECUENCIA_REPETICIONES
+        # (d) mismo estado entrando una y otra vez sin hito entre
+        # medias (ciclo largo o con ruido que la secuencia exacta
+        # no caza): 6 entradas al mismo estado en la ventana.
+        conteos_estado = {}
+        for e in hist:
+            if e["tipo"] == "estado":
+                conteos_estado[e["nombre"]] = \
+                    conteos_estado.get(e["nombre"], 0) + 1
+        for nombre, veces in conteos_estado.items():
+            if veces >= 6 and nombre not in ("jugando", "cooldown"):
+                entradas = [e for e in hist if e["tipo"] == "estado"
+                            and e["nombre"] == nombre]
+                return {"tipo_deteccion": "estado_repetido",
+                        "secuencia": ["estado:" + nombre],
+                        "repeticiones": veces,
+                        "desde": entradas[0]["t"],
+                        "hasta": entradas[-1]["t"]}
+        # (a)/(c) secuencia de 2-6 repetida (L=2 es alternancia;
+        # ciclos largos de 5-6 bastan 2 vueltas sin hito)
+        for largo in (2, 3, 4, 5, 6):
+            reps = LOOP_SECUENCIA_REPETICIONES if largo <= 4 else 2
+            total = largo * reps
             if len(tokens) < total:
                 continue
             cola = tokens[-total:]
@@ -4446,7 +4673,7 @@ class App:
                 return {"tipo_deteccion": ("alternancia" if largo == 2
                                            else "secuencia"),
                         "secuencia": bloque,
-                        "repeticiones": LOOP_SECUENCIA_REPETICIONES,
+                        "repeticiones": reps,
                         "desde": hist[-total]["t"],
                         "hasta": hist[-1]["t"]}
         return None
@@ -4464,8 +4691,19 @@ class App:
             "t": ahora, "tipo": tipo, "nombre": nombre,
             "destino": [int(destino[0]), int(destino[1])] if destino else None,
             "estado": self.estado})
+        if len(self._loop_hist) < getattr(
+                self, "_loop_suprimir_hasta", 0):
+            return False  # gracia tras recuperar: juntar evidencia nueva
         deteccion = self._detectar_loop()
         if deteccion:
+            self._loop_detecciones = getattr(
+                self, "_loop_detecciones", 0) + 1
+            log("LOOP_DETECCION_EPISODIO",
+                deteccion=self._loop_detecciones,
+                tipo_deteccion=deteccion["tipo_deteccion"],
+                secuencia=deteccion["secuencia"],
+                nota="si la recuperacion no lo saca, la siguiente "
+                     "deteccion para y manda el diagnostico")
             if self._intentar_recuperacion(
                     "loop sin hitos ni aprendizaje"):
                 return True   # abortar el clic, seguir vivo
@@ -4550,6 +4788,20 @@ class App:
             return False
         if tipo == self._ultimo_avance and ahora - self._ultimo_avance_t < 2.0:
             return False  # mismo avance reportado dos veces seguidas
+        # diag-9c03 clase completa: un avance forzado repetido sin
+        # hito entre medias (partida terminada que no sale, minijuego
+        # visible que se retoma y se pierde...) no reinicia el
+        # watchdog cada vuelta; solo la primera vez del episodio.
+        clave_avance = re.sub(r"\d+", "#", tipo)
+        if forzar and clave_avance in getattr(
+                self, "_avance_episodio", set()):
+            log("AVANCE_REPETIDO_SIN_REINICIO", avance=tipo,
+                nota="ya conto en este episodio sin hito nuevo")
+            return False
+        if forzar:
+            if not hasattr(self, "_avance_episodio"):
+                self._avance_episodio = set()
+            self._avance_episodio.add(clave_avance)
         self._ultimo_avance_t = ahora
         self._ultimo_avance = tipo
         self._avance_nivel = 0 if reiniciar_nivel else max(self._avance_nivel, nivel)
@@ -4569,11 +4821,26 @@ class App:
         el conteo sin avance y el historial de loop, y la
         ventana dice en simple que esta aprendiendo."""
         ahora = time.time()
+        # Aprendizaje repetido del mismo tipo (ore tras ore, aviso
+        # tras aviso) no es informacion nueva: no borra el historial
+        # de loop ni las recuperaciones ni cuenta como dato nuevo.
+        clave_apr = re.sub(r"\d+", "#", tipo)
+        if not hasattr(self, "_aprendizaje_episodio"):
+            self._aprendizaje_episodio = set()
+        repetido = clave_apr in self._aprendizaje_episodio
+        self._aprendizaje_episodio.add(clave_apr)
         self._ultimo_aprendizaje = tipo
         self._ultimo_aprendizaje_t = ahora
+        if repetido:
+            log("APRENDIZAJE_REPETIDO", tipo=tipo,
+                nota="mismo tipo ya aprendido en este episodio: "
+                     "no reinicia watchdogs ni cuenta dato nuevo")
+            return
         self._aprendizaje_total = getattr(
             self, "_aprendizaje_total", 0) + 1
         self._recuperaciones = []
+        self._atasco_desde = None
+        self._loop_detecciones = 0
         if getattr(self, "running", False):
             self._ultimo_avance_t = ahora
             self._ultimo_avance = "aprendizaje: " + tipo
@@ -4600,6 +4867,18 @@ class App:
         intentos = getattr(self, "_recuperaciones", None)
         if intentos is None:
             intentos = self._recuperaciones = []
+        ahora_rec = time.time()
+        if getattr(self, "_atasco_desde", None) is None:
+            self._atasco_desde = ahora_rec
+        if (len(intentos) >= RECUPERACION_MAX_EPISODIO
+                or ahora_rec - self._atasco_desde
+                >= ATASCO_EPISODIO_MAX_S):
+            log("RECUPERACION_AGOTADA", intentos=intentos,
+                atasco_s=round(ahora_rec - self._atasco_desde, 1),
+                nota="episodio de atasco sin hito ni aprendizaje "
+                     "nuevo: paro y mando el diagnostico ya, sin "
+                     "esperar datos nuevos ni 5 min")
+            return False
         estrategias = []
         if self.estado in ("buscando_item", "aviso", "error",
                            "aprendiendo"):
@@ -4647,11 +4926,19 @@ class App:
                 self._mineria_activa = False
             self._set_estado("aprendiendo",
                              "recuperacion: " + estrategia)
-            self._ultimo_avance_t = time.time()
+            # Gracia corta, no otros 90 s (diag-9c03: 4 estrategias
+            # x 90 s = loop de 4 min sin envio). El historial de
+            # loop NO se borra: se suprime la deteccion unas
+            # entradas para juntar evidencia nueva y, si el patron
+            # sigue, la siguiente deteccion para y manda.
+            self._ultimo_avance_t = (time.time()
+                                     - LIMITE_SIN_AVANCE_S
+                                     + RECUPERACION_GRACIA_S)
             self._ultimo_avance = "recuperacion: " + estrategia
             self._pausa_progreso_acumulada = 0.0
             self._pausa_progreso_desde = None
-            self._loop_hist = []
+            self._loop_suprimir_hasta = len(
+                getattr(self, "_loop_hist", [])) + 4
             return True
         return False
 
@@ -4665,6 +4952,26 @@ class App:
                                "mandando el diagnóstico por WhatsApp"))
         if not any(self._hacer().values()):
             return (ahora + 3600.0, "ningún checkbox marcado")
+        if self.estado == "cooldown" and self._debe_minar(ahora) \
+                and self._actividades_permitidas() and all(
+                    self._cd_bloquea(m, ahora)
+                    for m in self._actividades_permitidas()):
+            # Minando en cooldown: la espera legitima topa al
+            # vencimiento del cooldown + 15 s; si el temporizador
+            # se rearma, no pausa el watchdog para siempre.
+            tope_mina = min(
+                self.cooldown_hasta[m]
+                for m in self._actividades_permitidas()) + 15.0
+            if getattr(self, "_cooldown_desde", 0):
+                # Banner falso que rearma: manda lo anunciado al
+                # entrar, no el vencimiento inventado.
+                tope_mina = min(
+                    tope_mina,
+                    self._cooldown_desde
+                    + self._cooldown_falta_inicial + 15.0)
+            if ahora <= tope_mina:
+                candidatos.append((tope_mina,
+                                   "minando en cooldown confirmado"))
         if self.estado == "cooldown" and self._debe_minar(ahora) \
                 and not self._actividades_permitidas():
             # Solo minar: minar continuo es el avance esperado.
@@ -7376,7 +7683,7 @@ try {
         """Qué minijuego se ve en la ventana (frame reducido, coordenadas
         locales). Geometría estricta anti-falso-positivo: plataforma a la
         izquierda y no gigante, aro a la derecha; tablero rojo alto a la
-        derecha con brazo visible. El movimiento temporal lo exige
+        derecha con dardo visible. El movimiento temporal lo exige
         _aprender. Devuelve (modo, det)."""
         W, H = full
         plat = detect_platform(frame_half, None, (0, 0), 0.5, full)
@@ -7398,10 +7705,10 @@ try {
             # segmentos al borde derecho es inconfundible. El personaje
             # va a la izquierda en pantalla completa pero AL CENTRO en
             # ventana chica (captura real 960x573): probar varias
-            # posiciones de mano. Sin brazo/oscilación todavía puede
+            # posiciones de mano. Sin dardo/oscilación todavía puede
             # ser la pantalla inicial («Hit the board to start»): eso
-            # lo decide _aprender observando si el brazo se mueve.
-            arm = self._detectar_brazo(frame_half, full)
+            # lo decide _aprender observando si el dardo se mueve.
+            arm = self._detectar_dardo(frame_half, full)
             texto = detect_texto_inicio(frame_half, (0, 0), 0.5, full)
             go = detect_game_over(frame_half, (0, 0), 0.5, full)
             return "darts", {"red": tablero["red"], "arm": arm,
@@ -7411,17 +7718,17 @@ try {
                                  texto is not None and not go}
         if red is not None and red["cx"] >= W * 0.70 \
                 and H * 0.15 <= red["cy"] <= H * 0.85 and red["h"] >= H * 0.03:
-            arm = self._detectar_brazo(frame_half, full)
+            arm = self._detectar_dardo(frame_half, full)
             if arm is not None:
                 return "darts", {"red": red, "arm": arm,
                                  "game_over": detect_game_over(
                                      frame_half, (0, 0), 0.5, full)}
             return None, {"platform": plat, "rim": rim, "red": red,
-                          "rechazo_geometria": "darts_sin_brazo"}
+                          "rechazo_geometria": "darts_sin_dardo"}
         return None, {"platform": plat, "rim": rim, "red": red}
 
-    def _detectar_brazo(self, frame_half, full):
-        """Brazo/dardo probando la mano aprendida y las geometrías
+    def _detectar_dardo(self, frame_half, full):
+        """Dardo/dardo probando la mano aprendida y las geometrías
         conocidas: izquierda (pantalla completa) y centro (ventana
         chica, personaje en x~0.42W según captura real)."""
         W, H = full
@@ -7431,13 +7738,13 @@ try {
             pistas.append(mano)
         # En partida el personaje está más a la izquierda que en la
         # pantalla inicial (diag-unico: mano ~x0.38W,y0.58H; con las
-        # pistas viejas el brazo se detectó 19/487 frames y nunca
+        # pistas viejas el dardo se detectó 19/487 frames y nunca
         # disparó en partida).
         pistas += [[W * fx, H * fy] for fx, fy in
                    ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58),
                     (0.22, 0.5), (0.5, 0.5))]
         for pista in pistas:
-            arm = detect_arm_angle(frame_half, pista, (0, 0), 0.5, full)
+            arm = detect_dart_angle(frame_half, pista, (0, 0), 0.5, full)
             if arm is not None:
                 return arm
         return None
@@ -7446,7 +7753,7 @@ try {
         """Pantalla inicial de dardos («Hit the board to start»): el
         clic es un LANZAMIENTO, no un botón, y puede ser en cualquier
         parte de la ventana (Jose): lo que importa es el momento
-        según el ángulo del brazo. Se entra a jugando en modo inicio,
+        según el ángulo del dardo. Se entra a jugando en modo inicio,
         donde _step_darts dispara en un punto seguro cuando el ángulo
         detectado llega al objetivo aprendido; cada lanzamiento se
         observa en vuelo y el objetivo se ajusta según dónde cruza
@@ -7473,7 +7780,7 @@ try {
             texto_inicio=det.get("texto_inicio"),
             angulo_objetivo=self._angulo_objetivo_dardos(),
             nota="texto «Hit the board» presente: clic en punto seguro "
-                 "cuando el brazo llegue al ángulo objetivo, observo "
+                 "cuando el dardo llegue al ángulo objetivo, observo "
                  "el vuelo y ajusto; verifico que el texto desaparezca")
         self._marcar_avance("pantalla inicial de dardos reconocida", 7)
         self._learn = {"modo": None, "buenos": 0, "muestras": []}
@@ -7514,7 +7821,7 @@ try {
 
     def _aprender(self, modo, det, full=(1920, 1080)):
         """Acumula muestras CON movimiento temporal coherente: la
-        plataforma de canastas oscila en vertical y el brazo de dardos
+        plataforma de canastas oscila en vertical y el dardo de dardos
         cambia de ángulo. Estático varios segundos = falso positivo
         rechazado (devuelve "rechazado") y se pasa al inventario."""
         if det.get("game_over"):
@@ -7523,7 +7830,7 @@ try {
             # de inicio tambien dispara con las dos filas del fin).
             return "game_over"
         if modo == "darts" and det.get("texto_inicio"):
-            # El brazo oscila también en pantalla inicial: eso NO es
+            # El dardo oscila también en pantalla inicial: eso NO es
             # partida empezada. Mientras el texto esté, no se aprende
             # ni se pasa a jugando normal.
             return "pantalla_inicial"
@@ -7551,10 +7858,10 @@ try {
         else:
             angs = [d["arm"][0] for _, d in L["muestras"] if d.get("arm")]
             movimiento = (max(angs) - min(angs)) if len(angs) >= 3 else 0.0
-            umbral = 0.08  # ~4.6 grados de oscilación del brazo
+            umbral = 0.08  # ~4.6 grados de oscilación del dardo
         # Sin texto de inicio NO es pantalla inicial aunque el
-        # brazo no se detecte (diag-unico: en partida viva, sin
-        # brazo detectado, esto devolvía pantalla_inicial y el
+        # dardo no se detecte (diag-unico: en partida viva, sin
+        # dardo detectado, esto devolvía pantalla_inicial y el
         # programa cicló aprendiendo->jugando->perdida sin disparar).
         # La pantalla inicial se reconoce por su texto (arriba).
         if span >= 3.5 and movimiento < umbral / 2:
@@ -8015,13 +8322,13 @@ try {
         hist_previo = self._registrar_historial("darts", control, error_y)
         despues, pendiente, amort = _correccion_rapida(
             control, float(error_y), hist_previo,
-            pendiente_defecto=39.0 * escala,
-            pendiente_min=14.0 * escala, pendiente_max=85.0 * escala,
-            ganancia=0.9, delta_max=7.0)
-        # El disparo sale pasado el objetivo (brazo subiendo +
+            pendiente_defecto=12.0 * escala,
+            pendiente_min=5.0 * escala, pendiente_max=30.0 * escala,
+            ganancia=0.9, delta_max=14.0)
+        # El disparo sale pasado el objetivo (dardo subiendo +
         # latencia): conservar ese desfase o queda error sistemático.
         despues = despues + (antes - control)
-        despues = max(-28.0, min(-16.0, despues))  # en partida el brazo no pasa de ~-17°
+        despues = max(-64.0, min(-8.0, despues))  # rango del dardo visto: -18..-58°
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
         self._objetivo_sesion["darts"] = round(despues, 2)
@@ -8081,6 +8388,18 @@ try {
         return despues
 
     def _resultado_auto(self, modo, resultado, detalle=None):
+        # Cerrar el tiro en la tabla del diagnóstico.
+        detalle0 = detalle or {}
+        for tiro in reversed(getattr(self, "_tiros_diag", [])):
+            if tiro.get("actividad") == modo and \
+                    tiro.get("resultado") is None:
+                tiro["resultado"] = resultado
+                tiro["error_resultado"] = detalle0.get(
+                    "error_y", detalle0.get("error_x"))
+                tiro["hora_resultado"] = \
+                    datetime.datetime.now().isoformat(
+                        timespec="seconds")
+                break
         self._marcar_aprendizaje(
             "resultado observado %s (%s)" % (resultado, modo),
             "Aprendiendo: vi el resultado del tiro (%s) y "
@@ -8895,7 +9214,7 @@ try {
                 s["frames"] += 1; self._periodic_frames += 1
                 s["frames_" + mode] += 1
                 completo = det.get("razon_no_clic") not in (
-                    "sin_rojo", "sin_brazo", "sin_deteccion")
+                    "sin_rojo", "sin_dardo", "sin_deteccion")
                 for clave in ("red", "arm", "platform", "rim"):
                     if det.get(clave):
                         s["det_" + clave] += 1
@@ -8974,7 +9293,7 @@ try {
                             foto_previa = None
                         # Dardos: clic en un punto seguro de la ventana;
                         # el punto no importa (Jose), importa el momento
-                        # según el ángulo del brazo. Canastas: centro.
+                        # según el ángulo del dardo. Canastas: centro.
                         if mode == "darts":
                             estrategia = "punto_seguro"
                             pos_clic = self._punto_clic_seguro(full)
@@ -8999,7 +9318,7 @@ try {
                             self._inicio_intentos.append(intento)
                             log("LANZAMIENTO_INICIO", **intento,
                                 nota="clic en punto seguro al llegar el "
-                                     "brazo al ángulo objetivo; observo "
+                                     "dardo al ángulo objetivo; observo "
                                      "el vuelo y verifico que el texto "
                                      "desaparezca")
                             self._captura_tras_clic(mode, det)
@@ -9025,6 +9344,20 @@ try {
                         self._persistir()
                         log("DECISION", modo=mode, accion="clic",
                             sin_confirmar=self.sin_confirmar[mode], **det)
+                        self._tiros_diag.append({
+                            "hora": datetime.datetime.now().isoformat(
+                                timespec="seconds"),
+                            "actividad": mode,
+                            "angulo_deg": det.get("angulo_deg"),
+                            "angulo_objetivo": det.get(
+                                "angulo_objetivo"),
+                            "diferencia": det.get("diferencia"),
+                            "objetivo_dy": det.get("objetivo"),
+                            "error_px": det.get("error_px"),
+                            "velocidad_px_s": det.get(
+                                "velocidad_px_s"),
+                            "resultado": None})
+                        del self._tiros_diag[:-60]
                         self._marcar_avance(f"tiro hecho ({mode})", forzar=True)
                     if not (self._inicio_dardos and mode == "darts"
                             and not self.test_mode.get()):
@@ -9123,6 +9456,10 @@ try {
             if v is not None:
                 st["err_min"] = v if st["err_min"] is None else min(st["err_min"], v)
                 st["err_max"] = v if st["err_max"] is None else max(st["err_max"], v)
+            dv = det.get("diferencia")
+            if dv is not None:
+                st["dif_min"] = dv if st.get("dif_min") is None else min(st["dif_min"], dv)
+                st["dif_max"] = dv if st.get("dif_max") is None else max(st["dif_max"], dv)
         self._sin_clic_stats = st
         if now - self._sin_clic_desde < SIN_CLIC_AVISO_S:
             return
@@ -9140,6 +9477,53 @@ try {
                                    "diferencia", "objetivo")},
             nota="sin clic: sigo observando y el diagnóstico trae "
                  "estos valores (ángulo, objetivo y rango visto)")
+        # Historial completo para el diagnóstico (antes solo
+        # quedaba el conteo de avisos: diag-9c03 salió pobre).
+        self._sin_clic_historial.append({
+            "hora": datetime.datetime.now().isoformat(timespec="seconds"),
+            "actividad": mode, "aviso": self._sin_clic_avisos,
+            "stats": dict(st),
+            "ultimo_det": {k: det.get(k) for k in
+                           ("angulo_deg", "error_px", "diferencia",
+                            "objetivo", "razon_no_clic")}})
+        del self._sin_clic_historial[:-40]
+        if self._last_full is not None:
+            self._queue_annotated(self._last_full, mode,
+                                  "sin-clic-aviso", det)
+        # diag-9c03: objetivo de canastas INALCANZABLE (aro muy
+        # abajo, diferencia nunca llega a -24: error siempre
+        # <= -28). Esperar/re-aprender repetía el loop sin tirar
+        # nunca. Si el rango de error no incluye el 0, el
+        # objetivo de sesión pasa al extremo más cercano visto y
+        # se tira ahí; el resultado enseña como siempre.
+        if (mode == "hoops" and st.get("err_min") is not None
+                and st.get("con_deteccion", 0) >= 20):
+            tol = float(det.get("tolerancia") or 8.0)
+            objetivo = self._objetivo_hoops()
+            nuevo = None
+            if st["err_max"] < -tol:
+                nuevo = objetivo + st["err_max"]
+            elif st["err_min"] > tol:
+                nuevo = objetivo + st["err_min"]
+            if nuevo is not None:
+                nuevo = max(-120.0, min(60.0, nuevo))
+                if not hasattr(self, "_objetivo_sesion"):
+                    self._objetivo_sesion = {}
+                self._objetivo_sesion["hoops"] = nuevo
+                log("OBJETIVO_INALCANZABLE", actividad=mode,
+                    objetivo_antes=round(objetivo, 1),
+                    objetivo_sesion=round(nuevo, 1),
+                    err_min=round(st["err_min"], 1),
+                    err_max=round(st["err_max"], 1),
+                    dif_min=st.get("dif_min"), dif_max=st.get("dif_max"),
+                    nota="el objetivo no se alcanza con el aro en "
+                         "esta posición: tiro en el extremo más "
+                         "cercano y aprendo del resultado")
+                self._marcar_aprendizaje(
+                    "objetivo inalcanzable corregido (hoops)",
+                    "El objetivo de canastas no se alcanzaba; "
+                    "tiro en el extremo más cercano y aprendo.")
+                self._sin_clic_avisos = 0
         self._sin_clic_desde = now
         self._sin_clic_stats = None
         if self._sin_clic_avisos >= 3 and not self._inicio_dardos:
@@ -9164,12 +9548,12 @@ try {
             tablero = detect_tablero_dardos(frame, origin, esc, full)
             if tablero is not None:
                 red = tablero["red"]
-            arm = detect_arm_angle(frame, cfg.get("darts_hand"), origin, esc, full)
+            arm = detect_dart_angle(frame, cfg.get("darts_hand"), origin, esc, full)
             if arm is None:
                 # personaje al centro en ventana chica / mano vieja
                 for fx, fy in ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58),
                                (0.22, 0.5), (0.5, 0.5)):
-                    arm = detect_arm_angle(frame, [W * fx, H * fy],
+                    arm = detect_dart_angle(frame, [W * fx, H * fy],
                                            origin, esc, full)
                     if arm is not None:
                         break
@@ -9181,10 +9565,10 @@ try {
             R = max(90, int(W * 0.11)) + 30
             f_arm, o_arm = self._grab_roi(sct, mon, hand_c[0] - R, hand_c[1] - R,
                                           hand_c[0] + R, hand_c[1] + R)
-            arm = detect_arm_angle(f_arm, cfg.get("darts_hand"), o_arm, 1.0, full)
+            arm = detect_dart_angle(f_arm, cfg.get("darts_hand"), o_arm, 1.0, full)
             if arm is None:
                 for fx, fy in ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58)):
-                    arm = detect_arm_angle(f_arm, [W * fx, H * fy],
+                    arm = detect_dart_angle(f_arm, [W * fx, H * fy],
                                            o_arm, 1.0, full)
                     if arm is not None:
                         break
@@ -9196,10 +9580,10 @@ try {
             return ("Dardos: no veo el segmento rojo; re-busco solo.", False,
                     {"red": False, "arm": arm is not None, "razon_no_clic": "sin_rojo"})
         if arm is None:
-            return (f"Dardos: rojo en y={red['cy']:.0f}, no veo el brazo/dardo; re-busco solo.",
+            return (f"Dardos: rojo en y={red['cy']:.0f}, no veo el dardo/dardo; re-busco solo.",
                     False,
                     {"red": True, "arm": False, "rojo_cx": round(red["cx"], 1),
-                     "rojo_cy": round(red["cy"], 1), "razon_no_clic": "sin_brazo"})
+                     "rojo_cy": round(red["cy"], 1), "razon_no_clic": "sin_dardo"})
         angle, hand = arm
         omega = self._velocity(angle)
         lat = cfg["latency_ms"] / 1000.0
@@ -9217,13 +9601,13 @@ try {
         impact = hand[1] + math.tan(pred_angle) * dist + drop_ef + wind
         err = impact - red["cy"]
         # Disparo por ÁNGULO objetivo aprendido (mecánica de Jose: el
-        # brazo sube y baja y así apuntas; al dar clic se dispara a la
+        # dardo sube y baja y así apuntas; al dar clic se dispara a la
         # altura que vaya el dardo). Se dispara al cruzar el objetivo
-        # con el brazo subiendo, en inicio y en partida igual: apuntar
+        # con el dardo subiendo, en inicio y en partida igual: apuntar
         # al rojo también pega en el tablero para empezar.
         angulo_deg = math.degrees(angle)
         pred_deg = math.degrees(pred_angle)
-        # diag-0311: el rango del brazo cambia entre pantalla
+        # diag-0311: el rango del dardo cambia entre pantalla
         # inicial (llega a -30.75°) y partida (-24.6°), porque el
         # personaje se mueve. El mínimo observado se reinicia al
         # cambiar de fase; si no, un objetivo inalcanzable en
@@ -9251,7 +9635,7 @@ try {
         if (objetivo < min_reciente - 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
                 and len(self._angulos_recientes) >= 15):
-            # En esta fase el brazo no llega tan arriba (ya se vio
+            # En esta fase el dardo no llega tan arriba (ya se vio
             # una oscilación completa): disparar cerca de su punto
             # más alto y aprender de ahí, sin esperar 45 s.
             objetivo_ef = min_reciente + 0.3
@@ -9260,13 +9644,13 @@ try {
                 log("OBJETIVO_ANGULO_NO_ALCANZABLE", objetivo=objetivo,
                     angulo_min_obs=round(min_reciente, 2), fase=fase,
                     objetivo_efectivo=round(objetivo_ef, 2),
-                    nota="el brazo no llega al objetivo: disparo cerca "
+                    nota="el dardo no llega al objetivo: disparo cerca "
                          "de su punto más alto y aprendo del vuelo")
         max_reciente = max(v for _, v in self._angulos_recientes)
         if (objetivo > max_reciente + 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
                 and len(self._angulos_recientes) >= 15):
-            # diag-4fd8: objetivo -14.56° con el brazo llegando
+            # diag-4fd8: objetivo -14.56° con el dardo llegando
             # solo a ~-17.6° en partida: esperaba para siempre.
             # Disparar cerca del punto más bajo alcanzado y aprender.
             objetivo_ef = max_reciente - 0.3
@@ -9275,25 +9659,25 @@ try {
                 log("OBJETIVO_ANGULO_NO_ALCANZABLE", objetivo=objetivo,
                     angulo_max_obs=round(max_reciente, 2), fase=fase,
                     objetivo_efectivo=round(objetivo_ef, 2),
-                    nota="el brazo no baja hasta el objetivo: disparo "
+                    nota="el dardo no baja hasta el objetivo: disparo "
                          "cerca de su punto más bajo y aprendo")
         prev_pred = getattr(self, "_prev_pred_deg_dardos", None)
         self._prev_pred_deg_dardos = pred_deg
         fire = (prev_pred is not None
-                and prev_pred > objetivo_ef + 0.5
-                and objetivo_ef - 3.5 <= pred_deg <= objetivo_ef + 0.5)
+                and prev_pred > objetivo_ef + 1.0
+                and objetivo_ef - 7.0 <= pred_deg <= objetivo_ef + 1.0)
         if (not fire and getattr(self, "_sin_clic_desde", 0)
                 and ahora_ang - self._sin_clic_desde > 6.0
-                and abs(pred_deg - objetivo_ef) <= 3.0
-                and math.degrees(omega) < 25.0):
+                and abs(pred_deg - objetivo_ef) <= 6.0
+                and math.degrees(omega) < 75.0):
             # Recuperación: 6 s sin clicar, la ventana se ensancha
             # antes que quedarse parado esperando el cruce exacto.
             fire = True
-        if not fire and math.degrees(omega) < -8.0:
+        if not fire and math.degrees(omega) < -25.0:
             # Ya está en la ventana del objetivo subiendo: no
             # esperar otra oscilación completa por un cruce que
             # cayó entre dos frames.
-            fire = objetivo_ef - 1.2 <= pred_deg <= objetivo_ef + 0.8
+            fire = objetivo_ef - 2.5 <= pred_deg <= objetivo_ef + 1.5
         bbox = self._inicio_bbox if getattr(self, "_inicio_dardos", False) else None
         det = {"red": True, "arm": True, "angulo_deg": round(angulo_deg, 2),
                "omega_deg_s": round(math.degrees(omega), 2),

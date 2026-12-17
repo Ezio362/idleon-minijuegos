@@ -84,9 +84,9 @@ dice el aviso, no inventa una espera larga: espera unos segundos y
 reintenta, diciéndolo en la ventana.
 
 En dardos el clic puede ser en cualquier parte de la ventana: lo
-que importa es el momento según el ángulo del brazo, que sube y baja
+que importa es el momento según el ángulo del dardo, que sube y baja
 y así se apunta. El programa clica en un punto seguro de la ventana
-justo cuando el brazo llega al ángulo objetivo, observa el vuelo del
+justo cuando el dardo llega al ángulo objetivo, observa el vuelo del
 dardo y ajusta ese ángulo según dónde cruzó el tablero, hasta pegar
 en el centro. Ese ángulo aprendido queda guardado. La sonda de datos del juego sigue siendo de solo
 lectura: ahora también busca dentro del archivo interno del juego
@@ -158,7 +158,7 @@ fino. Lo aprendido se guarda y se usa desde el primer tiro de la
 siguiente sesión, pero un tiro muy malo no contamina lo guardado:
 solo se guarda cuando el tiro pegó cerca o acertó. Si el ángulo
 aprendido no se alcanza en partida, dispara cerca del punto más
-alto del brazo y aprende de ahí en vez de quedarse esperando.
+alto del dardo y aprende de ahí en vez de quedarse esperando.
 
 QUÉ QUIERES QUE HAGA (checkboxes)
 En la ventana marcas los que quieras: Minar, Dardos, Canastas.
@@ -264,3 +264,17 @@ ventana de IdleOn al frente y verifica que quedó enfocada; si
 no puede, lo dice en la Salida y manda el diagnóstico.
 
 Si una partida termina («Game over!» en dardos o canastas), el programa sale solo con EXIT para reclamar los puntos, sigue con la otra actividad marcada o mina mientras pasa el cooldown, sin quedarse parado en esa pantalla.
+
+VERSIÓN 2026.12.17-14
+- Botón «Probar envío a Natalia»: manda el diagnóstico + captura
+  por tu WhatsApp Web ya abierto, sin esperar nada. Si falla, la
+  Salida dice el paso exacto.
+- Si entra en loop, para y manda el diagnóstico de inmediato,
+  aunque no haya datos nuevos y lleve menos de 5 minutos.
+- Canastas: si el objetivo no se alcanza con el aro en esa
+  posición, tira en el extremo más cercano y aprende del tiro.
+- Dardos: mide el ángulo del dardo (el que sube y baja), no del
+  brazo.
+- La ventana abre completa, sin barra de scroll si todo cabe.
+- El diagnóstico trae eventos con hora, cada tiro, historial
+  sin-clic, pasos del envío y capturas por evento.

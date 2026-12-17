@@ -72,10 +72,11 @@ class _Vista:
         self.ancho = ancho or 1200
         self.alto = alto or 800
         # Buscador de chats: «Buscar»/«Search» arriba a la izquierda
+        # diag-9c03: el buscador puede decir «Buscar un chat»;
+        # exigir exacto hacía no reconocer WhatsApp abierto.
         self.buscador = _buscar_linea(
             self.lineas, ["buscar", "search"],
-            x_max=self.ancho * 0.45, y_max=self.alto * 0.30,
-            exacto=True)
+            x_max=self.ancho * 0.45, y_max=self.alto * 0.30)
         # Ancho aprox. del panel izquierdo (el buscador lo abarca)
         if self.buscador:
             self.panel_izq = self.buscador["x"] + self.buscador["w"] + 40
@@ -142,7 +143,9 @@ class _Vista:
         return _buscar_linea(
             self.lineas,
             ["anade un comentario", "add a caption",
-             "agrega un comentario", "escribe un comentario"],
+             "agrega un comentario", "escribe un comentario",
+             "anade un pie de foto", "agrega un pie de foto",
+             "escribe un pie de foto"],
             y_min=self.alto * 0.55)
 
 
@@ -220,7 +223,7 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
     opciones = (["fotos y videos", "photos videos", "fotos",
                  "photos"] if es_imagen else
                 ["documento", "document"])
-    for desplazamiento in (46, 66, 30):
+    for desplazamiento in (66, 86, 46, 30):
         pantalla.clic(hwnd, caja["x"] - desplazamiento * unidad, cy)
         pantalla.dormir(0.9)
         vista = pantalla.vista(hwnd)
@@ -247,7 +250,18 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
         pantalla.dormir(0.4)
         pantalla.tecla(hwnd, "enter")
         pantalla.dormir(1.2)
-        previa = _vista_previa(pantalla, hwnd, ruta, espera_s=6.0)
+        previa = _vista_previa(pantalla, hwnd, ruta, espera_s=5.0)
+        if previa is None:
+            # El diálogo puede seguir abierto: botón Abrir/Open.
+            lineas = pantalla.ocr_todo()
+            boton = _buscar_linea(lineas, ["abrir", "open"],
+                                  exacto=True)
+            if boton is not None:
+                bx, by = _centro(boton)
+                pantalla.clic_abs(bx, by)
+                pantalla.dormir(1.2)
+                previa = _vista_previa(pantalla, hwnd, ruta,
+                                       espera_s=6.0)
         if previa is not None:
             return previa
         pantalla.tecla(hwnd, "esc")
@@ -265,39 +279,79 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
         pantalla.clic(hwnd, cx, cy)
         pantalla.dormir(0.4)
     previa = None
-    if pantalla.pegar_archivo(hwnd, ruta):
-        previa = _vista_previa(pantalla, hwnd, ruta, espera_s=6.0)
-        if previa is not None:
-            registro("ventana_pegar_archivo", os.path.basename(ruta))
+    registro("paso_pegar", os.path.basename(ruta))
+    for intento_pegar in range(2):
+        if pantalla.pegar_archivo(hwnd, ruta):
+            previa = _vista_previa(pantalla, hwnd, ruta,
+                                   espera_s=7.0)
+            if previa is not None:
+                registro("ventana_pegar_archivo",
+                         os.path.basename(ruta))
+                break
+        registro("paso_pegar_sin_vista_previa",
+                 "intento %d" % (intento_pegar + 1))
+        vista = pantalla.vista(hwnd)
+        if vista.caja_mensaje:
+            cx, cy = _centro(vista.caja_mensaje)
+            pantalla.clic(hwnd, cx, cy)
+            pantalla.dormir(0.4)
     if previa is None:
+        registro("paso_boton_adjuntar", os.path.basename(ruta))
         pantalla.tecla(hwnd, "esc")
         pantalla.dormir(0.4)
         previa = _adjuntar_por_boton(pantalla, hwnd, ruta,
                                      es_imagen, registro)
         if previa is None:
-            return False, ("no pude adjuntar %s en tu WhatsApp "
-                           "abierto" % os.path.basename(ruta))
+            return False, ("paso adjuntar: no pude adjuntar %s "
+                           "en tu WhatsApp abierto (ni pegar ni "
+                           "botón adjuntar abrieron la vista "
+                           "previa)" % os.path.basename(ruta))
+    registro("paso_vista_previa_ok", os.path.basename(ruta))
     caption = previa.caption()
     if caption is not None:
         cx, cy = _centro(caption)
         pantalla.clic(hwnd, cx, cy)
         pantalla.dormir(0.3)
+        registro("paso_caption", caption.get("texto", ""))
+    else:
+        # Vista previa sin caption leído: clic en la zona baja
+        # central donde va el texto, antes de escribir.
+        pantalla.clic(hwnd, previa.ancho * 0.55,
+                      previa.alto * 0.92)
+        pantalla.dormir(0.3)
+        registro("paso_caption_sin_ocr", "clic zona baja central")
     if mensaje:
         pantalla.escribir(hwnd, mensaje)
         pantalla.dormir(0.3)
+    registro("paso_enter", os.path.basename(ruta))
     pantalla.tecla(hwnd, "enter")
     # Verificar: el mensaje o el nombre del archivo, en el chat.
-    fragmentos = [mensaje, os.path.splitext(
-        os.path.basename(ruta))[0]]
+    fragmentos = [mensaje, "diagnostico idleon",
+                  os.path.splitext(os.path.basename(ruta))[0]]
     limite = time.time() + 30
+    clic_enviar_hecho = False
     while time.time() < limite:
         pantalla.dormir(1.6)
         vista = pantalla.vista(hwnd)
         for frag in fragmentos:
             if frag and vista.contiene(frag):
+                registro("paso_verificado", frag)
                 return True, frag
-    return False, ("adjunté %s pero no confirmé que saliera en "
-                   "el chat" % os.path.basename(ruta))
+        # Si la vista previa sigue abierta, Enter no envió:
+        # clic en el botón enviar (abajo a la derecha).
+        if not clic_enviar_hecho and (vista.caption() or
+                                      vista.contiene(
+                                          fragmentos[-1],
+                                          solo_derecha=False)):
+            clic_enviar_hecho = True
+            registro("paso_boton_enviar",
+                     "la vista previa seguía abierta tras Enter")
+            pantalla.clic(hwnd, vista.ancho * 0.96,
+                          vista.alto * 0.94)
+            pantalla.dormir(1.0)
+    return False, ("paso verificación: adjunté %s pero no "
+                   "confirmé que saliera en el chat"
+                   % os.path.basename(ruta))
 
 
 def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
@@ -326,7 +380,20 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
         if not pantalla.traer(hwnd):
             continue
         vista = pantalla.vista(hwnd)
+        _reg("paso_ventana_chrome",
+             "titulo=%s buscador=%s caja=%s qr=%s lineas_ocr=%d"
+             % (ventana.get("titulo", "")[:60],
+                bool(vista.buscador), bool(vista.caja_mensaje),
+                vista.es_qr, len(vista.lineas)))
         if vista.es_whatsapp:
+            hwnd_wa = hwnd
+            break
+        if "whatsapp" in _norm(ventana.get("titulo")):
+            # El título dice WhatsApp: no recorrer pestañas
+            # alejándome; el OCR no lo reconoció y eso se
+            # registra con captura de fallo.
+            _reg("paso_ocr_no_reconocio_whatsapp",
+                 "titulo WhatsApp pero OCR sin buscador/caja")
             hwnd_wa = hwnd
             break
         # Otra pestaña al frente: recorrer pestañas con Ctrl+Tab
@@ -344,9 +411,16 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
         if hwnd_wa:
             break
     if not hwnd_wa:
-        return "fallo", ("tu Chrome está abierto pero no encontré "
-                         "la pestaña de WhatsApp Web en esa "
-                         "ventana; no abrí otra ni mandé nada")
+        if captura_ruta and ventanas:
+            try:
+                pantalla.captura_fallo(ventanas[0]["hwnd"],
+                                       captura_ruta)
+            except Exception:
+                pass
+        return "fallo", ("paso pestaña: tu Chrome está abierto "
+                         "pero no encontré la pestaña de WhatsApp "
+                         "Web en esa ventana; no abrí otra ni "
+                         "mandé nada")
     _reg("ventana_chrome_abierta", pantalla.titulo(hwnd_wa))
     fallo, _vista = _abrir_chat_exacto(pantalla, hwnd_wa,
                                        nombre_chat, _reg)
