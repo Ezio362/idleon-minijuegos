@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-29",
- "fecha": "2026-12-17T18:34:31",
- "notas": "Diag 61170143/b670581c: EXIT detectado en boton real (no banda negra), compuerta dura al rojo en partida (no gasta vidas con prediccion fuera del rojo; arranque vale cualquier segmento), resultado confirmado por cola clavada nueva, Bust leido de pantalla (gris cuenta error), +1 Life cada 3 rojos, items quedan siempre sin limite diario y se buscan en todo el inventario sin scroll; presion larga sin efecto (pantalla igual, inventario abierto) reintenta variando punto y duracion y tras 2 cambia de actividad; nunca UAC, solo zip + texto version",
+ "version": "2026.12.17-30",
+ "fecha": "2026-12-17T18:40:07",
+ "notas": "Permiso Jose depuracion remota SOLO LECTURA: si relanza a mano con --remote-debugging-port=9222 en Steam, la sonda lee por CDP globales/claves de minijuego (sin escribir en el juego, sin cerrar/reabrirlo solo); prioridad canastas, dardos, mineria; mineria: mapa cambia, impacto animacion, Ctrl toque, drops no desaparecen, inventario lleno pausa recogida 5 min sin insistir; ventana mitad de pantalla se mantiene; nunca UAC, solo zip + texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "53db11cd61b393723b3757d4642e910d4a5bc59c2390459f9a8c080841c41c20"
+   "sha256": "757053346bd8941764a781d8f61034d068b6b94169de483862ef8f6f1ebb902f"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "373263f7230b7d663a69318c85638ac94e903979c4ea59796e9d8cf2345ed653"
+   "sha256": "b5a11f1fcae9819bc6fb2ca1ad0f914d03e3d319dd161217ac92d05a5c46a178"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

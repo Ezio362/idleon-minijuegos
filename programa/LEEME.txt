@@ -439,3 +439,32 @@ VERSIÓN 2026.12.17-29 (diagnóstico 61170143, corrida con la -28)
 - Diag b670581c: misma corrida -28 que 61170143 (reintento
   de envio 11:30 tras fallo de verificacion WhatsApp; el
   archivo si llego). Sin datos nuevos de juego.
+
+VERSIÓN 2026.12.17-30 (permiso de Jose: depuración remota solo
+lectura; prioridad canastas, dardos, minería)
+- Datos directos por depuración remota SOLO LECTURA. Jose dio
+  permiso el 2026-12-17. Para activarlo (una sola vez, a mano;
+  el programa NUNCA cierra ni reabre el juego solo):
+  Steam > IdleOn > Propiedades > Opciones de lanzamiento >
+  escribir:  --remote-debugging-port=9222
+  Después cerrar y reabrir el juego una vez, dejarlo a mitad
+  de pantalla (esa ventana se mantiene) y abrir el programa.
+  Para quitarlo: borrar esa opción y reiniciar el juego.
+- Si el puerto está abierto, la sonda lee sin escribir nada
+  en el juego: nombres/tipos de globales que parezcan de
+  minijuego/cooldown, valores primitivos cortos de esas
+  globales, nombres de claves de localStorage de minijuego
+  con el largo de su valor (nunca el valor), título, tamaño
+  de ventana y canvas. Queda en el diagnóstico como
+  cdp_lectura. Si el puerto no abre o no expone nada útil,
+  se sigue jugando por pantalla igual que antes.
+- Prioridad de Jose: canastas, dardos, minería. Si ambas
+  actividades están libres se intenta canastas primero; la
+  minería sigue última, solo con ambas en cooldown.
+- Minería (respuestas de Jose): el mapa/nodo cambia, el
+  impacto del pico es una animación, Ctrl es toque por golpe
+  (no mantener), los drops no desaparecen si tardan, y con
+  el inventario lleno deja de poder recoger items: si dos
+  sitios distintos no se recogen seguidos, el programa
+  sospecha inventario lleno, pausa la recogida 5 minutos
+  sin insistir clicando drops y sigue minando con Ctrl.

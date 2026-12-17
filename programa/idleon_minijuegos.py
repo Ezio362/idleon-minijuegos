@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-29"
+PROGRAMA_VERSION = "2026.12.17-30"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -3732,6 +3732,188 @@ def _verificar_cdp(puerto):
         return False
 
 
+# ---------- lectura CDP de SOLO LECTURA (permiso de Jose 2026-12-17) ----------
+# Jose autorizó relanzar IdleOn UNA vez con depuración remota
+# (--remote-debugging-port=9222 en opciones de lanzamiento de
+# Steam, lo hace él a mano) para leer datos directos. Reglas:
+# el programa NUNCA cierra ni reabre el juego solo (Jose,
+# 2026-12-17), nunca escribe en el juego: la única expresión que
+# se evalúa es fija, sin asignaciones y sin llamar funciones del
+# juego; solo lee nombres/tipos de globales que parezcan de
+# minijuego/cooldown, valores primitivos cortos de esas globales,
+# nombres de claves de localStorage que parezcan de minijuego con
+# el largo de su valor (nunca el valor: puede ser el guardado),
+# título, tamaño de ventana y canvas. Si el puerto no abre o no
+# expone nada útil, se sigue jugando por pantalla igual que antes.
+_CDP_EXPR_LECTURA = (
+    "(()=>{const re=/minigame|dart|hoop|basketball|cooldown/i;"
+    "const g={};for(const k of Object.keys(window)){"
+    "if(!re.test(k))continue;let v;try{v=window[k]}catch(e){continue}"
+    "const t=typeof v;"
+    "g[k]=(t==='number'||t==='boolean')?v:"
+    "(t==='string'&&v.length<=80)?v:t;}"
+    "const ls={};try{for(let i=0;i<localStorage.length;i++){"
+    "const k=localStorage.key(i);if(k&&re.test(k))"
+    "ls[k]=(localStorage.getItem(k)||'').length;}}catch(e){}"
+    "const cv=[...document.querySelectorAll('canvas')]"
+    ".map(c=>[c.width,c.height]);"
+    "return{title:document.title,"
+    "href:location.protocol+'//'+location.host+location.pathname,"
+    "inner:[window.innerWidth,window.innerHeight],canvas:cv,"
+    "globales_minijuego:g,localstorage_minijuego_largos:ls};})()")
+
+
+def _ws_evaluar_cdp(ws_url, expresion, timeout=4.0):
+    """Runtime.evaluate por websocket con cliente mínimo stdlib.
+    Solo para la expresión fija de lectura de arriba."""
+    import base64 as _b64
+    import hashlib as _hl
+    m = re.match(r"ws://([^/:]+):(\d+)(/.*)?$", ws_url or "")
+    if not m:
+        raise ValueError("webSocketDebuggerUrl no local: %r" % ws_url)
+    host, puerto, ruta = m.group(1), int(m.group(2)), m.group(3) or "/"
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("CDP no local, no se toca: %s" % host)
+    sk = socket.create_connection((host, puerto), timeout=timeout)
+    try:
+        sk.settimeout(timeout)
+        clave = _b64.b64encode(os.urandom(16)).decode()
+        sk.sendall((
+            "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
+            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+            % (ruta, host, puerto, clave)).encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            trozo = sk.recv(4096)
+            if not trozo:
+                raise ConnectionError("CDP cerró en el handshake")
+            buf += trozo
+            if len(buf) > 65536:
+                raise ConnectionError("handshake CDP demasiado grande")
+        cab, buf = buf.split(b"\r\n\r\n", 1)
+        if b" 101" not in cab.split(b"\r\n")[0]:
+            raise ConnectionError("handshake CDP rechazado: %s"
+                                  % cab.split(b"\r\n")[0][:120])
+        esperado = _b64.b64encode(_hl.sha1(
+            (clave + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+            .encode()).digest()).decode()
+        if esperado.encode() not in cab:
+            raise ConnectionError("Sec-WebSocket-Accept no cuadra")
+
+        def _enviar(opcode, datos):
+            mascara = os.urandom(4)
+            n = len(datos)
+            if n < 126:
+                cab2 = bytes([0x80 | opcode, 0x80 | n])
+            elif n < 65536:
+                cab2 = bytes([0x80 | opcode, 0x80 | 126]) \
+                    + struct.pack(">H", n)
+            else:
+                cab2 = bytes([0x80 | opcode, 0x80 | 127]) \
+                    + struct.pack(">Q", n)
+            sk.sendall(cab2 + mascara + bytes(
+                b ^ mascara[i % 4] for i, b in enumerate(datos)))
+
+        def _recibir_exacto(n):
+            nonlocal buf
+            while len(buf) < n:
+                trozo = sk.recv(65536)
+                if not trozo:
+                    raise ConnectionError("CDP cerró la conexión")
+                buf += trozo
+            salida, buf = buf[:n], buf[n:]
+            return salida
+
+        peticion = json.dumps({
+            "id": 1, "method": "Runtime.evaluate",
+            "params": {"expression": expresion,
+                       "returnByValue": True}}).encode()
+        _enviar(1, peticion)
+        mensaje = b""
+        limite = time.time() + timeout
+        while time.time() < limite:
+            b0, b1 = _recibir_exacto(2)
+            fin, opcode = b0 & 0x80, b0 & 0x0F
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", _recibir_exacto(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", _recibir_exacto(8))[0]
+            if n > 1048576:
+                raise ConnectionError("respuesta CDP demasiado grande")
+            mascara = _recibir_exacto(4) if b1 & 0x80 else None
+            datos = _recibir_exacto(n) if n else b""
+            if mascara:
+                datos = bytes(b ^ mascara[i % 4]
+                              for i, b in enumerate(datos))
+            if opcode == 9:      # ping -> pong, sin tocar el juego
+                _enviar(10, datos)
+                continue
+            if opcode == 8:
+                raise ConnectionError("CDP cerró con close frame")
+            mensaje += datos
+            if not fin:
+                continue
+            try:
+                resp = json.loads(mensaje.decode("utf-8", "ignore"))
+            except Exception:
+                mensaje = b""
+                continue
+            mensaje = b""
+            if resp.get("id") != 1:
+                continue    # evento CDP ajeno: se ignora
+            if resp.get("error"):
+                raise ConnectionError("CDP error: %s" % resp["error"])
+            resultado = (resp.get("result") or {}).get("result") or {}
+            if (resp.get("result") or {}).get("exceptionDetails"):
+                raise ConnectionError(
+                    "la expresión de lectura falló en la página")
+            return resultado.get("value")
+        raise TimeoutError("CDP no respondió en %.0f s" % timeout)
+    finally:
+        try:
+            sk.close()
+        except Exception:
+            pass
+
+
+def leer_cdp_solo_lectura(puertos):
+    """Lee estado por CDP si Jose relanzó el juego con depuración.
+    Solo lectura (ver _CDP_EXPR_LECTURA); cualquier fallo queda
+    anotado y la vía por pantalla sigue igual."""
+    salida = {"puertos": list(puertos or []), "paginas": [],
+              "errores": [], "nota": "solo lectura; el programa no "
+              "cierra ni reabre el juego, Jose lo relanza a mano "
+              "una vez con --remote-debugging-port=9222 en Steam"}
+    for puerto in puertos or []:
+        try:
+            import urllib.request as _u
+            req = _u.Request("http://127.0.0.1:%d/json/list" % puerto)
+            with _u.urlopen(req, timeout=1.5) as r:
+                objetivos = json.loads(r.read(262144))
+        except Exception as e:
+            salida["errores"].append(
+                {"puerto": puerto, "error": str(e)[:200]})
+            continue
+        for obj in objetivos or []:
+            if obj.get("type") != "page":
+                continue
+            pagina = {"puerto": puerto,
+                      "title": str(obj.get("title") or "")[:120],
+                      "url": str(obj.get("url") or "")[:200]}
+            try:
+                pagina["lectura"] = _ws_evaluar_cdp(
+                    obj.get("webSocketDebuggerUrl"),
+                    _CDP_EXPR_LECTURA)
+            except Exception as e:
+                pagina["error"] = str(e)[:200]
+            salida["paginas"].append(pagina)
+            if len(salida["paginas"]) >= 4:
+                return salida
+    return salida
+
+
 def _puertos_locales(pids_juego):
     """Puertos abiertos vs CDP VERIFICADO (solo el verificado es
     vía viable). Listening del proceso por netstat."""
@@ -3927,8 +4109,10 @@ def _comparar_con_anterior(estado, ruta_estado):
 def _vias_datos(reporte):
     """Resumen honesto de vías de datos directos según la evidencia
     de esta sonda, qué cambió desde la anterior y el siguiente paso
-    concreto. Nada se activa solo: relanzar con depuración requiere
-    permiso expreso de Jose; la visión de pantalla es el respaldo."""
+    concreto. Jose ya dio permiso (2026-12-17) para relanzar una
+    vez con depuración remota solo lectura, a mano por él; el
+    programa nunca cierra ni reabre el juego solo y la visión de
+    pantalla es el respaldo."""
     puertos = (reporte.get("puertos") or {}).get("cdp_verificados") or []
     inst = reporte.get("instalacion") or {}
     asar = inst.get("app_asar") or {}
@@ -3945,10 +4129,18 @@ def _vias_datos(reporte):
     opciones = sorted({op for pr in reporte.get("procesos_juego") or []
                        for op in pr.get("opciones_depuracion") or []})
     cambios = reporte.get("cambios_desde_ultima_sonda") or {}
-    if puertos:
-        siguiente = ("hay puerto de depuración abierto: se pueden leer "
-                     "las variables del minijuego por CDP en solo "
-                     "lectura, buscando los identificadores anotados")
+    cdp = reporte.get("cdp_lectura") or {}
+    cdp_paginas = [p for p in cdp.get("paginas") or []
+                   if isinstance(p.get("lectura"), dict)]
+    if cdp_paginas:
+        siguiente = ("CDP leído en solo lectura: revisar "
+                     "cdp_lectura.paginas[].lectura (globales y claves "
+                     "de minijuego) y usar lo útil como dato directo; "
+                     "pantalla sigue de respaldo")
+    elif puertos:
+        siguiente = ("hay puerto de depuración abierto pero la "
+                     "lectura CDP no devolvió páginas útiles: revisar "
+                     "cdp_lectura.errores; pantalla sigue de respaldo")
     elif opciones:
         siguiente = ("el juego ya corre con opción de depuración "
                      f"({', '.join(opciones)}) pero sin puerto abierto "
@@ -3962,7 +4154,7 @@ def _vias_datos(reporte):
         siguiente = ("sin puerto ni claves nuevas; quedan las claves "
                      "plausibles ya conocidas y los identificadores "
                      "del código. El paso que destraba es relanzar con "
-                     "--remote-debugging-port, solo con permiso de Jose")
+                     "--remote-debugging-port=9222 (permiso ya dado; lo pone Jose a mano en Steam)")
     else:
         siguiente = ("sin puerto, sin claves plausibles nuevas: seguir "
                      "por pantalla y comparar la próxima sonda "
@@ -3974,12 +4166,20 @@ def _vias_datos(reporte):
             "puertos_abiertos_sin_verificar": (reporte.get("puertos") or {}).get("abiertos_sin_verificar") or [],
             "opciones_en_linea_comandos": opciones,
             "viable_ahora": bool(puertos),
-            "falta": ("nada: hay puerto abierto" if puertos else
-                      "el juego no abre puerto de depuración; habría "
-                      "que relanzarlo con --remote-debugging-port "
-                      "(opciones de lanzamiento de Steam) y reiniciar "
-                      "el juego, con permiso expreso de Jose; "
-                      "no se hace solo")},
+            "permiso_jose": "sí, 2026-12-17: relanzar una vez con "
+                            "depuración remota solo lectura; el "
+                            "programa nunca cierra ni reabre el "
+                            "juego solo, Jose lo relanza a mano",
+            "lectura": cdp or None,
+            "falta": ("nada: hay puerto abierto y se lee en solo "
+                      "lectura" if puertos else
+                      "Jose ya dio permiso: falta que él ponga "
+                      "--remote-debugging-port=9222 en Steam > "
+                      "IdleOn > Propiedades > Opciones de "
+                      "lanzamiento, cierre y reabra el juego una "
+                      "vez a mano y lo deje a mitad de pantalla; "
+                      "para quitarlo, borrar esa opción y "
+                      "reiniciar el juego")},
         "electron": {
             "node_integration_false": "nodeintegration: false" in texto_config,
             "context_isolation_true": "contextisolation: true" in texto_config,
@@ -4041,6 +4241,15 @@ def sonda_datos_juego(patrones=("idleon", "legends"), ruta_estado=None):
             reporte["carpetas_datos"])
     except Exception as e:
         reporte["claves_local_storage"] = {"error": str(e)}
+    # Depuración remota SOLO LECTURA (permiso de Jose 2026-12-17):
+    # si él relanzó el juego con --remote-debugging-port=9222, el
+    # puerto CDP verificado se lee sin escribir nada en el juego.
+    # El programa nunca cierra ni reabre el juego solo.
+    try:
+        reporte["cdp_lectura"] = leer_cdp_solo_lectura(
+            (reporte.get("puertos") or {}).get("cdp_verificados"))
+    except Exception as e:
+        reporte["cdp_lectura"] = {"error": str(e)[:200]}
     try:
         asar = (reporte.get("instalacion") or {}).get("app_asar") or {}
         estado = {
@@ -6361,11 +6570,12 @@ class App:
             return None
 
     def _sonda_constancia(self):
-        """Constancia honesta de la sonda de datos directos:
-        Electron sin puerto de depuración y sin clave de
-        cooldown en disco (diag-63da). No se inventa una vía;
-        relanzar el juego con depuración remota solo con
-        permiso de Jose."""
+        """Constancia honesta de la sonda de datos directos.
+        Jose dio permiso el 2026-12-17 para relanzar una vez con
+        depuración remota SOLO LECTURA, a mano por él en Steam; el
+        programa nunca cierra ni reabre el juego solo. Si el
+        puerto CDP está abierto se lee (cdp_lectura); si no, se
+        sigue por pantalla sin inventar datos."""
         sonda = getattr(self, "_sonda", None) or {}
         vias = sonda.get("vias_datos") or {}
         puertos = sonda.get("puertos") or {}
@@ -6385,12 +6595,22 @@ class App:
                 hay_puerto if sonda else None),
             "clave_cooldown_en_disco": (
                 False if sonda else None),
-            "via_datos_directos": "no disponible sin relanzar "
-                "el juego con depuración remota",
-            "siguiente_paso": "solo con permiso de Jose: "
-                "relanzar el juego con depuración remota y "
-                "leer estado/cooldown de memoria; mientras, "
-                "pantalla (glifos/OCR/Score)",
+            "via_datos_directos": (
+                "CDP solo lectura activo" if hay_puerto else
+                "esperando que Jose relance el juego a mano con "
+                "--remote-debugging-port=9222 en Steam (permiso "
+                "ya dado); mientras, pantalla"),
+            "cdp_lectura": sonda.get("cdp_lectura"),
+            "siguiente_paso": (
+                "usar lo leído por CDP si trae globales/claves de "
+                "minijuego útiles; pantalla de respaldo"
+                if hay_puerto else
+                "Jose: Steam > IdleOn > Propiedades > Opciones de "
+                "lanzamiento > --remote-debugging-port=9222, "
+                "cerrar y reabrir el juego una vez a mano, "
+                "dejarlo a mitad de pantalla y abrir el "
+                "programa; para quitarlo, borrar esa opción y "
+                "reiniciar el juego"),
             "sonda_cruda_resumen": _resumir_sonda(sonda)[0]
                 if sonda else None}
 
@@ -8125,8 +8345,11 @@ class App:
         return {k: bool(guardado.get(k, True)) for k in CHECKS_HACER}
 
     def _actividades_permitidas(self):
+        # Prioridad de Jose (2026-12-17): canastas, dardos, minería.
+        # La minería ya va última: solo cuando ambas actividades
+        # marcadas están en cooldown confirmado (_debe_minar).
         hacer = self._hacer()
-        return [m for m in ("darts", "hoops") if hacer[m]]
+        return [m for m in ("hoops", "darts") if hacer[m]]
 
     def _actividad_permitida(self, modo):
         return modo in self._actividades_permitidas()
@@ -9613,6 +9836,8 @@ class App:
             "_cal": None, "_cal_prev_zona": None,
             "_mineria_recogida_proxima": 0.0,
             "_mineria_recogida_espera_log_t": 0.0,
+            "_mineria_sitios_no_recogidos": set(),
+            "_mineria_recogida_pausa_hasta": 0.0,
         }
         for k, v in defectos.items():
             if not hasattr(self, k):
@@ -10594,6 +10819,8 @@ class App:
                              "desplazamiento")
                 else:
                     self._mineria_recogidos += 1
+                    self._mineria_sitios_no_recogidos = set()
+                    self._mineria_recogida_pausa_hasta = 0.0
                     # ore ganado verificado, por tipo; el sitio
                     # vuelve a cero intentos (diag-0331: un drop
                     # nuevo en el mismo sitio heredaba los
@@ -10629,7 +10856,24 @@ class App:
                     candidatos.append(
                         (self._mineria_clics_spot.get(spot, 0),
                          d["x"], spot, d))
-                if candidatos and ahora >= getattr(
+                if candidatos and ahora < getattr(
+                        self, "_mineria_recogida_pausa_hasta", 0.0):
+                    # Inventario probablemente lleno (Jose: deja de
+                    # poder recoger items): no insistir clicando
+                    # drops; seguir minando con Ctrl y reintentar
+                    # la recogida cuando venza la pausa.
+                    if ahora - getattr(
+                            self, "_mineria_recogida_espera_log_t",
+                            0.0) >= 60:
+                        self._mineria_recogida_espera_log_t = ahora
+                        log("MINERIA_RECOGIDA_PAUSA_INVENTARIO",
+                            visibles=len(drops),
+                            reintenta_en_s=round(
+                                self._mineria_recogida_pausa_hasta
+                                - ahora),
+                            nota="sospecha inventario lleno: sigo "
+                                 "minando sin clicar drops")
+                elif candidatos and ahora >= getattr(
                         self, "_mineria_recogida_proxima", 0.0):
                     # Recogida cada 10 s intercalada: un clic y a
                     # seguir minando; el horario del Ctrl NO se
@@ -10685,6 +10929,23 @@ class App:
                                 ahora + MINERIA_DROP_PAUSA_SITIO_S)
                             self._mineria_clics_spot[spot] = 0
                             self._mineria_no_recogidos += 1
+                            self._mineria_sitios_no_recogidos.add(spot)
+                            if len(self._mineria_sitios_no_recogidos) >= 2:
+                                # Dos sitios distintos sin recoger
+                                # seguidos: lo probable es inventario
+                                # lleno (Jose), no mala puntería.
+                                self._mineria_recogida_pausa_hasta = \
+                                    ahora + 300.0
+                                self._mineria_sitios_no_recogidos = set()
+                                log("MINERIA_INVENTARIO_LLENO_SOSPECHA",
+                                    nota="2 sitios sin recoger: pauso "
+                                         "la recogida 5 min, sigo "
+                                         "minando con Ctrl; si Jose "
+                                         "vacía el inventario, al "
+                                         "vencer la pausa reintento")
+                                self._set_status(
+                                    "Parece inventario lleno: dejo de "
+                                    "clicar drops 5 min y sigo minando.")
                             log("MINERIA_NO_RECOGIDO",
                                 pos=[round(mineral["x"]),
                                      round(mineral["y"])],
@@ -12391,16 +12652,14 @@ try {
         sin confirmar no bloquea: esa actividad se intenta de verdad y
         solo si el juego la rechaza con banner se registra el suyo.
         Preferencia: libre > sin confirmar > tiempo no confirmado ya
-        re-verificable; a igualdad, la actividad actual."""
+        re-verificable; a igualdad, la prioridad de Jose:
+        canastas, dardos, minería (2026-12-17)."""
         ahora = time.time() if ahora is None else ahora
         self._limpiar_cooldowns_vencidos(ahora)
         permitidas = self._actividades_permitidas()
         if not permitidas:
             return None
-        preferida = self.actividad or self._modo_actual()
-        orden = [m for m in (preferida,
-                             "hoops" if preferida == "darts" else "darts")
-                 if m in permitidas]
+        orden = [m for m in ("hoops", "darts") if m in permitidas]
         def rango(modo):
             if getattr(self, "_terminada_sin_cd", {}).get(modo):
                 # Recien terminada: su cooldown existe pero no se
@@ -12662,6 +12921,7 @@ try {
                             "identificadores_cercanos") or [])][:25],
                 cambios_desde_ultima_sonda=self._sonda.get(
                     "cambios_desde_ultima_sonda"),
+                cdp_lectura=self._sonda.get("cdp_lectura"),
                 siguiente_paso_datos=(self._sonda.get("vias_datos") or {}
                                       ).get("siguiente_paso"),
                 vias_datos=self._sonda.get("vias_datos"), archivo=ruta)
