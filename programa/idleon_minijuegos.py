@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-5"
+PROGRAMA_VERSION = "2026.12.17-6"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -970,7 +970,12 @@ def detect_rim(frame, near=None, origin=(0, 0), esc=1.0, full=None):
     W, H = full or (int(w / esc), int(h / esc))
     hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, np.array([0, 0, 215]), np.array([180, 50, 255]))
-    _mask_zero(mask, origin, esc, (W, H), x_lo=W * 0.50, y_lo=H * 0.08, y_hi=H * 0.95)
+    # diag-fa1a: el aro baja hasta casi el borde inferior (red en
+    # y=537 de 573) y el corte y_hi=0.95H dejaba solo fragmentos:
+    # aro invisible, partida viva dada por perdida. Sin corte
+    # inferior; x_hi excluye las letras blancas de EXIT.
+    _mask_zero(mask, origin, esc, (W, H), x_lo=W * 0.50,
+               x_hi=W * 0.92, y_lo=H * 0.08)
     cands = [c for c in _components(mask, origin, esc)
              if c["area"] >= 250 and 25 <= c["w"] <= W * 0.22 and 25 <= c["h"] <= H * 0.35]
     if not cands:
@@ -2265,6 +2270,8 @@ class App:
         self._retry_wait = 2.0      # espera creciente entre reintentos
         self._next_try = 0.0
         self._items_intentos = 0    # clics en ITEMS en este episodio (máx 2)
+        self._item_fallos_seguidos = 0  # diag-fa1a: ciclo ITEMS no encontrado
+        self._sin_aro_desde = 0.0
         self._items_espera_hasta = 0.0  # tras clic en ITEMS, dar tiempo a abrir
         self._ocr_avisado = False
         self._templates = {}
@@ -3552,11 +3559,35 @@ class App:
             return
         cliente = _desarrollo.GitHubLectura()
         # ¿Versión nueva de Natalia? (tras mandar, minando; o en
-        # cualquier momento del modo desarrollo)
-        nueva = _desarrollo.hay_version_nueva(
-            cliente, PROGRAMA_VERSION)
-        if nueva:
-            self._dev_actualizar(cliente, nueva)
+        # cualquier momento del modo desarrollo). Si la última
+        # verificación falló, no reintentar cada 30 s en silencio.
+        if time.time() >= getattr(self, "_dev_proxima_revision", 0):
+            nueva = _desarrollo.hay_version_nueva(
+                cliente, PROGRAMA_VERSION)
+            if nueva:
+                self._dev_actualizar(cliente, nueva)
+                return
+        atasco = bool(getattr(self, "_sin_avance_info", None)
+                      or getattr(self, "_loop_info", None))
+        if atasco and not self._dev_enviando and \
+                time.time() >= self._dev_proximo_intento and \
+                getattr(self, "_dev_atasco_mandado", None) is not \
+                (self._sin_avance_info or self._loop_info):
+            # diag-fa1a: el paro de emergencia pone running=False
+            # y el envío por atasco quedaba bloqueado por el gate
+            # de abajo: nunca mandaba. El atasco manda aunque la
+            # corrida ya se detuvo, una vez por atasco.
+            self._dev_atasco_mandado = (
+                self._sin_avance_info or self._loop_info)
+            cal = {}
+            try:
+                cal = self._mineria_cal_cfg()
+            except Exception:
+                pass
+            log("DESARROLLO_ENVIO_POR_ATASCO",
+                nota="atasco declarado: mando el diagnostico "
+                     "aunque la corrida se detuvo")
+            self._dev_enviar("atasco", cal)
             return
         if not self.running or dev.get("esperando_actualizacion"):
             return
@@ -3576,8 +3607,7 @@ class App:
             aprendizaje_nuevo,
             time.time() - self._dev_corrida_desde,
             ctrl_recien_medida=ctrl_nueva,
-            atasco=bool(getattr(self, "_sin_avance_info", None)
-                        or getattr(self, "_loop_info", None)))
+            atasco=atasco)
         if (suficiente and not self._dev_enviando
                 and time.time() >= self._dev_proximo_intento):
             self._dev_enviar(motivo, cal)
@@ -3722,9 +3752,16 @@ class App:
         log("DESARROLLO_ACTUALIZACION", ok=ok, detalle=detalle,
             version=nueva.get("version"))
         if not ok:
+            self._dev_proxima_revision = time.time() + 300
+            log("ERROR", contexto="actualizacion",
+                detalle="la version %s no paso la verificacion "
+                        "(%s); sigo con la %s y reviso de nuevo "
+                        "en 5 min" % (nueva.get("version"), detalle,
+                                      PROGRAMA_VERSION))
             self._dev_estado = (
                 "La versión nueva no pasó la verificación (%s). "
-                "Sigo con la actual." % detalle)
+                "Sigo con la actual y reviso de nuevo en 5 min."
+                % detalle)
             self._dev_reflejar()
             return
         dev = self._dev_cfg()
@@ -4232,7 +4269,17 @@ class App:
                                "esperando a que abra el inventario"))
         if self.estado in ("aprendiendo", "buscando_item", "error") \
                 and self._next_try > ahora:
-            candidatos.append((self._next_try, "reintento programado"))
+            # diag-fa1a: reintentos crecientes pausaban el watchdog
+            # para siempre (115 s acumulados y subiendo) y nunca se
+            # declaró el atasco. La pausa por reintentos tiene tope
+            # acumulado desde el último avance: pasado el tope, el
+            # conteo sin avance corre y dispara recuperación/paro.
+            pausado = self._pausa_progreso_acumulada + (
+                ahora - self._pausa_progreso_desde
+                if self._pausa_progreso_desde else 0.0)
+            if pausado < 25.0:
+                candidatos.append((self._next_try,
+                                   "reintento programado"))
         candidatos = [c for c in candidatos if c[0] > ahora]
         return max(candidatos) if candidatos else (0.0, "")
 
@@ -4294,16 +4341,18 @@ class App:
             return self._detener_por_sin_avance(ahora, sin_avance)
         return False
 
-    def _detener_por_sin_avance(self, ahora, sin_avance):
+    def _detener_por_sin_avance(self, ahora, sin_avance,
+                                motivo="sin_avance", detalle=""):
         """Termina la corrida (no reintenta en bucle) y genera el
         diagnóstico con motivo «sin_avance» para Natalia."""
         info = self._info_progreso(ahora)
-        info.update({"motivo": "sin_avance",
+        info.update({"motivo": motivo, "detalle": detalle,
                      "estado_donde_se_quedo": self.estado,
                      "tiempo_sin_avanzar_s": round(sin_avance, 1)})
         self._sin_avance_info = info
         self._sin_avance_disparado = True
-        log("SIN_AVANCE", motivo="sin_avance", estado=self.estado,
+        log("SIN_AVANCE", motivo=motivo, detalle=detalle,
+            estado=self.estado,
             actividad=self.actividad,
             tiempo_sin_avanzar_s=round(sin_avance, 1),
             limite_s=LIMITE_SIN_AVANCE_S,
@@ -4323,12 +4372,14 @@ class App:
             "Pare de emergencia: me atasque sin aprender nada "
             "nuevo ni recuperarme solo. Generando el "
             "diagnostico para Natalia…")
-        ruta = self.create_diagnostic("sin_avance", automatico=True)
+        ruta = self.create_diagnostic(motivo, automatico=True)
         if ruta:
-            self._set_status(f"Me detuve porque no avancé en "
-                            f"{int(LIMITE_SIN_AVANCE_S)} s. Diagnóstico "
-                            f"actualizado en {os.path.basename(ruta)} — "
-                            "ese es el que debes mandar a Natalia.")
+            self._set_status(
+                "Me detuve: %s. Diagnóstico actualizado en %s — "
+                "ese es el que debes mandar a Natalia."
+                % (detalle or "no avancé en %d s"
+                   % int(LIMITE_SIN_AVANCE_S),
+                   os.path.basename(ruta)))
         else:
             self._set_status("Me detuve porque no avancé y no pude crear "
                             "el diagnóstico; revisa el log y mándaselo a Natalia.")
@@ -7993,6 +8044,24 @@ try {
                                             "y sigo solo; mientras, observo.")
                             if time.time() - self.estado_desde > 20:
                                 self._auto_diag("juego-no-abierto")
+                    if (not modo_visto and det.get("platform")
+                            and self.actividad == "hoops"
+                            and time.time() - getattr(
+                                self, "_perdida_reciente_t", 0) < 120):
+                        # diag-fa1a: seguía dentro de canastas pero
+                        # sin aro clasificado se puso a buscar ITEMS
+                        # dentro del minijuego, en ciclo. Con la
+                        # plataforma visible la partida sigue: no
+                        # busco item, espero a reclasificar.
+                        log("PARTIDA_SIGUE_SIN_CLASIFICAR",
+                            actividad="hoops",
+                            nota="plataforma visible tras perdida "
+                                 "reciente: no busco ITEMS dentro "
+                                 "del minijuego")
+                        self._set_status(
+                            "Sigo dentro de canastas pero no veo el "
+                            "aro: espero a verlo, no busco items.")
+                        time.sleep(0.4); continue
                     if modo_visto and estado == "buscando_item":
                         # Partida viva: nunca buscar item ni esperar
                         # cooldown con el minijuego en pantalla.
@@ -8165,6 +8234,7 @@ try {
                             clics_items_previos=self._items_intentos)
                         self._diag_episodio = False
                         self._items_intentos = 0
+                        self._item_fallos_seguidos = 0
                         self._marcar_avance(f"item encontrado ({modo})", 3)
                         self._presion_larga_item(modo, (cx, cy), frame)
                         continue
@@ -8194,12 +8264,45 @@ try {
                             intentos=self._items_intentos,
                             nota="tras clic en ITEMS no aparecieron los items")
                     if time.time() - self.estado_desde > 6:
+                        # diag-fa1a: este ciclo se repetía con esperas
+                        # crecientes sin declarar atasco (parado en
+                        # silencio). Ahora: conteo, tope de espera y
+                        # a los 4 fallos seguidos recuperación o paro
+                        # con motivo claro en la salida.
+                        self._item_fallos_seguidos = getattr(
+                            self, "_item_fallos_seguidos", 0) + 1
+                        log("ITEM_NO_ENCONTRADO_CICLO", actividad=modo,
+                            fallos_seguidos=self._item_fallos_seguidos,
+                            nota="sin item ni boton ITEMS: cuento el "
+                                 "ciclo, no espero en silencio")
                         self._auto_diag("item-no-encontrado")
+                        if self._item_fallos_seguidos >= 4:
+                            self._item_fallos_seguidos = 0
+                            if self._hacer().get("minar") and \
+                                    self._actividad_disponible() is None:
+                                log("RECUPERACION_ITEM_A_MINERIA",
+                                    nota="sin item pero todo en "
+                                         "cooldown: a minar")
+                                self._set_estado(
+                                    "cooldown",
+                                    "sin item, todo en cooldown: mino")
+                                continue
+                            log("ERROR",
+                                contexto="item no encontrado, atasco",
+                                detalle="4 ciclos sin item ni boton "
+                                        "ITEMS; paro con motivo y "
+                                        "diagnostico para Natalia")
+                            self._detener_por_sin_avance(
+                                time.time(), 0.0,
+                                motivo="item_no_encontrado_atasco",
+                                detalle="no encontre el item ni el "
+                                        "boton ITEMS en 4 ciclos")
+                            continue
                         self._set_status("No encuentro el balón/dardos en el inventario. "
                                         "Diagnóstico actualizado en "
                                         "diagnostico-natalia.zip, mándaselo a Natalia.")
                         self._next_try = time.time() + self._retry_wait
-                        self._retry_wait = min(30.0, self._retry_wait * 2)
+                        self._retry_wait = min(10.0, self._retry_wait * 2)
                         self.estado_desde = time.time()
                         self._items_intentos = 0
                     else:
@@ -8321,6 +8424,7 @@ try {
                         if self._jugando_desde else None,
                         intentos=self.intentos.get(mode),
                         nota="re-detecto estado: cooldown, menú o reiniciar")
+                    self._perdida_reciente_t = now
                     self._marcar_avance(
                         f"actividad terminada o perdida detectada ({mode})",
                         forzar=True, reiniciar_nivel=True)
