@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-15"
+PROGRAMA_VERSION = "2026.12.17-16"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -579,33 +579,100 @@ def _sin_nulos(obj):
 MINERAL_UMBRAL = 0.45
 
 
-def _componer_captura_envio(partes, ancho_max=1280):
+# Jose 2026-12-17: «saca bien capturas de cuando algo falle, como
+# los loops, o cuando no acierte en el juego o no mande el
+# whatsapp». Captura de fallo = ventana completa a resolucion
+# real (sin bajar a 960: los digitos del banner y el texto de la
+# Salida no se leian), banda arriba con motivo/hora/estado, y la
+# optimizacion del diagnostico nunca la descarta por parecerse.
+CAPTURA_FALLO_CLAVES = (
+    "fallo", "loop", "atasco", "parada", "sin-avance",
+    "no-observable", "sin-disparo", "sin-clic", "no-entro",
+    "no-al-frente", "cooldown-ilegible", "cooldown-en-partida",
+    "whatsapp", "error", "excepcion", "tiro-fallado",
+    "jugando-sin-clic", "item-no-encontrado", "aviso-no",
+    "juego-no-abierto", "inicio-dardos-no-arranca", "sin-mineral",
+    "drop-no-recogido", "xp-sin-leer")
+
+
+def _es_captura_fallo(tipo):
+    t = str(tipo or "").lower()
+    return any(k in t for k in CAPTURA_FALLO_CLAVES)
+
+
+def _fuente_captura(ancho, grande=False):
+    from PIL import ImageFont
+    tam = max(20 if grande else 17,
+              int(ancho / (42 if grande else 58)))
+    for ruta in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                 "C:/Windows/Fonts/arialbd.ttf",
+                 "C:/Windows/Fonts/segoeuib.ttf"):
+        try:
+            return ImageFont.truetype(ruta, tam)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _banda_captura(imagen, titulo, detalle=""):
+    """Banda legible arriba de la captura: motivo + hora/estado.
+    No tapa la ventana: se agrega alto, no se pinta encima."""
+    from PIL import Image, ImageDraw
+    im = imagen.convert("RGB")
+    f1 = _fuente_captura(im.width, grande=True)
+    f2 = _fuente_captura(im.width)
+    lineas = [(str(titulo)[:110], f1, (255, 220, 120))]
+    if detalle:
+        # detalle en hasta 2 lineas cortadas por ancho aprox.
+        texto = str(detalle).replace("\n", " ")
+        corte = max(40, int(im.width / 11))
+        while texto and len(lineas) < 3:
+            lineas.append((texto[:corte], f2, (235, 235, 235)))
+            texto = texto[corte:]
+    alto = sum((getattr(f, "size", 18) + 10) for _, f, _ in lineas) + 12
+    lienzo = Image.new("RGB", (im.width, im.height + alto),
+                       (24, 24, 28))
+    dibujo = ImageDraw.Draw(lienzo)
+    y = 6
+    for texto, fuente, color in lineas:
+        dibujo.text((12, y), texto, font=fuente, fill=color)
+        y += getattr(fuente, "size", 18) + 10
+    lienzo.paste(im, (0, alto))
+    return lienzo
+
+
+def _componer_captura_envio(partes, ancho_max=1600, titulo="",
+                            detalle=""):
     """Jose 2026-12-17: al mandar el archivo, también una captura
     de pantalla de su PC. Apila ventana del juego y ventana del
-    programa con etiqueta, sin capturar el resto del escritorio
-    más de lo necesario. partes=[(titulo, imagen RGB numpy)].
-    Devuelve PIL.Image."""
+    programa con etiqueta, a resolucion real (tope 1600 de ancho
+    solo si la ventana es mas grande; antes 960 y no se leia).
+    partes=[(titulo, imagen RGB numpy)]. Devuelve PIL.Image."""
     from PIL import Image, ImageDraw
     bloques = []
     ancho = 0
-    for titulo, img in partes:
+    for titulo_parte, img in partes:
         im = Image.fromarray(img)
         if im.width > ancho_max:
             im = im.resize((ancho_max,
                             max(1, int(im.height * ancho_max
                                        / im.width))))
         ancho = max(ancho, im.width)
-        bloques.append((titulo, im))
-    alto_barra = 30
+        bloques.append((titulo_parte, im))
+    fuente = _fuente_captura(ancho, grande=True)
+    alto_barra = getattr(fuente, "size", 20) + 16
     alto = sum(im.height + alto_barra for _, im in bloques)
     lienzo = Image.new("RGB", (ancho, alto), (24, 24, 28))
     dibujo = ImageDraw.Draw(lienzo)
     y = 0
-    for titulo, im in bloques:
-        dibujo.text((10, y + 7), titulo, fill=(255, 220, 120))
+    for titulo_parte, im in bloques:
+        dibujo.text((12, y + 7), titulo_parte, font=fuente,
+                    fill=(255, 220, 120))
         y += alto_barra
         lienzo.paste(im, (0, y))
         y += im.height
+    if titulo:
+        lienzo = _banda_captura(lienzo, titulo, detalle)
     return lienzo
 
 
@@ -2325,7 +2392,7 @@ class App:
         self._health = {}  # nombre -> (ok, t) para semáforos
         self._capture_dir = os.path.join(DATA_DIR, "capturas")
         os.makedirs(self._capture_dir, exist_ok=True)
-        self._max_captures = 30
+        self._max_captures = 48
         self._feedback_counts = {}
         # optimización de recursos
         self._mon = None            # monitor (dict mss) conocido
@@ -3219,11 +3286,66 @@ class App:
             self._health["aro"] = (bool(det.get("rim")), now)
 
     def _queue_annotated(self, frame, mode, tipo, det):
-        """Encola la captura anotada; se guarda en otro hilo, sin frenar el bucle."""
+        """Encola la captura anotada; se guarda en otro hilo, sin
+        frenar el bucle. Las de FALLO van primero y nunca se
+        descartan porque la cola este llena de capturas normales:
+        se cae una normal pendiente, no la del fallo (Jose:
+        capturas bien sacadas de cuando algo falle)."""
         cola = getattr(self, "_capture_queue", None)
-        if cola is None or len(cola) >= 4:
+        if cola is None:
+            return
+        item = (frame, mode, tipo, dict(det or {}))
+        if _es_captura_fallo(tipo):
+            if len(cola) >= 12:
+                cola[:] = [c for c in cola
+                           if _es_captura_fallo(c[2])][:11]
+            cola.insert(0, item)
+            return
+        if len(cola) >= 6:
             return  # ya hay pendientes: no acumular trabajo
-        cola.append((frame, mode, tipo, dict(det)))
+        cola.append(item)
+
+    def _captura_fallo(self, tipo, modo=None, det=None, frame=None,
+                       motivo="", sincrona=False):
+        """Captura clara del fallo: ventana del juego completa a
+        resolucion real (ultimo frame o uno nuevo), anotada con
+        motivo/hora/estado. sincrona=True cuando el diagnostico se
+        genera enseguida (loop/parada) y la captura tiene que ir
+        dentro de ESE zip, no en el siguiente."""
+        try:
+            if frame is None:
+                frame = getattr(self, "_last_full", None)
+            if frame is None:
+                frame, _ = self._grab()
+            d = dict(det or {})
+            d.setdefault("motivo_captura", motivo or tipo)
+            d.setdefault("estado_captura",
+                         getattr(self, "estado", None))
+            modo = modo or getattr(self, "actividad", None) or "juego"
+            if sincrona:
+                return self._save_annotated(frame, modo, tipo, d)
+            self._queue_annotated(frame, modo, tipo, d)
+            return True
+        except Exception:
+            log_error("captura de fallo %s" % tipo)
+            return None
+
+    def _captura_pantalla_fallo(self, tipo, motivo=""):
+        """Pantalla completa tal como quedo (que ventana tapa a
+        cual): para loop/parada/IdleOn no al frente, donde la
+        ventana del juego sola no cuenta la historia. Sincrona."""
+        try:
+            import mss
+            with getattr(mss, "MSS", mss.mss)() as sct:
+                mon = sct.monitors[1]
+                img = np.array(sct.grab(mon))[:, :, :3][:, :, ::-1]
+            return self._save_annotated(
+                np.ascontiguousarray(img), "pantalla", tipo,
+                {"motivo_captura": motivo or tipo,
+                 "estado_captura": getattr(self, "estado", None)})
+        except Exception:
+            log_error("captura pantalla de fallo %s" % tipo)
+            return None
 
     def _capture_worker(self):
         while True:
@@ -3273,17 +3395,41 @@ class App:
                     cv2.rectangle(img, (x, y), (x + w, y + h), color, 3)
                 texto(f"dif {det['diferencia']:+.0f} obj {det['objetivo']:+.0f} "
                       f"err {det['error_px']:+.0f}px", 30, 50)
-            if img.shape[1] > 960:
-                esc = 960 / img.shape[1]
-                img = cv2.resize(img, (960, int(img.shape[0] * esc)))
-            nombre = (datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-                      + f"-{mode}-{tipo}.png")
-            ruta = os.path.join(self._capture_dir, nombre)
+            # Resolucion real, sin bajar a 960 (Jose: que se lea
+            # bien). Banda con motivo/hora/estado arriba.
             from PIL import Image
-            Image.fromarray(img).save(ruta, optimize=False, compress_level=3)
+            hora = datetime.datetime.now().strftime(
+                "%Y-%m-%d %H:%M:%S")
+            es_fallo = _es_captura_fallo(tipo)
+            titulo = ("FALLO " if es_fallo else "") + \
+                "%s (%s)" % (tipo, mode)
+            detalle = "%s | estado=%s | %s" % (
+                hora, det.get("estado_captura")
+                or getattr(self, "estado", "-"),
+                det.get("motivo_captura") or "")
+            imagen = _banda_captura(Image.fromarray(img), titulo,
+                                    detalle)
+            nombre = (datetime.datetime.now().strftime(
+                "%Y%m%d-%H%M%S-%f")[:-3]
+                      + f"-{mode}-{tipo}.jpg")
+            ruta = os.path.join(self._capture_dir, nombre)
+            imagen.save(ruta, quality=92 if es_fallo else 88)
+            # Poda: primero las normales viejas; las de fallo son
+            # la evidencia y se quedan hasta el final.
             caps = sorted(os.listdir(self._capture_dir))
-            for vieja in caps[:-self._max_captures]:
-                os.remove(os.path.join(self._capture_dir, vieja))
+            sobran = len(caps) - self._max_captures
+            if sobran > 0:
+                normales = [c for c in caps
+                            if not _es_captura_fallo(c)
+                            and not c.startswith("captura-envio-")]
+                fallos = [c for c in caps
+                          if _es_captura_fallo(c)]
+                for vieja in (normales + fallos)[:sobran]:
+                    try:
+                        os.remove(os.path.join(
+                            self._capture_dir, vieja))
+                    except OSError:
+                        pass
             log("CAPTURA", tipo=tipo, modo=mode, archivo=nombre)
             return ruta
         except Exception:
@@ -3525,6 +3671,14 @@ class App:
                        "intentos": self.intentos, "sin_confirmar": self.sin_confirmar,
                        "ocr_windows": getattr(self, "_ocr_windows_estado", {}),
                        "admin": getattr(self, "_admin_info", {}),
+                       "capturas": [
+                           {"archivo": c,
+                            "fallo": _es_captura_fallo(c)}
+                           for c in sorted(os.listdir(
+                               self._capture_dir))
+                           if os.path.getmtime(os.path.join(
+                               self._capture_dir, c))
+                           >= _SESION_DESDE - 5],
                        "eventos": list(_EVENTOS_DIAG),
                        "tiros": getattr(self, "_tiros_diag", []),
                        "sin_clic_historial": getattr(
@@ -3581,7 +3735,9 @@ class App:
                            "resultado, error), historial sin-clic, cooldowns, minería,\n"
                            "pasos del envío WhatsApp, loop, aprendizaje/tablas, sonda\n"
                            "de datos directos, log, ajustes/calibración y capturas\n"
-                           "anotadas por evento (solo duplicados fuera).\n")
+                           "anotadas por evento a resolucion real con motivo/hora;\n"
+                           "las de fallo (loop, tiro fallado, WhatsApp) nunca\n"
+                           "se descartan por parecerse.\n")
                 # Solo capturas de ESTA sesión: las de corridas
                 # anteriores confundían (diag-unico traía canastas
                 # viejas en una corrida solo de dardos).
@@ -3589,20 +3745,28 @@ class App:
                         if os.path.getmtime(os.path.join(
                             self._capture_dir, c)) >= _SESION_DESDE - 5
                         and not c.startswith("captura-envio-")]
-                # casi identicas fuera (hash perceptual), una
-                # por tipo de evento salvo fallos, tope 14, JPG
-                # calidad 82 a 960 de ancho: digitos/drops se
-                # siguen leyendo y pesa mucho menos que PNG.
+                # Jose: capturas de fallo bien sacadas y que la
+                # optimizacion NO las descarte por parecerse.
+                # Fallos primero (todos, resolucion real, JPG
+                # q92); normales despues, una por tipo y sin
+                # casi-identicas, a 1280 q85. Tope total 32.
                 from PIL import Image
                 import io as _io
                 hashes, por_tipo, elegidas = [], {}, []
-                for cap in reversed(caps):
+                ordenadas = sorted(
+                    caps, key=lambda c: (
+                        0 if _es_captura_fallo(c) else 1, c),
+                    reverse=False)
+                # dentro de cada grupo, las mas recientes primero
+                fallos_caps = [c for c in reversed(caps)
+                               if _es_captura_fallo(c)]
+                normales_caps = [c for c in reversed(caps)
+                                 if not _es_captura_fallo(c)]
+                for cap in fallos_caps + normales_caps:
                     tipo = re.sub(r"^\d+-\d+-", "", cap)
-                    tipo = re.sub(r"\.png$", "", tipo)
-                    es_fallo = any(k in tipo for k in (
-                        "no-observable", "sin-", "fallo",
-                        "error", "loop", "atasco"))
-                    if tipo in por_tipo and not es_fallo:
+                    tipo = re.sub(r"\.(png|jpg)$", "", tipo)
+                    es_fallo = _es_captura_fallo(tipo)
+                    if not es_fallo and tipo in por_tipo:
                         descartado["capturas_repetidas_tipo"] = \
                             descartado.get(
                                 "capturas_repetidas_tipo", 0) + 1
@@ -3611,31 +3775,39 @@ class App:
                         self._capture_dir, cap))
                     if img is None:
                         continue
-                    gris = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                    h = _hash_perceptual(gris)
-                    if not es_fallo and any(
-                            int((h != otro).sum()) <= 6
-                            for otro in hashes):
-                        descartado["capturas_casi_identicas"] = \
-                            descartado.get(
-                                "capturas_casi_identicas", 0) + 1
-                        continue
-                    hashes.append(h)
+                    if not es_fallo:
+                        gris = cv2.cvtColor(
+                            img, cv2.COLOR_BGR2GRAY)
+                        h = _hash_perceptual(gris)
+                        if any(int((h != otro).sum()) <= 6
+                               for otro in hashes):
+                            descartado[
+                                "capturas_casi_identicas"] = \
+                                descartado.get(
+                                    "capturas_casi_identicas",
+                                    0) + 1
+                            continue
+                        hashes.append(h)
                     por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
-                    elegidas.append((cap, img))
-                    if len(elegidas) >= 24:
+                    elegidas.append((cap, img, es_fallo))
+                    if len(elegidas) >= 32:
                         break
                 descartado["capturas_incluidas"] = len(elegidas)
-                for cap, img in reversed(elegidas):
+                descartado["capturas_fallo_incluidas"] = sum(
+                    1 for _, _, f in elegidas if f)
+                for cap, img, es_fallo in reversed(elegidas):
                     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                    if rgb.shape[1] > 960:
-                        esc = 960.0 / rgb.shape[1]
+                    tope = 1920 if es_fallo else 1280
+                    if rgb.shape[1] > tope:
+                        esc = tope / rgb.shape[1]
                         rgb = cv2.resize(rgb, None, fx=esc,
                                          fy=esc)
                     buf = _io.BytesIO()
                     Image.fromarray(rgb).save(
-                        buf, format="JPEG", quality=82)
-                    z.writestr("capturas/" + cap[:-4] + ".jpg",
+                        buf, format="JPEG",
+                        quality=92 if es_fallo else 85)
+                    base = re.sub(r"\.(png|jpg)$", "", cap)
+                    z.writestr("capturas/" + base + ".jpg",
                                buf.getvalue())
                 # La captura del envío siempre dentro, sin que
                 # la optimización la descarte por repetida.
@@ -3660,7 +3832,7 @@ class App:
                     for rn, rc in recortes.items():
                         buf = io.BytesIO()
                         Image.fromarray(rc).save(
-                            buf, format="JPEG", quality=85)
+                            buf, format="JPEG", quality=90)
                         z.writestr("recortes/" + rn, buf.getvalue())
                 z.writestr("optimizacion.json", json.dumps(
                     {"descartado_o_resumido": descartado,
@@ -3941,6 +4113,18 @@ class App:
                  "fallo anotado; en modo desarrollo mando el "
                  "diagnóstico solo con captura")
         self._set_status("Me detuve: %s" % detalle)
+        # Captura del fallo ANTES de mandar el diagnostico: la
+        # ventana del juego completa y la pantalla tal como quedo
+        # (que tapa a que), anotadas con el motivo. Sincronas
+        # para que vayan dentro de este zip.
+        self._captura_fallo(
+            "parada-" + re.sub(r"[^a-z0-9]+", "-",
+                               str(motivo).lower()),
+            motivo=detalle, sincrona=True)
+        self._captura_pantalla_fallo(
+            "parada-pantalla-" + re.sub(
+                r"[^a-z0-9]+", "-", str(motivo).lower()),
+            motivo=detalle)
         dev = self._dev_cfg()
         if dev.get("activo") and not getattr(
                 self, "_dev_enviando", False):
@@ -4057,7 +4241,7 @@ class App:
                 % (lleva // 60, lleva % 60, aprendizaje_nuevo))
             self._dev_reflejar()
 
-    def _captura_para_envio(self):
+    def _captura_para_envio(self, motivo=""):
         """Captura de pantalla de la PC para mandar junto al
         diagnóstico (Jose 2026-12-17): ventana del juego +
         ventana del programa apiladas; pantalla completa solo si
@@ -4106,13 +4290,20 @@ class App:
                             ("Pantalla completa de mi PC", img))
             if not partes:
                 raise RuntimeError("no pude capturar ninguna ventana")
-            imagen = _componer_captura_envio(partes)
+            imagen = _componer_captura_envio(
+                partes,
+                titulo="Captura al mandar el diagnostico "
+                       "IdleOn v" + PROGRAMA_VERSION,
+                detalle="%s | estado=%s | %s" % (
+                    datetime.datetime.now().strftime(
+                        "%Y-%m-%d %H:%M:%S"),
+                    getattr(self, "estado", "-"), motivo))
             os.makedirs(self._capture_dir, exist_ok=True)
             ruta = os.path.join(
                 self._capture_dir,
                 "captura-envio-%s.jpg" % datetime.datetime.now(
                 ).strftime("%Y%m%d-%H%M%S"))
-            imagen.save(ruta, quality=85)
+            imagen.save(ruta, quality=92)
             self._captura_envio_ruta = ruta
             self._captura_envio_error = None
             log("CAPTURA_ENVIO", archivo=os.path.basename(ruta),
@@ -4175,7 +4366,8 @@ class App:
             # Captura primero: queda dentro del diagnóstico y
             # sale como imagen junto al archivo. Si falla, el
             # error ya quedó en la Salida y se manda igual.
-            captura_envio = self._captura_para_envio()
+            captura_envio = self._captura_para_envio(
+                motivo=(parada["detalle"] if parada else motivo))
             ruta = self.create_diagnostic(
                 "envio_desarrollo", automatico=True)
             if not ruta or not os.path.exists(ruta):
@@ -4775,6 +4967,11 @@ class App:
             "Pare de emergencia: loop sin aprender nada nuevo "
             "ni recuperarme solo. Generando el diagnostico "
             "para Natalia…")
+        self._captura_fallo(
+            "loop-detectado", motivo="loop %s x%d en %s: %s" % (
+                info["tipo_deteccion"], info["repeticiones"],
+                self.estado, info["secuencia_repetida"]),
+            sincrona=True)
         ruta = self.create_diagnostic("loop", automatico=True)
         if ruta:
             self._set_status("Me detuve porque entré en un loop sin avanzar. "
@@ -5117,6 +5314,10 @@ class App:
             "Pare de emergencia: me atasque sin aprender nada "
             "nuevo ni recuperarme solo. Generando el "
             "diagnostico para Natalia…")
+        self._captura_fallo(
+            "sin-avance-atasco",
+            motivo=detalle or "sin avance %d s" % int(sin_avance),
+            sincrona=True)
         ruta = self.create_diagnostic(motivo, automatico=True)
         if ruta:
             self._set_status(
@@ -5615,6 +5816,14 @@ class App:
             return
         veces = self._banner_ilegible_veces.get(modo, 0) + 1
         self._banner_ilegible_veces[modo] = veces
+        # Captura del banner ilegible (ventana completa, se lee
+        # el banner arriba a la derecha): la primera vez y cuando
+        # ya persiste tras los reintentos cortos.
+        if veces == 1 or veces == COOLDOWN_REINTENTOS_CORTOS + 1:
+            self._captura_fallo(
+                "cooldown-ilegible-" + modo, modo,
+                motivo="banner de cooldown sin segundos legibles "
+                       "(vez %d)" % veces)
         if veces <= COOLDOWN_REINTENTOS_CORTOS:
             log("BANNER_ILEGIBLE_ESPERA_CORTA", actividad=modo,
                 veces=veces, espera_s=int(COOLDOWN_ESPERA_CORTA_S),
@@ -8402,6 +8611,28 @@ try {
         return despues
 
     def _resultado_auto(self, modo, resultado, detalle=None):
+        # Jose: captura bien sacada cuando no acierte. Antes del
+        # tiro, el clic y el resultado, anotadas con el resultado
+        # y el error; las de fallo no se descartan por parecerse.
+        if resultado != "acierto":
+            fotos = getattr(self, "_fotos_ultimo_tiro", {}) or {}
+            det_cap = {"motivo_captura":
+                       "tiro %s: resultado=%s error=%s" % (
+                           modo, resultado,
+                           (detalle or {}).get(
+                               "error_y",
+                               (detalle or {}).get("error_x")))}
+            if fotos.get("antes") is not None:
+                self._captura_fallo(
+                    "tiro-fallado-antes-" + str(resultado), modo,
+                    det_cap, frame=fotos["antes"])
+            if fotos.get("clic") is not None:
+                self._captura_fallo(
+                    "tiro-fallado-clic-" + str(resultado), modo,
+                    det_cap, frame=fotos["clic"])
+            self._captura_fallo(
+                "tiro-fallado-resultado-" + str(resultado), modo,
+                det_cap)
         # Cerrar el tiro en la tabla del diagnóstico.
         detalle0 = detalle or {}
         for tiro in reversed(getattr(self, "_tiros_diag", [])):
@@ -9346,6 +9577,8 @@ try {
                         else:
                             self._tiro_pendiente = {"modo": mode, "t": time.time(),
                                                     "det": dict(det), "observaciones": []}
+                        self._fotos_ultimo_tiro = {
+                            "antes": foto_previa, "clic": None}
                         if foto_previa is not None:
                             self._queue_annotated(foto_previa, mode, "antes-del-tiro", det)
                         s["clicks"] += 1
@@ -9378,6 +9611,9 @@ try {
                         try:
                             foto, _ = self._grab()
                             self._last_full = foto
+                            if getattr(self, "_fotos_ultimo_tiro",
+                                       None) is not None:
+                                self._fotos_ultimo_tiro["clic"] = foto
                             self._queue_annotated(foto, mode,
                                                   "clic-prueba" if self.test_mode.get() else "clic",
                                                   det)

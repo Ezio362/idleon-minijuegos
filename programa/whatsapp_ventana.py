@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import time
+import datetime
 import unicodedata
 
 
@@ -432,8 +433,10 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
     if not hwnd_wa:
         if captura_ruta and ventanas:
             try:
-                pantalla.captura_fallo(ventanas[0]["hwnd"],
-                                       captura_ruta)
+                pantalla.captura_fallo(
+                    ventanas[0]["hwnd"], captura_ruta,
+                    motivo="paso pestaña: no encontre WhatsApp "
+                           "Web en la ventana de Chrome abierta")
             except Exception:
                 pass
         return "fallo", ("paso pestaña: tu Chrome está abierto "
@@ -446,7 +449,9 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
     if fallo is not None:
         if captura_ruta:
             try:
-                pantalla.captura_fallo(hwnd_wa, captura_ruta)
+                pantalla.captura_fallo(
+                    hwnd_wa, captura_ruta,
+                    motivo="paso abrir chat: %s" % (fallo,))
             except Exception:
                 pass
         return fallo
@@ -455,7 +460,9 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
     if not ok:
         if captura_ruta:
             try:
-                pantalla.captura_fallo(hwnd_wa, captura_ruta)
+                pantalla.captura_fallo(
+                    hwnd_wa, captura_ruta,
+                    motivo="paso enviar archivo: %s" % detalle)
             except Exception:
                 pass
         return "fallo", detalle
@@ -765,17 +772,46 @@ class PantallaWindows:
             linea["y"] += oy
         return lineas
 
-    def captura_fallo(self, hwnd, ruta):
-        """Captura de la ventana al fallar, lista de chats
-        difuminada (sin datos de otros chats)."""
-        from PIL import ImageFilter
+    def captura_fallo(self, hwnd, ruta, motivo=""):
+        """Captura de la ventana TAL COMO QUEDO al fallar el
+        envio (Jose: bien sacada, que se vea donde se quedo).
+        Resolucion real, banda con motivo/hora arriba, lista de
+        chats difuminada por privacidad pero el chat destino
+        (encabezado a la derecha) visible."""
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
         rect = self._rect(hwnd)
         img, _ = self._capturar(rect)
+        img = img.convert("RGB")
         w, h = img.size
-        zona = img.crop((0, 0, int(w * 0.38), h)).filter(
-            ImageFilter.GaussianBlur(18))
-        img.paste(zona, (0, 0))
-        img.save(ruta, quality=82)
+        # Solo la lista de chats (izquierda, bajo la barra
+        # superior): el encabezado del chat destino se lee.
+        x1, y0 = int(w * 0.34), min(90, int(h * 0.12))
+        if x1 > 40 and h - y0 > 40:
+            zona = img.crop((0, y0, x1, h)).filter(
+                ImageFilter.GaussianBlur(18))
+            img.paste(zona, (0, y0))
+        try:
+            fuente = ImageFont.truetype(
+                "C:/Windows/Fonts/arialbd.ttf",
+                max(20, int(w / 48)))
+            fuente2 = ImageFont.truetype(
+                "C:/Windows/Fonts/arialbd.ttf",
+                max(17, int(w / 62)))
+        except Exception:
+            fuente = fuente2 = ImageFont.load_default()
+        alto = getattr(fuente, "size", 20) + \
+            getattr(fuente2, "size", 17) + 26
+        lienzo = Image.new("RGB", (w, h + alto), (24, 24, 28))
+        dibujo = ImageDraw.Draw(lienzo)
+        dibujo.text((12, 6), "FALLO ENVIO WHATSAPP",
+                    font=fuente, fill=(255, 220, 120))
+        dibujo.text(
+            (12, getattr(fuente, "size", 20) + 12),
+            ("%s | %s" % (datetime.datetime.now().strftime(
+                "%Y-%m-%d %H:%M:%S"), motivo))[:130],
+            font=fuente2, fill=(235, 235, 235))
+        lienzo.paste(img, (0, alto))
+        lienzo.save(ruta, quality=92)
 
     # -- mouse y teclado ------------------------------------------
     def clic_abs(self, x, y):

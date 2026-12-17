@@ -25,6 +25,7 @@ lo instala solo.
 Resultados posibles (texto simple para la ventana):
   ok / qr (escanear QR) / chat_no_encontrado / fallo
 """
+import datetime
 import os
 import subprocess
 import time
@@ -77,20 +78,45 @@ def _hay_qr(page):
     return _primero(page, SEL_QR, timeout_ms=1500) is not None
 
 
-def _captura_fallo(page, captura_ruta):
-    """Captura de WhatsApp al fallar, con la lista de chats
-    (izquierda) difuminada: evidencia sin datos de otros chats."""
+def _captura_fallo(page, captura_ruta, motivo=""):
+    """Captura de WhatsApp TAL COMO QUEDO al fallar el envio:
+    resolucion real, banda con motivo/hora, lista de chats
+    difuminada por privacidad y chat destino visible."""
     if not captura_ruta:
         return
     try:
         page.screenshot(path=captura_ruta)
-        from PIL import Image, ImageFilter
+        from PIL import (Image, ImageDraw, ImageFilter,
+                         ImageFont)
         img = Image.open(captura_ruta).convert("RGB")
         w, h = img.size
-        zona = img.crop((0, 0, int(w * 0.38), h)).filter(
-            ImageFilter.GaussianBlur(18))
-        img.paste(zona, (0, 0))
-        img.save(captura_ruta, quality=82)
+        x1, y0 = int(w * 0.34), min(90, int(h * 0.12))
+        if x1 > 40 and h - y0 > 40:
+            zona = img.crop((0, y0, x1, h)).filter(
+                ImageFilter.GaussianBlur(18))
+            img.paste(zona, (0, y0))
+        try:
+            fuente = ImageFont.truetype(
+                "C:/Windows/Fonts/arialbd.ttf",
+                max(20, int(w / 48)))
+            fuente2 = ImageFont.truetype(
+                "C:/Windows/Fonts/arialbd.ttf",
+                max(17, int(w / 62)))
+        except Exception:
+            fuente = fuente2 = ImageFont.load_default()
+        alto = getattr(fuente, "size", 20) + \
+            getattr(fuente2, "size", 17) + 26
+        lienzo = Image.new("RGB", (w, h + alto), (24, 24, 28))
+        dibujo = ImageDraw.Draw(lienzo)
+        dibujo.text((12, 6), "FALLO ENVIO WHATSAPP",
+                    font=fuente, fill=(255, 220, 120))
+        dibujo.text(
+            (12, getattr(fuente, "size", 20) + 12),
+            ("%s | %s" % (datetime.datetime.now().strftime(
+                "%Y-%m-%d %H:%M:%S"), motivo))[:130],
+            font=fuente2, fill=(235, 235, 235))
+        lienzo.paste(img, (0, alto))
+        lienzo.save(captura_ruta, quality=92)
     except Exception:
         pass
 
@@ -131,7 +157,7 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     envía verificando que apareció. (ok, detalle)."""
     adjuntar = _primero(page, SEL_ADJUNTAR)
     if adjuntar is None:
-        _captura_fallo(page, captura_ruta)
+        _captura_fallo(page, captura_ruta, "paso adjuntar: no vi el botón")
         return False, "no vi el botón de adjuntar"
     adjuntar.click()
     page.wait_for_timeout(800)
@@ -149,7 +175,7 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     else:
         entrada.set_input_files(ruta)
     if entrada is None:
-        _captura_fallo(page, captura_ruta)
+        _captura_fallo(page, captura_ruta, "paso adjuntar: no pude adjuntar")
         return False, "no pude adjuntar el archivo"
     page.wait_for_timeout(1500)
     caption = _primero(page, SEL_CAPTION, timeout_ms=5000)
@@ -161,7 +187,7 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
             pass
     enviar = _primero(page, SEL_ENVIAR, timeout_ms=5000)
     if enviar is None:
-        _captura_fallo(page, captura_ruta)
+        _captura_fallo(page, captura_ruta, "paso enviar: no vi el botón")
         return False, "no vi el botón de enviar"
     enviar.click()
     nombre_archivo = os.path.basename(ruta)
@@ -177,7 +203,7 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
         except Exception:
             pass
         page.wait_for_timeout(1000)
-    _captura_fallo(page, captura_ruta)
+    _captura_fallo(page, captura_ruta, "paso verificar: no confirmé que salió")
     return False, "no confirmé que el mensaje salió"
 
 
@@ -196,7 +222,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         if _primero(page, SEL_BUSCAR, timeout_ms=2000) is not None:
             break
         if time.time() > limite:
-            _captura_fallo(page, captura_ruta)
+            _captura_fallo(page, captura_ruta, "paso sesión: QR visible")
             return "qr", "Escanea el QR de WhatsApp Web"
         page.wait_for_timeout(2000)
     buscar = _primero(page, SEL_BUSCAR)
@@ -214,7 +240,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         except Exception:
             continue
     if chat is None:
-        _captura_fallo(page, captura_ruta)
+        _captura_fallo(page, captura_ruta, "paso abrir chat: no encontrado %s" % nombre_chat)
         return "chat_no_encontrado", nombre_chat
     chat.click()
     page.wait_for_timeout(1200)

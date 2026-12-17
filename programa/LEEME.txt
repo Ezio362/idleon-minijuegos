@@ -288,3 +288,11 @@ VERSIÓN 2026.12.17-14
 - La ventana abre completa, sin barra de scroll si todo cabe.
 - El diagnóstico trae eventos con hora, cada tiro, historial
   sin-clic, pasos del envío y capturas por evento.
+- Capturas de fallo bien sacadas: cuando algo falla (loop,
+  atasco, parada, tiro que no acierta o no se ve, cooldown
+  ilegible, IdleOn no al frente, envío de WhatsApp que no sale)
+  guarda la ventana completa a resolución real, anotada arriba
+  con motivo, hora y estado; el tiro fallado va con antes, clic
+  y resultado, y el fallo de WhatsApp con la pantalla donde se
+  quedó (lista de chats difuminada, chat destino visible). Esas
+  capturas nunca se descartan por parecerse a otra.
