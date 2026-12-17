@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-33"
+PROGRAMA_VERSION = "2026.12.17-34"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -5689,7 +5689,13 @@ class App:
 
     def _texto_criterio_envio(self, nuevos=None):
         """Que falta para que el diagnostico se mande solo,
-        visible en ventana (Jose: criterio claro)."""
+        visible en ventana (Jose: criterio claro y consistente).
+
+        Criterio unico vigente (Jose 2026-12-17): envio normal
+        tras juntar 3 min de dardos + 3 min de canastas + 3 min
+        de mineria. El texto viejo de 5/10 min por aprendizaje
+        contradecia el contador 3+3+3 de arriba; ya no existe.
+        Atascos/parada no manual siguen mandando ya."""
         dev = self.cfg.get("desarrollo") or {}
         if not dev.get("activo"):
             return ("envío: apagado (modo desarrollo off; "
@@ -5699,33 +5705,25 @@ class App:
         if not getattr(self, "running", False):
             return ("envío: en pausa (no mando hasta que "
                     "corras con F8; atasco/parada ya mandó)")
-        if nuevos is None:
-            nuevos = max(0, getattr(self, "_aprendizaje_total", 0)
-                         - int(dev.get("aprendizaje_enviado")
-                               or 0))
-        desde = getattr(self, "_dev_corrida_desde", None)
-        lleva = int(time.time() - desde) if desde else 0
         proximo = getattr(self, "_dev_proximo_intento", 0) or 0
         if proximo > time.time():
-            return ("envío: reintento en %d:%02d (datos nuevos: "
-                    "%d) o inmediato si me atasco"
-                    % ((proximo - time.time()) // 60,
-                       (proximo - time.time()) % 60, nuevos))
-        if lleva < 300:
-            falta = 300 - lleva
-            return ("envío: faltan %d:%02d corriendo y datos "
-                    "(tipos de aprendizaje nuevos: %d; a los "
-                    "5 min con 8, a los 10 con 3; atasco/parada: ya)"
-                    % (falta // 60, falta % 60, nuevos))
-        if nuevos >= 8 or (lleva >= 600 and nuevos >= 3):
-            return ("envío: criterio cumplido (datos nuevos: "
-                    "%d), sale en la próxima revisión" % nuevos)
-        if lleva < 600:
-            return ("envío: datos nuevos %d/8 (o %d/3 a los "
-                    "10 min); atasco/parada: ya"
-                    % (nuevos, nuevos))
-        return ("envío: datos nuevos %d/3 para mandar; "
-                "atasco/parada: ya" % nuevos)
+            falta_re = int(proximo - time.time())
+            return ("envío: reintento en %d:%02d o inmediato "
+                    "si me atasco"
+                    % (falta_re // 60, falta_re % 60))
+        tiempos = getattr(self, "_recop_tiempos", None) or {}
+        def _fmt(clave):
+            v = int(min(180.0, float(tiempos.get(clave) or 0)))
+            return "%d:%02d/3:00" % (v // 60, v % 60)
+        detalle = ("dardos %s, canastas %s, minería %s"
+                   % (_fmt("darts"), _fmt("hoops"),
+                      _fmt("mineria")))
+        if all(float(tiempos.get(c) or 0) >= 180.0
+               for c in ("darts", "hoops", "mineria")):
+            return ("envío: 3+3+3 completo (%s), sale en la "
+                    "próxima revisión" % detalle)
+        return ("envío: al completar 3 min de cada uno "
+                "(%s); atasco/parada: ya" % detalle)
 
     def _mover_ventana_juego(self, rect):
         """Mueve/redimensiona la ventana del juego a rect (x,y,w,h)

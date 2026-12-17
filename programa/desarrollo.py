@@ -21,13 +21,9 @@ RAW = "https://raw.githubusercontent.com/" + REPO + "/main/"
 API_CONTENTS = ("https://api.github.com/repos/" + REPO +
                 "/contents/")
 
-APRENDIZAJE_MINIMO = 8
-# Jose 2026-12-17: que recopile datos por un rato, no solo
-# recién inicie el programa. Nada se manda antes de este
-# tiempo corriendo (salvo atasco de verdad).
-TIEMPO_RECOPILANDO_S = 300.0
-TIEMPO_MINIMO_S = 600.0
-APRENDIZAJE_CON_TIEMPO = 3
+# Criterio viejo retirado (Jose 2026-12-17): ya no manda a
+# los 5 min con 8 aprendizajes ni a los 10 con 3. El unico
+# envio normal es completar la recopilacion 3+3+3 de abajo.
 # Jose 2026-12-17: antes de enviar el archivo juntar 3 min de
 # dardos, 3 min de canastas y 3 min de minería. Es condición
 # necesaria del envío normal (la parada por atasco fuera de
@@ -77,21 +73,13 @@ def datos_suficientes(aprendizaje_nuevo, segundos_corriendo,
     datos pedidos); antes, nunca, aunque haya aprendizaje."""
     if atasco:
         return True, "atasco"
-    if tiempos_actividad is not None:
-        faltan = faltan_recopilacion(tiempos_actividad)
-        if any(v > 0 for v in faltan.values()):
-            return False, "recopilando_3min_cada_actividad"
-        return True, "recopilacion_3min_dardos_canastas_mineria"
-    if segundos_corriendo < TIEMPO_RECOPILANDO_S:
-        return False, "recopilando"
-    if ctrl_recien_medida and aprendizaje_nuevo >= 3:
-        return True, "velocidad_ctrl_medida"
-    if aprendizaje_nuevo >= APRENDIZAJE_MINIMO:
-        return True, "aprendizaje_nuevo_%d" % aprendizaje_nuevo
-    if (segundos_corriendo >= TIEMPO_MINIMO_S
-            and aprendizaje_nuevo >= APRENDIZAJE_CON_TIEMPO):
-        return True, "tiempo_con_aprendizaje"
-    return False, ""
+    # Sin tiempos de recopilacion no hay envio normal: el
+    # criterio viejo 5/10 min por aprendizaje quedo retirado
+    # (Jose 2026-12-17) para que ventana y criterio coincidan.
+    faltan = faltan_recopilacion(tiempos_actividad)
+    if any(v > 0 for v in faltan.values()):
+        return False, "recopilando_3min_cada_actividad"
+    return True, "recopilacion_3min_dardos_canastas_mineria"
 
 
 class GitHubLectura:

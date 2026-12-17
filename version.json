@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-33",
- "fecha": "2026-12-17T19:11:25",
- "notas": "diag00fcca33 (-31): CRITICO version.json vuelve a lista compatible (la -32 dict rompia actualizador -31) y actualizador acepta dict+lista; cooldown banner fijo estancado no escala 600s; canastas acierto Score error>45 no ensena; nunca UAC solo zip+texto version",
+ "version": "2026.12.17-34",
+ "fecha": "2026-12-17T19:15:44",
+ "notas": "Jose ventana contradictoria: texto inferior envio ya no dice 5/10 min por aprendizaje; criterio unico consistente 3 min dardos + 3 canastas + 3 mineria en ventana y en datos_suficientes (sin tiempos no hay envio normal); atasco/parada sigue ya; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "8246f116dd8cea4730abfa3b77dc49569293545d9ef93617825cc1e0f1b49c48"
+   "sha256": "819ca069706373b4323fd8ca4edd2e49546f8bd1114f59e4bb96279acbe0ae05"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "2767033b9efcd7dd4ebb747a2627f53fff76c4822caee484b655fc1b60a583c3"
+   "sha256": "c2fe2ece15989cd8aec3eaed32c275dffe4fff6ed31cf670b976c5feecde4d0e"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
