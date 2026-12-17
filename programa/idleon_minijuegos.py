@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-22"
+PROGRAMA_VERSION = "2026.12.17-23"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -87,7 +87,8 @@ def clasificar_salida(evento, datos=None):
     datos = datos or {}
     ev = str(evento or "").upper()
     if ev in ("ARRANQUE", "AUTOPRUEBA", "DEPENDENCIA", "MONITOR",
-              "HOTKEYS", "VENTANA", "MODO_DESARROLLO"):
+              "HOTKEYS", "VENTANA", "MODO_DESARROLLO",
+              "PLANTILLA_DEBIL"):
         return "funcionamiento"  # diag-142a: no son errores
     texto = " ".join("%s=%s" % kv for kv in datos.items()
                      if kv[0] != "cfg").lower()
@@ -120,7 +121,8 @@ def _linea_corta_salida(linea):
     if not m:
         return linea.strip()[:110]
     datos = re.sub(r"\s+", " ", m.group(3)).strip()
-    return ("%s %s %s" % (m.group(1), m.group(2), datos))[:110]
+    datos = re.sub(r"([,{])", r"\1 ", datos)  # wrap en columna
+    return ("%s %s %s" % (m.group(1), m.group(2), datos))[:160]
 # Jose 2026-12-17: «el diagnóstico tiene que ayudarte a hacer que
 # el programa quede totalmente funcional». Eventos estructurados
 # con hora (no solo texto de log): estados, tiros, cooldowns,
@@ -245,6 +247,16 @@ def _win32():
     decl(u, "GetWindowRect", wintypes.BOOL, [wintypes.HWND, ctypes.POINTER(wintypes.RECT)])
     decl(u, "EnumWindows", wintypes.BOOL, [ctypes.c_void_p, wintypes.LPARAM])
     decl(u, "SystemParametersInfoW", wintypes.BOOL, [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT])
+    decl(u, "IsZoomed", wintypes.BOOL, [wintypes.HWND])
+    decl(u, "IsIconic", wintypes.BOOL, [wintypes.HWND])
+    decl(u, "ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int])
+    decl(u, "SetWindowPos", wintypes.BOOL,
+         [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+          ctypes.c_int, ctypes.c_int, wintypes.UINT])
+    decl(u, "WindowFromPoint", wintypes.HWND, [wintypes.POINT])
+    decl(u, "GetAncestor", wintypes.HWND, [wintypes.HWND, wintypes.UINT])
+    decl(u, "GetWindowThreadProcessId", wintypes.DWORD,
+         [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)])
     decl(k, "OpenProcess", wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD])
     decl(k, "CloseHandle", wintypes.BOOL, [wintypes.HANDLE])
     decl(k, "GetLastError", wintypes.DWORD, [])
@@ -267,6 +279,59 @@ def _rect_sin_tapar(juego, area):
     if not candidatos:
         return None
     return max(candidatos, key=lambda c: c[0] * c[1])
+
+def _solape(a, b):
+    """Área de intersección de dos rects (x,y,w,h); 0 = no se tapan."""
+    if not a or not b:
+        return 0
+    ancho = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    alto = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return max(0, ancho) * max(0, alto)
+
+def _acomodo_sin_solape(juego, area):
+    """Dónde va cada ventana para que NO se tapen (Jose: la del
+    programa quedaba por arriba de la del juego). Devuelve
+    (prog (w,h,x,y), juego_nuevo (x,y,w,h)|None, modo):
+    - hueco libre junto al juego: programa ahí, juego no se toca
+      (ancho topado a media pantalla, como el mockup).
+    - sin hueco (juego maximizado/pantalla completa): pantalla
+      partida, programa mitad izquierda y juego mitad derecha
+      completo y visible; hay que mover el juego.
+    En ambos casos _solape(prog, juego) == 0."""
+    ax, ay, aw, ah = area
+    libre = _rect_sin_tapar(juego, area)
+    if libre is not None and ((libre[1] >= ah - 2
+                               and libre[0] < aw * 0.42)
+                              or (libre[0] >= aw - 2
+                                  and libre[1] < ah * 0.55)):
+        libre = None   # hueco muy angosto: mejor pantalla partida
+    if libre is not None:
+        w, h, x, y = libre
+        if h >= ah - 2 and w > aw // 2:   # franja lateral ancha
+            w = max(320, aw // 2)
+            if x > ax:                    # franja derecha: pegar
+                x = ax + aw - w           # al borde derecho
+        return (w, h, x, y), None, "hueco_libre"
+    mitad = max(320, aw // 2)
+    prog = (mitad, max(320, ah), ax, ay)
+    juego_nuevo = (ax + mitad, ay, max(320, aw - mitad), ah)
+    return prog, juego_nuevo, "pantalla_partida"
+
+def _rect_juego_actual():
+    """(rect (x,y,w,h), hwnd) de la ventana del juego ahora mismo,
+    o (None, None). La enfocada manda; si no, la más grande."""
+    mejor = None
+    for v in _ventanas_juego().get("ventanas") or []:
+        x0, y0, x1, y1 = v["rect"]
+        if x1 - x0 < 200 or y1 - y0 < 150:
+            continue
+        clave = (bool(v.get("enfocada")), (x1 - x0) * (y1 - y0))
+        if mejor is None or clave > mejor[0]:
+            mejor = (clave, (x0, y0, x1 - x0, y1 - y0),
+                     int(v.get("hwnd") or 0) or None)
+    if mejor is None:
+        return None, None
+    return mejor[1], mejor[2]
 
 # Watchdog de progreso: si con F8 activo pasan estos segundos sin un
 # avance real (ver App._marcar_avance), el programa se detiene solo y
@@ -488,6 +553,18 @@ def _mineria_cal_elegir(tabla):
                      "(mejor fracción %.2f): no invento un óptimo"
                      % max(f["fraccion"] for f in filas)}
 
+def _error_visible(err, tope=250.0):
+    """Error predicho para ventana: fuera del tablero no se
+    muestra una extrapolacion absurda (+836px en foto v22: el
+    angulo detectado estaba fuera de la oscilacion real y el
+    modelo extrapolo 60 grados x 12px). Se acota y se dice."""
+    if err is None:
+        return "sin leer"
+    if abs(err) > tope:
+        return "%s%.0fpx (fuera del tablero)" % (
+            ">+" if err > 0 else "<-", tope)
+    return "%+.0fpx" % err
+
 def _fmt_seg(seg):
     """Segundos -> '45 s' / '7:49' / '1:02:03' para la ventana."""
     seg = max(0, int(round(seg)))
@@ -562,6 +639,26 @@ def _clasificar_glifo(bitmap, plantillas):
     if mejor >= 0.58 and mejor - segundo >= 0.09:
         return digito, round(mejor, 3)
     return None, round(mejor, 3)
+
+def _candidatos_glifo(bitmap, plantillas):
+    """[(dígito, score)] ordenado: evidencia de cada lectura de
+    cooldown (qué más pudo ser cada glifo)."""
+    g = _glifo_norm(bitmap)
+    if not g.any():
+        return []
+    salida = []
+    for digito, lista in (plantillas or {}).items():
+        mejor = 0.0
+        for tpl in lista:
+            t = _glifo_norm(tpl)
+            if not t.any():
+                continue
+            inter = float(np.minimum(g, t).sum())
+            union = float(np.maximum(g, t).sum())
+            mejor = max(mejor, inter / union if union else 0.0)
+        salida.append((str(digito), round(mejor, 3)))
+    salida.sort(key=lambda par: -par[1])
+    return salida
 
 def _deducir_digitos_temporal(observaciones):
     """Auto-etiquetado seguro: un glifo solo se etiqueta si TODAS
@@ -768,6 +865,264 @@ def _sin_nulos(obj):
     if isinstance(obj, list):
         return [_sin_nulos(v) for v in obj]
     return obj
+
+
+# ---------- recopilación ampliada (pedido de Jose) ----------
+# Buffer circular acotado, sin bajar fps: eventos/detecciones
+# crudas y rechazadas, entradas del modelo por frame, secuencia
+# de frames de tiro/inicio (miniaturas JPEG), vuelo completo,
+# timestamps finos de clic, tiempos por fase, serie fps/cpu,
+# serie rects/solape/foco, avisos/XP crudos de minería, lecturas
+# de cooldown con crop/glifos/candidatos, pasos WhatsApp y
+# snapshots de estado. Se congela en tiro/fallo/loop/cooldown
+# dudoso/envío. Todo con topes y manifiesto de qué se descartó
+# y por qué (tope de eventos/frames/bytes), para que el zip no
+# crezca sin control ni el bucle se frene guardando.
+RECOP_MAX_EVENTOS = 4000
+RECOP_MAX_FRAMES = 48
+RECOP_MAX_BYTES_FRAMES = 6 * 1024 * 1024
+RECOP_MAX_CONGELADOS = 6
+RECOP_FRAME_ANCHO = 480
+
+def _recop_sanear(obj, profundidad=0):
+    """Datos JSON-seguros y acotados para la recopilación."""
+    if obj is None or isinstance(obj, (bool, int)):
+        return obj
+    if isinstance(obj, float):
+        return round(obj, 3) if math.isfinite(obj) else None
+    if isinstance(obj, str):
+        return obj[:300]
+    if profundidad >= 4:
+        return str(obj)[:120]
+    if isinstance(obj, dict):
+        return {str(k)[:60]: _recop_sanear(v, profundidad + 1)
+                for k, v in list(obj.items())[:40]}
+    if isinstance(obj, (list, tuple)):
+        return [_recop_sanear(v, profundidad + 1)
+                for v in list(obj)[:80]]
+    # numpy y demás: escalar si se puede, si no texto corto
+    try:
+        return _recop_sanear(obj.item(), profundidad + 1)
+    except Exception:
+        return str(obj)[:120]
+
+class _Recopilacion:
+    """Buffer circular de evidencia con manifiesto de descartes."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self.eventos = []          # {t, hora, tipo, datos}
+        self.frames = []           # {nombre,t,etiqueta,datos,jpeg}
+        self.congelados = []       # snapshots al congelar
+        self.descartados = {}      # "tipo:motivo" -> n
+        self._seq_frame = 0
+        self._ultimo_congelar = {}  # motivo -> t (anti-spam)
+        self.serie_fps_cpu = []
+        self.fases = {}            # fase -> {n,total_ms,max_ms}
+        self.fases_serie = []
+        self.serie_rects = []
+        self.serie_avisos = []
+        self.serie_xp = []
+        self.snapshots = []
+
+    def _descartar(self, tipo, motivo, n=1):
+        clave = "%s:%s" % (tipo, motivo)
+        self.descartados[clave] = self.descartados.get(clave, 0) + n
+
+    def registrar(self, tipo, datos=None, t=None):
+        t = time.time() if t is None else t
+        with self._lock:
+            self.eventos.append({
+                "t": round(t, 3),
+                "hora": datetime.datetime.fromtimestamp(t).strftime(
+                    "%H:%M:%S.%f")[:-3],
+                "tipo": str(tipo)[:60],
+                "datos": _recop_sanear(datos or {})})
+            exceso = len(self.eventos) - RECOP_MAX_EVENTOS
+            if exceso > 0:
+                for ev in self.eventos[:exceso]:
+                    self._descartar(ev["tipo"], "tope_eventos")
+                del self.eventos[:exceso]
+
+    def frame(self, frame_np, etiqueta, datos=None, t=None):
+        """Miniatura JPEG de un frame (secuencia tiro/inicio,
+        vuelo, crop de cooldown). Acotado por n.º y bytes; lo
+        que sale del buffer se cuenta en el manifiesto."""
+        if frame_np is None:
+            return None
+        t = time.time() if t is None else t
+        try:
+            img = frame_np
+            h, w = img.shape[:2]
+            if w > RECOP_FRAME_ANCHO:
+                esc = RECOP_FRAME_ANCHO / float(w)
+                img = cv2.resize(img, (RECOP_FRAME_ANCHO,
+                                       max(2, int(h * esc))))
+            ok, buf = cv2.imencode(
+                ".jpg", cv2.cvtColor(img, cv2.COLOR_RGB2BGR),
+                [cv2.IMWRITE_JPEG_QUALITY, 68])
+            if not ok:
+                self._descartar(etiqueta, "jpeg_fallo")
+                return None
+            jpeg = buf.tobytes()
+        except Exception:
+            self._descartar(etiqueta, "frame_ilegible")
+            return None
+        with self._lock:
+            self._seq_frame += 1
+            nombre = "%04d-%s.jpg" % (
+                self._seq_frame,
+                re.sub(r"[^a-z0-9]+", "-",
+                       str(etiqueta).lower())[:40])
+            self.frames.append({
+                "nombre": nombre, "t": round(t, 3),
+                "etiqueta": str(etiqueta)[:60],
+                "datos": _recop_sanear(datos or {}),
+                "jpeg": jpeg})
+            while len(self.frames) > RECOP_MAX_FRAMES:
+                viejo = self.frames.pop(0)
+                self._descartar(viejo["etiqueta"], "tope_frames")
+            while (sum(len(f["jpeg"]) for f in self.frames)
+                   > RECOP_MAX_BYTES_FRAMES and len(self.frames) > 1):
+                viejo = self.frames.pop(0)
+                self._descartar(viejo["etiqueta"], "tope_bytes")
+            return nombre
+
+    def congelar(self, motivo, datos=None, min_intervalo_s=0.0):
+        """Congela eventos+frames actuales (tiro/fallo/loop/
+        cooldown dudoso/envío). Anti-spam por motivo."""
+        ahora = time.time()
+        with self._lock:
+            if (min_intervalo_s and ahora - self._ultimo_congelar.get(
+                    motivo, 0) < min_intervalo_s):
+                self._descartar("congelar:" + str(motivo),
+                                "anti_spam")
+                return None
+            self._ultimo_congelar[motivo] = ahora
+            cong = {
+                "motivo": str(motivo)[:60],
+                "t": round(ahora, 3),
+                "hora": datetime.datetime.fromtimestamp(
+                    ahora).strftime("%Y-%m-%d %H:%M:%S"),
+                "datos": _recop_sanear(datos or {}),
+                "eventos": list(self.eventos[-800:]),
+                "frames": list(self.frames)}
+            self.congelados.append(cong)
+            while len(self.congelados) > RECOP_MAX_CONGELADOS:
+                viejo = self.congelados.pop(0)
+                self._descartar("congelado:" + viejo["motivo"],
+                                "tope_congelados")
+            return cong
+
+    def fase(self, nombre, ms, t=None):
+        t = time.time() if t is None else t
+        with self._lock:
+            f = self.fases.setdefault(
+                nombre, {"n": 0, "total_ms": 0.0, "max_ms": 0.0,
+                         "ultimo_ms": 0.0})
+            f["n"] += 1
+            f["total_ms"] += ms
+            f["max_ms"] = max(f["max_ms"], ms)
+            f["ultimo_ms"] = round(ms, 2)
+            self.fases_serie.append(
+                {"t": round(t, 3), "fase": nombre,
+                 "ms": round(ms, 2)})
+            exceso = len(self.fases_serie) - 600
+            if exceso > 0:
+                self._descartar("fases_serie", "tope_serie",
+                                exceso)
+                del self.fases_serie[:exceso]
+
+    def serie(self, nombre, entrada, tope):
+        with self._lock:
+            lista = getattr(self, nombre)
+            lista.append(_recop_sanear(entrada))
+            exceso = len(lista) - tope
+            if exceso > 0:
+                self._descartar(nombre, "tope_serie", exceso)
+                del lista[:exceso]
+
+    def manifiesto(self):
+        with self._lock:
+            return {
+                "topes": {"eventos": RECOP_MAX_EVENTOS,
+                          "frames": RECOP_MAX_FRAMES,
+                          "bytes_frames": RECOP_MAX_BYTES_FRAMES,
+                          "congelados": RECOP_MAX_CONGELADOS,
+                          "frame_ancho": RECOP_FRAME_ANCHO},
+                "en_buffer": {
+                    "eventos": len(self.eventos),
+                    "frames": len(self.frames),
+                    "bytes_frames": sum(
+                        len(f["jpeg"]) for f in self.frames),
+                    "congelados": len(self.congelados),
+                    "serie_fps_cpu": len(self.serie_fps_cpu),
+                    "fases_serie": len(self.fases_serie),
+                    "serie_rects": len(self.serie_rects),
+                    "serie_avisos": len(self.serie_avisos),
+                    "serie_xp": len(self.serie_xp),
+                    "snapshots": len(self.snapshots)},
+                "descartado_y_por_que": dict(self.descartados),
+                "nota": "buffer circular: lo viejo sale por "
+                        "tope y queda contado aqui; congelados "
+                        "conservan la ventana del tiro/fallo/"
+                        "loop/cooldown dudoso/envio"}
+
+    def para_diagnostico(self):
+        with self._lock:
+            return {
+                "manifiesto": self.manifiesto(),
+                "eventos": list(self.eventos[-1200:]),
+                "frames_en_buffer": [
+                    {"nombre": f["nombre"], "t": f["t"],
+                     "etiqueta": f["etiqueta"],
+                     "datos": f["datos"],
+                     "bytes": len(f["jpeg"])}
+                    for f in self.frames],
+                "congelados": [
+                    {"motivo": c["motivo"], "hora": c["hora"],
+                     "datos": c["datos"],
+                     "eventos": c["eventos"][-400:],
+                     "frames": [f["nombre"]
+                                for f in c["frames"]]}
+                    for c in self.congelados],
+                "serie_fps_cpu": list(self.serie_fps_cpu[-300:]),
+                "fases_resumen": {
+                    k: {"n": v["n"],
+                        "medio_ms": round(
+                            v["total_ms"] / max(v["n"], 1), 2),
+                        "max_ms": round(v["max_ms"], 2),
+                        "ultimo_ms": v["ultimo_ms"]}
+                    for k, v in self.fases.items()},
+                "fases_serie": list(self.fases_serie[-300:]),
+                "serie_rects_solape_foco": list(
+                    self.serie_rects[-200:]),
+                "serie_avisos_crudos": list(
+                    self.serie_avisos[-200:]),
+                "serie_xp_crudos": list(self.serie_xp[-100:]),
+                "snapshots_estado": list(self.snapshots[-100:])}
+
+    def frames_para_zip(self, tope_bytes=8 * 1024 * 1024):
+        """[(nombre, jpeg)] únicos de buffer+congelados,
+        acotados; lo omitido va al manifiesto devuelto."""
+        with self._lock:
+            vistos, salida, total, omitidos = {}, [], 0, 0
+            candidatos = list(self.frames)
+            for c in self.congelados:
+                candidatos += c["frames"]
+            for f in candidatos:
+                if f["nombre"] in vistos:
+                    continue
+                vistos[f["nombre"]] = True
+                if total + len(f["jpeg"]) > tope_bytes:
+                    omitidos += 1
+                    continue
+                total += len(f["jpeg"])
+                salida.append((f["nombre"], f["jpeg"]))
+            return salida, {"frames_zip_incluidos": len(salida),
+                            "frames_zip_bytes": total,
+                            "frames_zip_omitidos_tope_bytes":
+                                omitidos}
 
 # Detector de minerales: plantilla de bordes del drop real (oro y
 # gris, capturas de Jose) sobre la captura normalizada a 960 de
@@ -996,6 +1351,312 @@ def _clasificar_tiro_hoops(obs, aro):
                 return "acierto", 0
     return None, None
 
+# diag-63da: tras 3 aciertos seguidos, tres «paso» con error
+# +337/+344/+363 px (imposible: el balón no cruza 340 px pasado
+# el centro del aro en una ventana de 960) contaminaron el
+# modelo (error_tipico 207) y resetearon el objetivo. Un error
+# así es detección falsa (otro objeto a la derecha), no un
+# tiro: se rechaza como no_observable y no se aprende de él.
+HOOPS_ERROR_MAX_PX = 150.0
+
+def _hoops_resultado_imposible(error_x):
+    return (error_x is not None
+            and abs(float(error_x)) > HOOPS_ERROR_MAX_PX)
+
+# Score del juego arriba a la izquierda («Score: n», blanco,
+# diag-63da): SÍ se ve en capturas. Glifos 0-4 cosechados de
+# las capturas reales de Jose (960x573, dígito 7x9 en x=49);
+# 5-9 se aprenden por OCR de Windows y quedan en cfg. El Score
+# confirma acierto aunque el balón no se vea (06:09:54: aro
+# muy abajo, resultado no_observable pero Score subió a 4).
+_SCORE_GLIFOS = {
+    "0": ["0111110", "1100011", "1100011", "1100011", "1100011",
+          "1100011", "1100011", "1100011", "0111110"],
+    "1": ["001100", "011100", "101100", "001100", "001100",
+          "001100", "001100", "001100", "111111"],
+    "2": ["0111110", "1100011", "1100011", "0000111", "0001110",
+          "0011100", "0111000", "1110000", "1111111"],
+    "3": ["0111110", "1100011", "1100011", "0000011", "0001110",
+          "0000011", "1100011", "1100011", "0111110"],
+    "4": ["1100110", "1100110", "1100110", "1100110", "1111111",
+          "0000110", "0000110", "0000110", "0000110"],
+}
+
+def _segmentar_score(frame, glifos_extra=None):
+    """(valor|None, info) leyendo «Score: n» arriba a la
+    izquierda por glifos. Normaliza a 960 de ancho; la fila del
+    Score es la de la S blanca (x~5) con letras de 6 px y el
+    dígito a su derecha (x>=45 a 960). Sin dígito conocido:
+    valor None y los glifos en info para etiquetarlos por OCR."""
+    info = {"glifos": [], "candidatos": [], "fila_y": None}
+    if frame is None:
+        return None, info
+    H, W = frame.shape[:2]
+    if W != 960:
+        esc = 960.0 / max(W, 1)
+        frame = cv2.resize(frame, (960, max(2, int(H * esc))))
+        H, W = frame.shape[:2]
+    y0, y1 = int(H * 0.04), int(H * 0.24)
+    zona = frame[y0:y1, :int(W * 0.20)]
+    hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
+    blanco = cv2.inRange(hsv, np.array([0, 0, 200]),
+                         np.array([180, 60, 255]))
+    comps = [c for c in _components(blanco)
+             if c["area"] >= 8 and c["h"] >= 6 and c["w"] <= 14]
+    # fila Score: componente inicial a la izquierda (la S) con
+    # al menos 3 letras pegadas a su derecha a la misma altura
+    fila = None
+    for c in sorted(comps, key=lambda c: (c["y"], c["x"])):
+        if c["x"] > 16 or c["h"] < 8:
+            continue
+        letras = [d for d in comps
+                  if abs(d["y"] - c["y"]) <= 5
+                  and c["x"] < d["x"] <= 44]
+        if len(letras) >= 3:
+            fila = c
+            break
+    if fila is None:
+        info["motivo"] = "sin_fila_score"
+        return None, info
+    info["fila_y"] = int(y0 + fila["y"])
+    digitos = [c for c in comps
+               if c["x"] >= 45 and c["h"] >= 8
+               and abs(c["y"] - fila["y"]) <= 4]
+    digitos.sort(key=lambda c: c["x"])
+    if not digitos:
+        info["motivo"] = "sin_digito"
+        return None, info
+    plantillas = {}
+    for d, filas in _SCORE_GLIFOS.items():
+        plantillas[d] = [np.array(
+            [[255 if ch == "1" else 0 for ch in fila_]
+             for fila_ in filas], np.uint8)]
+    for d, lista in (glifos_extra or {}).items():
+        for filas in lista:
+            try:
+                plantillas.setdefault(str(d), []).append(np.array(
+                    [[255 if ch == "1" else 0 for ch in fila_]
+                     for fila_ in filas], np.uint8))
+            except Exception:
+                pass
+    texto = ""
+    for c in digitos[:3]:
+        bmp = blanco[c["y"]:c["y"] + c["h"],
+                     c["x"]:c["x"] + c["w"]]
+        info["glifos"].append(
+            ["".join("1" if v else "0" for v in fila_)
+             for fila_ in (bmp > 0)])
+        digito, conf = _clasificar_glifo(bmp, plantillas)
+        info["candidatos"].append(
+            {"digito": digito, "confianza": conf,
+             "x": int(c["x"]), "y": int(y0 + c["y"])})
+        texto += digito or "?"
+    if "?" in texto:
+        info["motivo"] = "digito_sin_plantilla"
+        return None, info
+    return int(texto), info
+
+# ---------- barra superior de dardos: viento / Bust / +1 Life ----------
+# Video de Jose 2026-12-17 (115 s, Score 49): la barra trae
+# «Wind: None» o «Wind: 3 mph» con flecha celeste diagonal, la
+# leyenda cambia +1 -> «Bust» («Bust now counts as a missed
+# shot») y +5 -> «+1 Life», y hay banner «The wind has
+# changed...». Nada de esto se leía: wind_mph siempre era 0.
+# El mph/leyenda se leen por OCR de Windows en hilo aparte
+# (recorte superior); la dirección sale del color/geometría de
+# la flecha. Si algo no se lee queda None: no se inventa.
+def _parsear_barra_dardos_ocr(texto):
+    """Texto OCR del recorte superior -> viento/leyenda.
+    Campo None = no se leyó en este texto (la ausencia de
+    «Bust» en un OCR flojo NO prueba que la leyenda volvió
+    a +1, así que bust/life solo se afirman al verlos)."""
+    out = {"viento_mph": None, "banner_viento": False,
+           "banner_bust": False, "bust_activo": None,
+           "life_activo": None, "texto": (texto or "")[:200]}
+    if not texto:
+        return out
+    t = texto.lower()
+    m = re.search(r"(\d{1,2})\s*mph", t)
+    if m:
+        mph = int(m.group(1))
+        if 0 <= mph <= 30:
+            out["viento_mph"] = mph
+    elif "wind" in t and re.search(r"\bnone\b", t):
+        out["viento_mph"] = 0
+    out["banner_viento"] = bool(
+        re.search(r"wind\s+has\s+changed|wind.*\bchanged\b", t))
+    out["banner_bust"] = "counts as a missed" in t
+    if re.search(r"\bbust\b", t) or out["banner_bust"]:
+        out["bust_activo"] = True
+    if re.search(r"\+\s*1\s*life\b|\blife\b", t):
+        out["life_activo"] = True
+    return out
+
+def _direccion_flecha_viento(frame):
+    """Flecha celeste del viento (barra superior, x 45-78%,
+    y <25%): componente cian mayor + eje principal; la punta
+    es el tercio más ANCHO (la cabeza; en el video ↘, tercio
+    de la punta ~21 px de ancho contra ~15 de la cola).
+    Devuelve dict con viento_dir = signo vertical (+1 empuja
+    hacia abajo, -1 hacia arriba, 0 horizontal) o None si no
+    hay flecha legible: sin leer, no se inventa dirección."""
+    if frame is None:
+        return None
+    H, W = frame.shape[:2]
+    if W < 200 or H < 150:
+        return None
+    zona = frame[:int(H * 0.25), int(W * 0.45):int(W * 0.78)]
+    hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
+    cian = cv2.inRange(hsv, np.array([85, 80, 120]),
+                       np.array([100, 255, 255]))
+    comps = [c for c in _components(cian)
+             if c["area"] >= max(35.0, W * H * 0.00006)
+             and c["w"] <= W * 0.10 and c["h"] <= H * 0.16]
+    if not comps:
+        return None
+    flecha = max(comps, key=lambda c: c["area"])
+    ys, xs = np.where(cian[flecha["y"]:flecha["y"] + flecha["h"],
+                           flecha["x"]:flecha["x"] + flecha["w"]] > 0)
+    if len(xs) < 30:
+        return None
+    pts = np.column_stack([xs, ys]).astype(float)
+    q = pts - pts.mean(axis=0)
+    cov = q.T @ q / len(q)
+    _vals, vecs = np.linalg.eigh(cov)
+    eje = vecs[:, -1]
+    proj = q @ eje
+    perp = q @ np.array([-eje[1], eje[0]])
+    corte = np.abs(proj).max() / 3.0
+    anchos = []
+    for mascara in (proj <= -corte, proj >= corte):
+        anchos.append(float(perp[mascara].max()
+                            - perp[mascara].min())
+                      if mascara.sum() >= 5 else 0.0)
+    if max(anchos) <= 0 or abs(anchos[1] - anchos[0]) \
+            < 0.15 * max(anchos):
+        return {"viento_dir": None, "viento_dir_x": None,
+                "viento_angulo_deg": None,
+                "flecha_px": int(flecha["area"]),
+                "motivo": "punta_no_distinguible"}
+    vec = eje if anchos[1] > anchos[0] else -eje
+    return {"viento_dir": (1 if vec[1] > 0.35 else
+                           -1 if vec[1] < -0.35 else 0),
+            "viento_dir_x": (1 if vec[0] > 0.35 else
+                             -1 if vec[0] < -0.35 else 0),
+            "viento_angulo_deg": round(
+                math.degrees(math.atan2(vec[1], vec[0])), 1),
+            "flecha_px": int(flecha["area"]),
+            "flecha_bbox": [int(flecha["x"] + W * 0.45),
+                            int(flecha["y"]),
+                            int(flecha["w"]), int(flecha["h"])]}
+
+def _banner_gris_dardos(frame):
+    """Banner gris-azulado bajo la barra («The wind has
+    changed...» / «...now counts as a missed shot»): píxeles
+    grises en x 6-72%, y 9-30%, normalizados a 1054x480 del
+    video (banner viento ~150, bust ~1385, sin banner <25).
+    Solo dispara la relectura OCR; el texto lo confirma OCR."""
+    if frame is None:
+        return {"presente": False, "px_norm": 0}
+    H, W = frame.shape[:2]
+    zona = frame[int(H * 0.09):int(H * 0.30),
+                 int(W * 0.06):int(W * 0.72)]
+    if zona.size == 0:
+        return {"presente": False, "px_norm": 0}
+    hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
+    gris = cv2.inRange(hsv, np.array([90, 10, 70]),
+                       np.array([115, 90, 190]))
+    px = float((gris > 0).sum()) * (1054.0 * 480.0) / (W * H)
+    return {"presente": px > 90, "px_norm": round(px)}
+
+def _segmento_dardos_en(frame, x, y):
+    """Color del segmento del tablero en (x, y) por HSV
+    (mismos rangos que detect_tablero_dardos): azul = +1/Bust,
+    beige = +2, verde = +3, rojo = +5/+1 Life. None si el
+    píxel no es de ningún segmento (fuera del tablero)."""
+    if frame is None or x is None or y is None:
+        return None
+    H, W = frame.shape[:2]
+    xi, yi = int(round(x)), int(round(y))
+    if not (0 <= xi < W and 0 <= yi < H):
+        return None
+    parche = frame[max(0, yi - 3):yi + 4, max(0, xi - 4):xi + 5]
+    if parche.size == 0:
+        return None
+    med = np.median(parche.reshape(-1, 3), axis=0).astype(np.uint8)
+    h, sat, v = cv2.cvtColor(
+        med.reshape(1, 1, 3), cv2.COLOR_RGB2HSV)[0, 0]
+    h, sat, v = int(h), int(sat), int(v)
+    # rojo brillante del segmento; la pared marrón (V~122)
+    # no debe pasar por rojo fuera del tablero
+    if (h <= 8 or h >= 172) and sat >= 165 and v >= 165:
+        return "rojo"
+    if 45 <= h <= 88 and sat >= 120 and v >= 70:
+        return "verde"
+    if 14 <= h <= 32 and 60 <= sat <= 175 and v >= 195:
+        return "beige"
+    if 95 <= h <= 130 and 30 <= sat <= 125 and 100 <= v <= 225:
+        return "azul"
+    return None
+
+def _contar_vidas_dardos(frame):
+    """Corazones rojos «Lives Left» arriba a la derecha
+    (video: 3 -> 2 -> 1). None si no se ve ninguno: sin leer
+    no se inventa un 0."""
+    if frame is None:
+        return None
+    H, W = frame.shape[:2]
+    zona = frame[:int(H * 0.16), int(W * 0.80):]
+    hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
+    rojo = cv2.inRange(hsv, np.array([0, 140, 120]),
+                       np.array([8, 255, 255])) | cv2.inRange(
+        hsv, np.array([172, 140, 120]), np.array([180, 255, 255]))
+    corazones = [c for c in _components(rojo)
+                 if c["area"] >= max(12.0, W * H * 0.00002)
+                 and c["w"] <= W * 0.035 and c["h"] <= H * 0.045
+                 and c["cy"] <= H * 0.13]
+    return len(corazones) if corazones else None
+
+def _clasificar_resultado_dardos(segmento, bust_activo,
+                                 life_activo, score_antes,
+                                 score_despues, vidas_antes,
+                                 vidas_despues, error_y, tol):
+    """(resultado, extra) con las reglas del video: caer en
+    el segmento azul con la leyenda en «Bust» cuenta como
+    tiro fallado (bust_miss, descuenta vida); caer en el rojo
+    con «+1 Life» (o ver subir los corazones) es acierto que
+    suma vida y NO descuenta, aunque el Score no suba. Sin
+    leyenda leída (None) el azul sigue siendo +1: no se
+    inventa un bust."""
+    score_subio = (score_antes is not None
+                   and score_despues is not None
+                   and score_despues > score_antes)
+    vidas_subio = (vidas_antes is not None
+                   and vidas_despues is not None
+                   and vidas_despues > vidas_antes)
+    extra = {"segmento": segmento, "bust_activo": bust_activo,
+             "life_activo": life_activo,
+             "score_subio": bool(score_subio),
+             "vidas_subio": bool(vidas_subio),
+             "suma_vida": False, "descuenta_vida": False}
+    if segmento == "azul" and bust_activo and not score_subio \
+            and not vidas_subio:
+        extra.update(descuenta_vida=True,
+                     motivo="segmento Bust: cuenta como miss")
+        return "bust_miss", extra
+    if vidas_subio or (segmento == "rojo" and life_activo):
+        extra.update(suma_vida=bool(vidas_subio
+                                    or not score_subio),
+                     motivo="segmento +1 Life: no descuenta")
+        return "acierto", extra
+    if score_subio:
+        return "acierto", extra
+    if error_y is not None and abs(float(error_y)) <= tol:
+        return "acierto", extra
+    extra["descuenta_vida"] = True
+    return ("fallo_arriba" if (error_y or 0) < 0
+            else "fallo_abajo"), extra
+
 def _error_cuantitativo_hoops(obs, aro):
     """Error firmado del tiro en px respecto al centro del aro:
     negativo = quedó corto (a la izquierda), positivo = se pasó.
@@ -1084,41 +1745,85 @@ def _resolver_lineal(A, b):
                 M[r] = [v - f * w for v, w in zip(M[r], M[c])]
     return [M[i][n] for i in range(n)]
 
-def _darts_features(pred_deg, omega_deg_s, lat_total_ms):
+def _darts_features(pred_deg, omega_deg_s, lat_total_ms,
+                    viento_mph=0, viento_dir=0, mano=None,
+                    dist_px=None):
+    """Entradas del modelo. Viento = mph * signo vertical
+    (sin dirección leída = 0, no se inventa); mano/distancia
+    porque la plataforma cambia de altura y X entre tiros
+    (video 2026-12-17) y eso mueve el impacto. Historial
+    viejo sin estos campos entra neutro (0)."""
     direccion = 1.0 if omega_deg_s > 10 else (-1.0 if omega_deg_s < -10 else 0.0)
+    try:
+        viento = float(viento_mph or 0) * float(viento_dir or 0)
+    except Exception:
+        viento = 0.0
+    mano_x = mano_y = dist_f = 0.0
+    if mano is not None:
+        try:
+            mano_x = (float(mano[0]) - 400.0) / 200.0
+            mano_y = (float(mano[1]) - 300.0) / 150.0
+        except Exception:
+            mano_x = mano_y = 0.0
+    if dist_px:
+        try:
+            dist_f = (float(dist_px) - 514.0) / 200.0
+        except Exception:
+            dist_f = 0.0
     return [1.0, float(pred_deg) + 45.0, float(omega_deg_s) / 50.0,
-            direccion, (float(lat_total_ms) - 105.0) / 50.0]
+            direccion, (float(lat_total_ms) - 105.0) / 50.0,
+            viento, mano_x, mano_y, dist_f]
 
 def _darts_modelo_ajustar(hist, objetivo_deg):
-    """hist: [{pred_deg, omega, lat_ms, error_norm}] -> beta[5]."""
-    prior = [-12.0 * (float(objetivo_deg) + 45.0), 12.0, 0.0, 0.0, 0.0]
-    lam = [0.05, 1.0, 2.0, 2.0, 4.0]
-    A = [[0.0] * 5 for _ in range(5)]
-    b = [0.0] * 5
+    """hist: [{pred_deg, omega, lat_ms, error_norm, viento_mph,
+    viento_dir, mano_x, mano_y, dist_px}] -> beta[9]. Prior de
+    viento: wind_px=6 px/mph a 1064 px ~ 2.9 px/mph en la
+    escala normalizada de 514; mano/distancia con ridge
+    fuerte para no desestabilizar con pocos tiros."""
+    prior = [-12.0 * (float(objetivo_deg) + 45.0), 12.0, 0.0, 0.0,
+             0.0, 2.9, 0.0, 0.0, 0.0]
+    lam = [0.05, 1.0, 2.0, 2.0, 4.0, 1.0, 4.0, 4.0, 4.0]
+    A = [[0.0] * 9 for _ in range(9)]
+    b = [0.0] * 9
     filas = [h for h in (hist or []) if isinstance(h, dict)]
     for i, h in enumerate(filas):
         try:
-            x = _darts_features(h["pred_deg"], h["omega"], h["lat_ms"])
+            mano_h = ([h["mano_x"], h["mano_y"]]
+                      if h.get("mano_x") is not None
+                      and h.get("mano_y") is not None else None)
+            x = _darts_features(
+                h["pred_deg"], h["omega"], h["lat_ms"],
+                viento_mph=h.get("viento_mph"),
+                viento_dir=h.get("viento_dir"), mano=mano_h,
+                dist_px=h.get("dist_px"))
             y = float(h["error_norm"])
         except Exception:
             continue
         if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 600:
             continue
         w = 0.97 ** (len(filas) - 1 - i)  # lo reciente manda mas
-        for r in range(5):
+        for r in range(9):
             b[r] += w * x[r] * y
-            for c in range(5):
+            for c in range(9):
                 A[r][c] += w * x[r] * x[c]
-    for i in range(5):
+    for i in range(9):
         A[i][i] += lam[i]
         b[i] += lam[i] * prior[i]
     beta = _resolver_lineal(A, b) or prior
-    topes = [(-600, 600), (4.0, 30.0), (-90, 90), (-90, 90), (-90, 90)]
+    topes = [(-600, 600), (4.0, 30.0), (-90, 90), (-90, 90),
+             (-90, 90), (-15, 15), (-60, 60), (-60, 60),
+             (-60, 60)]
     return [max(lo, min(hi, float(v))) for v, (lo, hi) in zip(beta, topes)]
 
 def _darts_modelo_predecir(beta, pred_deg, omega_deg_s, lat_total_ms,
-                           dist_px=514.0):
-    x = _darts_features(pred_deg, omega_deg_s, lat_total_ms)
+                           dist_px=514.0, viento_mph=0,
+                           viento_dir=0, mano=None):
+    x = _darts_features(pred_deg, omega_deg_s, lat_total_ms,
+                        viento_mph=viento_mph,
+                        viento_dir=viento_dir, mano=mano,
+                        dist_px=dist_px)
+    # beta viejo de 5 (guardado en logs/pruebas) sigue usable
+    x = x[:len(beta)]
     norm = sum(bi * xi for bi, xi in zip(beta, x))
     return norm * float(dist_px or 514.0) / 514.0
 
@@ -1166,7 +1871,8 @@ def _hoops_modelo_ajustar(hist, objetivo_dy):
             y = float(h["error_x"])
         except Exception:
             continue
-        if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 300:
+        if not all(math.isfinite(v) for v in x + [y]) \
+                or _hoops_resultado_imposible(y):
             continue
         w = 0.97 ** (len(filas) - 1 - i)
         for r in range(3):
@@ -1238,7 +1944,12 @@ SIN_CLIC_AVISO_S = 6.0  # diag-0311: 45 s sin disparar es demasiado
 DEFAULTS = {
     "darts_hand": None, "darts_red": None,
     "hoops_platform": None, "hoops_rim": None,
-    "wind_mph": 0, "wind_dir": 1, "wind_px": 6,
+    # wind_dir: signo vertical leído de la flecha (+1 abajo,
+    # -1 arriba, 0 sin viento/horizontal, None mph leído pero
+    # dirección sin leer: no se aplica ni se inventa).
+    "wind_mph": 0, "wind_dir": 0, "wind_px": 6,
+    "darts_bust_activo": None, "darts_life_activo": None,
+    "darts_vidas_est": 3,
     "drop_px": 25, "latency_ms": 35, "darts_tol": 14,
     "hoops_target_dy": 0, "hoops_tol": 8, "hacer": {"minar": True, "darts": True, "hoops": True},
     # Ángulo detectado (grados) al que disparar para pegar en el rojo,
@@ -1402,6 +2113,23 @@ def load_cfg():
         cfg["cooldown_hasta"] = {}
     cfg["cooldown_hasta"] = {k: float(v) for k, v in cfg["cooldown_hasta"].items()
                              if k in ("darts", "hoops") and _es_numero(v)}
+    try:
+        cfg["wind_mph"] = max(0.0, min(30.0,
+                                       float(cfg.get("wind_mph") or 0)))
+    except Exception:
+        cfg["wind_mph"] = 0
+    if cfg.get("wind_dir") not in (-1, 0, 1, None):
+        cfg["wind_dir"] = None
+    if not cfg["wind_mph"]:
+        cfg["wind_dir"] = 0
+    for clave in ("darts_bust_activo", "darts_life_activo"):
+        if cfg.get(clave) not in (True, False, None):
+            cfg[clave] = None
+    try:
+        cfg["darts_vidas_est"] = max(0, min(5, int(
+            cfg.get("darts_vidas_est"))))
+    except Exception:
+        cfg["darts_vidas_est"] = 3
     for clave in ("darts_modelo_hist", "hoops_modelo_hist"):
         v = cfg.get(clave)
         cfg[clave] = [h for h in v if isinstance(h, dict)][-60:] \
@@ -1477,8 +2205,8 @@ def detect_red(frame, near=None, origin=(0, 0), esc=1.0, full=None):
         cands.sort(key=lambda c: -c["area"])
     return cands[0]
 
-def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
-    """Ángulo del DARDO que sube y baja en la mano (Jose 2026-12-17:
+def detect_dart_angle_detalle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None, excluir_deg=None):
+    """(resultado|None, info) del ángulo del DARDO que sube y baja en la mano (Jose 2026-12-17:
     es el dardo el que oscila, el dardo del personaje está quieto).
     Localiza la cola amarilla del dardo cerca de la mano y mide la
     dirección de su eje (píxeles grises/blancos del vástago) con un
@@ -1486,6 +2214,8 @@ def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
     en pantalla) o None. El detector anterior medía píxeles blancos
     del cuerpo/dardo cerca de la mano: un proxy indirecto cuyo
     objetivo aprendido (-28°) quedaba inalcanzable en partida."""
+    info = {"candidatos": [], "rechazados": [],
+            "excluidos_deg": list(excluir_deg or [])}
     h, w = frame.shape[:2]
     W, H = full or (int(w / esc), int(h / esc))
     ox, oy = origin
@@ -1497,7 +2227,7 @@ def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
     x0, x1 = max(0, int(hx - R)), min(w, int(hx + R))
     y0, y1 = max(0, int(hy - R)), min(h, int(hy + R))
     if x1 - x0 < 20 or y1 - y0 < 20:
-        return None
+        return None, info
     crop = frame[y0:y1, x0:x1]
     hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
     yellow = cv2.inRange(hsv, np.array([18, 120, 140]),
@@ -1515,44 +2245,119 @@ def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0, full=None):
         if dist <= max(58.0, W * 0.06) * esc:
             cands.append((dist, cx, cy))
     if not cands:
-        return None
+        return None, info
     cands.sort()
     tx, ty = cands[0][1], cands[0][2]
     lx, ly = tx - x0, ty - y0
     # Vástago del dardo: gris/blanco de baja saturación. Las franjas
     # beige del fondo tienen más saturación y no cuentan.
     shaft = ((hsv[:, :, 1] < 55) & (hsv[:, :, 2] > 90)).astype(np.float32)
-    scores = []
-    for adeg in np.arange(-78.0, 18.0, 0.5):
-        a = math.radians(float(adeg))
-        ssum, cnt = 0.0, 0
-        d = 14.0 * esc
-        while d <= 68.0 * esc:
-            x = int(round(lx + d * math.cos(a)))
-            y = int(round(ly + d * math.sin(a)))
-            if 0 <= x < crop.shape[1] and 0 <= y < crop.shape[0]:
-                ssum += shaft[max(0, y - 1):y + 2,
-                              max(0, x - 1):x + 2].max()
-                cnt += 1
-            d += 2.0 * esc
-        scores.append((float(adeg), ssum / cnt if cnt else 0.0))
-    best_deg, best_score = max(scores, key=lambda t: t[1])
+    # Barrido vectorizado: el bucle python (192 angulos x ~28
+    # puntos, hasta 6 veces por frame con los respaldos) era la
+    # causa principal de fps=4/cpu=91 en la foto v22.
+    angs = np.arange(-78.0, 18.0, 0.5)
+    dists = np.arange(14.0, 68.1, 2.0) * esc
+    xs = np.round(lx + np.outer(np.cos(np.radians(angs)), dists)).astype(int)
+    ys = np.round(ly + np.outer(np.sin(np.radians(angs)), dists)).astype(int)
+    validos = (xs >= 0) & (xs < crop.shape[1]) & (ys >= 0) & (ys < crop.shape[0])
+    xc = np.clip(xs, 0, crop.shape[1] - 1)
+    yc = np.clip(ys, 0, crop.shape[0] - 1)
+    vals = shaft[yc, xc]
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            vals = np.maximum(vals, shaft[np.clip(yc + dy, 0, crop.shape[0] - 1),
+                                          np.clip(xc + dx, 0, crop.shape[1] - 1)])
+    vals = np.where(validos, vals, 0.0)
+    cnt = validos.sum(axis=1)
+    medias = np.where(cnt > 0, vals.sum(axis=1) / np.maximum(cnt, 1), 0.0)
+    scores = [(float(a), float(m)) for a, m in zip(angs, medias)]
+    # Picos locales del barrido (candidatos crudos, para el
+    # diagnóstico) y elección SOLO entre picos válidos.
+    # diag-63da: un cluster constante en +16.5° (fondo/mano, en
+    # el borde del barrido) ganaba siempre: ang_max ~+16.5 y
+    # error +800 en sin_clic, y el dardo real era el segundo
+    # pico. El dardo oscila aprox. -64..-8: un pico >-5° (o
+    # <-70°) no es el dardo, se ignora ese cluster y se busca
+    # el siguiente pico válido; igual con ángulos excluidos por
+    # constantes en el tiempo (los pasa _step_darts).
+    picos = []
+    for k, (d, sc) in enumerate(scores):
+        izq = scores[k - 1][1] if k else -1.0
+        der = scores[k + 1][1] if k + 1 < len(scores) else -1.0
+        if sc >= izq and sc >= der and sc > 0.2:
+            picos.append((d, sc))
+    if not picos:
+        picos = [max(scores, key=lambda t: t[1])]
+    picos.sort(key=lambda t: -t[1])
+    # fusionar picos pegados (mismo cluster)
+    fusionados = []
+    for d, sc in picos:
+        if any(abs(d - d0) <= 6.0 for d0, _ in fusionados):
+            continue
+        fusionados.append((d, sc))
+    info["candidatos"] = [
+        {"angulo_deg": round(d, 1), "score": round(sc, 3)}
+        for d, sc in fusionados[:6]]
+    info["cola"] = [round(float(ox + tx / esc), 1),
+                    round(float(oy + ty / esc), 1)]
+    validos = []
+    for d, sc in fusionados:
+        if not (-70.0 <= d <= -5.0):
+            info["rechazados"].append(
+                {"angulo_deg": round(d, 1),
+                 "score": round(sc, 3),
+                 "motivo": "cluster_fuera_de_oscilacion"})
+        elif any(abs(d - e) <= 6.0
+                 for e in (excluir_deg or [])):
+            info["rechazados"].append(
+                {"angulo_deg": round(d, 1),
+                 "score": round(sc, 3),
+                 "motivo": "cluster_constante_excluido"})
+        else:
+            validos.append((d, sc))
+    if not validos:
+        return None, info
+    best_deg, best_score = validos[0]
     if best_score < 0.45:
-        return None
-    # Margen sobre el mejor ángulo lejano: sin margen es ambiguo
-    # (fondo/personaje), no se inventa un ángulo.
-    segundo = max((sc for d, sc in scores if abs(d - best_deg) > 6.0),
-                  default=0.0)
+        info["rechazados"].append(
+            {"angulo_deg": round(best_deg, 1),
+             "score": round(best_score, 3),
+             "motivo": "score_bajo"})
+        return None, info
+    # Margen sobre el mejor pico válido lejano: sin margen es
+    # ambiguo (fondo/personaje), no se inventa un ángulo. El
+    # cluster rechazado no cuenta para el margen: era el que
+    # tapaba al dardo real en diag-63da.
+    segundo = max((sc for d, sc in validos
+                   if abs(d - best_deg) > 6.0), default=0.0)
+    info["margen"] = round(best_score - segundo, 3)
     if best_score - segundo < 0.07:
-        return None
+        info["rechazados"].append(
+            {"angulo_deg": round(best_deg, 1),
+             "score": round(best_score, 3),
+             "motivo": "sin_margen_sobre_segundo_pico"})
+        return None, info
     # Refinar con el centroide de los ángulos cercanos al pico.
     cerca = [(d, sc) for d, sc in scores
              if abs(d - best_deg) <= 3.0 and sc >= best_score - 0.15]
     peso = sum(sc for _, sc in cerca)
     if peso > 0:
         best_deg = sum(d * sc for d, sc in cerca) / peso
+    info["elegido_deg"] = round(best_deg, 2)
+    info["elegido_score"] = round(best_score, 3)
     tail = (float(ox + tx / esc), float(oy + ty / esc))
-    return math.radians(best_deg), tail
+    return (math.radians(best_deg), tail), info
+
+
+def detect_dart_angle(frame, hand_hint, origin=(0, 0), esc=1.0,
+                      full=None, excluir_deg=None):
+    """Ángulo del dardo o None (ver detect_dart_angle_detalle:
+    ignora el cluster constante fuera de la oscilación y busca
+    el siguiente pico válido)."""
+    resultado, _info = detect_dart_angle_detalle(
+        frame, hand_hint, origin, esc, full,
+        excluir_deg=excluir_deg)
+    return resultado
 
 def detect_platform(frame, near=None, origin=(0, 0), esc=1.0, full=None):
     """Plataforma amarilla/dorada a la izquierda (Hoops). y=borde superior."""
@@ -3036,6 +3841,23 @@ class App:
         self._loop_disparado = False
         self._loop_info = None
         self._tiros_diag = []       # cada tiro: control/objetivo/resultado
+        self._recop = _Recopilacion()  # evidencia circular acotada
+        self._tablero_cache = None  # geometría tablero + edad
+        # barra superior dardos (viento/Bust/+1 Life/vidas)
+        self._viento_ultimo_ocr = 0.0
+        self._viento_ultimo_chequeo = 0.0
+        self._viento_pendiente = None
+        self._viento_hilo = None
+        self._viento_banner_prev = False
+        self._viento_cian_prev = None
+        self._viento_leido_t = None
+        self._viento_dir_x = None
+        self._viento_angulo_deg = None
+        self._darts_bust_activo = self.cfg.get("darts_bust_activo")
+        self._darts_life_activo = self.cfg.get("darts_life_activo")
+        self._darts_vidas_est = self.cfg.get("darts_vidas_est", 3)
+        self._darts_angulos_excluidos = []  # clusters constantes
+        self._cd_relectura_en = {}  # re-leer banner sin salir de cd
         # Ventana mockup (Jose aprobo): datos reales de sesion y
         # de cada partida: acertadas/falladas, vidas, score,
         # ultimo tiro, historial y de donde arranco el programa.
@@ -3142,6 +3964,76 @@ class App:
                 nota="inicio en pausa; el motivo sale en la "
                      "ventana y aqui en la Salida")
 
+    # ---------- recopilación ampliada ----------
+    def _asegurar_recop(self):
+        r = getattr(self, "_recop", None)
+        if r is None:
+            r = self._recop = _Recopilacion()
+        return r
+
+    def _recop_registrar(self, tipo, datos=None):
+        try:
+            self._asegurar_recop().registrar(tipo, datos)
+        except Exception:
+            pass
+
+    def _recop_frame(self, frame, etiqueta, datos=None):
+        try:
+            return self._asegurar_recop().frame(
+                frame, etiqueta, datos)
+        except Exception:
+            return None
+
+    def _recop_congelar(self, motivo, datos=None,
+                        min_intervalo_s=0.0):
+        try:
+            return self._asegurar_recop().congelar(
+                motivo, datos, min_intervalo_s)
+        except Exception:
+            return None
+
+    def _recop_fase(self, nombre, t0_perf):
+        try:
+            self._asegurar_recop().fase(
+                nombre, (time.perf_counter() - t0_perf) * 1000.0)
+        except Exception:
+            pass
+
+    def _recop_snapshot(self, motivo=""):
+        try:
+            ahora = time.time()
+            self._asegurar_recop().serie("snapshots", {
+                "t": round(ahora, 3), "motivo": motivo,
+                "estado": getattr(self, "estado", None),
+                "actividad": getattr(self, "actividad", None),
+                "cooldown_hasta": {
+                    k: round(v - ahora, 1) for k, v in
+                    (getattr(self, "cooldown_hasta", {})
+                     or {}).items()},
+                "cooldown_confirmado": sorted(
+                    getattr(self, "cooldown_confirmado", [])
+                    or []),
+                "intentos": getattr(self, "intentos", {}),
+                "sin_confirmar": getattr(
+                    self, "sin_confirmar", {}),
+                "fps": round(getattr(self, "_fps", 0) or 0, 1),
+                "cpu_pct": round(
+                    getattr(self, "_cpu_pct", 0) or 0),
+                "ventana_juego": getattr(self, "_ventana", None),
+                "rect_programa": getattr(
+                    self, "_rect_programa", None),
+                "solape_px": _solape(
+                    getattr(self, "_rect_programa", None),
+                    getattr(self, "_ventana", None)),
+                "inicio_dardos": bool(
+                    getattr(self, "_inicio_dardos", False)),
+                "tiro_pendiente": bool(
+                    getattr(self, "_tiro_pendiente", None)),
+                "viento_dardos": self._viento_estado()
+                if hasattr(self, "cfg") else None}, 200)
+        except Exception:
+            pass
+
     def _stats_mineria_nuevas(self):
         return {"inicio": time.time(), "ores_total": 0,
                 "ores_por_tipo": {}, "tiempo_minando_s": 0.0,
@@ -3246,6 +4138,7 @@ class App:
     def _partida_nueva(modo):
         return {"actividad": modo, "en_curso": False, "desde": None,
                 "aciertos": 0, "fallos": 0, "no_observables": 0,
+                "bust_miss": 0, "vidas_extra": 0,
                 "ultimo_tiro": "—", "terminada_hora": None,
                 "origen": None, "como_termino": None}
 
@@ -3266,6 +4159,14 @@ class App:
             nota="conteo de acertadas/falladas y vidas desde aqui")
         return pa
 
+    @staticmethod
+    def _vidas_partida(pa):
+        """Vidas estimadas: 3 - fallos (bust_miss ya cuenta
+        como fallo) + vidas ganadas con +1 Life, topado a 3
+        (los corazones del video nunca pasan de 3)."""
+        return max(0, min(3, 3 - pa.get("fallos", 0)
+                          + pa.get("vidas_extra", 0)))
+
     def _partida_cerrar(self, modo, como):
         pa = getattr(self, "_partidas", None)
         if pa is None:
@@ -3283,7 +4184,7 @@ class App:
         del self._historial_partidas[12:]
         log("PARTIDA_CERRADA", actividad=modo,
             aciertos=pa["aciertos"], fallos=pa["fallos"],
-            vidas=max(0, 3 - pa["fallos"]), como=como)
+            vidas=App._vidas_partida(pa), como=como)
         return pa
 
     def _texto_partida(self, modo):
@@ -3295,34 +4196,39 @@ class App:
             cab = "%s   terminada %s" % (nombre, pa["terminada_hora"])
         else:
             cab = "%s   sin partida en esta sesión" % nombre
-        vidas = max(0, 3 - pa["fallos"])
+        vidas = App._vidas_partida(pa)
         corazones = "♥" * vidas + "♡" * (3 - vidas)
         objetivo = (self._texto_modelo_dardos()
                     if modo == "darts" else
                     self._texto_modelo_hoops())
-        return ("%s\nScore: %d (aciertos)\n"
-                "Acertad%s: %d    Fallad%s: %d\n"
-                "Vidas: %s  (queda%s %d de 3)\n"
+        # El score del juego NO se lee: no disfrazar los aciertos
+        # contados de score. Vidas = estimadas de fallos contados;
+        # un tiro sin ver no descuenta ni suma.
+        return ("%s\nAciertos contados: %d · Fallos contados: %d"
+                " · Sin ver: %d\n"
+                "Score del juego: sin leer\n"
+                "Vidas estimadas: %s (%d de 3, por fallos contados)\n"
                 "%s\nÚltimo tiro: %s" % (
-                    cab, pa["aciertos"],
-                    "os" if modo == "darts" else "as", pa["aciertos"],
-                    "os" if modo == "darts" else "as", pa["fallos"],
-                    corazones, "" if vidas == 1 else "n", vidas,
+                    cab, pa["aciertos"], pa["fallos"],
+                    pa.get("no_observables", 0),
+                    corazones, vidas,
                     objetivo, pa["ultimo_tiro"]))
 
     def _texto_historial(self):
         if not self._historial_partidas:
-            return ("Hora   Juego      Score  Acert.  Fall.  "
-                    "Vidas  Cómo terminó\n"
+            return ("Hora  Juego  Acert.  Fall.  Sin ver  "
+                    "Vidas est.  Cómo terminó\n"
                     "— aún ninguna partida terminada en esta sesión —")
-        lineas = ["Hora   Juego      Score  Acert.  Fall.  "
-                  "Vidas  Cómo terminó"]
+        lineas = ["Hora  Juego  Acert.  Fall.  Sin ver  "
+                  "Vidas est.  Cómo terminó"]
         for pa in self._historial_partidas[:5]:
-            lineas.append("%s  %-9s  %-5d  %-6d  %-5d  %-5d  %s" % (
+            lineas.append("%s  %s  %d  %d  %d  %d  %s" % (
                 pa["terminada_hora"] or "--:--",
                 "Dardos" if pa["actividad"] == "darts" else "Canastas",
-                pa["aciertos"], pa["aciertos"], pa["fallos"],
-                max(0, 3 - pa["fallos"]), pa["como_termino"] or "—"))
+                pa["aciertos"], pa["fallos"],
+                pa.get("no_observables", 0),
+                App._vidas_partida(pa),
+                pa["como_termino"] or "—"))
         return "\n".join(lineas)
 
     def _build_ui(self):
@@ -3375,10 +4281,12 @@ class App:
             lienzo.itemconfigure(ventana_id, width=evento.width)
             lienzo.configure(scrollregion=lienzo.bbox("all"))
             self._ajustar_barra_ventana()
-            ancho_texto = max(300, evento.width - 50)
-            for etiqueta in getattr(self, "_etiquetas_wrap", []):
+            for item in getattr(self, "_etiquetas_wrap", []):
+                etiqueta, fraccion = (item if isinstance(item, tuple)
+                                      else (item, 1.0))
                 try:
-                    etiqueta.configure(wraplength=ancho_texto)
+                    etiqueta.configure(wraplength=max(
+                        160, int(evento.width * fraccion) - 56))
                 except Exception:
                     pass
         lienzo.bind("<Configure>", _al_redimensionar)
@@ -3412,14 +4320,16 @@ class App:
                   font=("Segoe UI", 11),
                   foreground="#5f5f5f").pack(side="right")
         self.estado_label = tk.StringVar(value="Estado: en pausa")
-        ttk.Label(f, textvariable=self.estado_label,
-                  font=("Segoe UI", 11)).pack(anchor="w",
-                                              pady=(2, 0))
+        self._etiquetas_wrap.append(ttk.Label(
+            f, textvariable=self.estado_label, wraplength=640,
+            font=("Segoe UI", 11)))
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 0))
         self.origen_label = tk.StringVar(
             value="Arrancó desde: sin detectar aún")
-        ttk.Label(f, textvariable=self.origen_label,
-                  font=("Segoe UI", 10),
-                  foreground="#5f5f5f").pack(anchor="w")
+        self._etiquetas_wrap.append(ttk.Label(
+            f, textvariable=self.origen_label, wraplength=640,
+            font=("Segoe UI", 10), foreground="#5f5f5f"))
+        self._etiquetas_wrap[-1].pack(anchor="w")
         self._etiquetas_wrap.append(ttk.Label(
             f, textvariable=self.status, wraplength=640,
             foreground="#008000", font=("Segoe UI", 11)))
@@ -3465,9 +4375,11 @@ class App:
             etiqueta = tk.Label(card, textvariable=var,
                                 bg="#ffffff", fg="#191919",
                                 font=("Segoe UI", 11, "bold"),
-                                justify="left")
-            etiqueta.pack(anchor="w", padx=12, pady=5)
+                                justify="left", anchor="nw",
+                                wraplength=300)
+            etiqueta.pack(fill="x", anchor="nw", padx=12, pady=5)
             self._cd_widgets.append(etiqueta)
+            self._etiquetas_wrap.append((etiqueta, 0.5))
         ttk.Label(f, text="Partida actual",
                   font=("Segoe UI", 11, "bold")).pack(
             anchor="w", pady=(6, 2))
@@ -3487,18 +4399,22 @@ class App:
             etiqueta = tk.Label(card, textvariable=var,
                                 bg="#ffffff", fg="#191919",
                                 font=("Segoe UI", 10),
-                                justify="left")
-            etiqueta.pack(anchor="w", padx=12, pady=6)
+                                justify="left", anchor="nw",
+                                wraplength=300)
+            etiqueta.pack(fill="x", anchor="nw", padx=12, pady=6)
             self._partida_cards.append((card, etiqueta))
+            self._etiquetas_wrap.append((etiqueta, 0.5))
         ttk.Label(f, text="Historial de partidas (esta sesión)",
                   font=("Segoe UI", 11, "bold")).pack(
             anchor="w", pady=(6, 2))
         hist_f = tarjeta(f); hist_f.pack(fill="x")
         self.historial_label = tk.StringVar(value="")
-        tk.Label(hist_f, textvariable=self.historial_label,
-                 bg="#ffffff", fg="#191919",
-                 font=("Consolas", 10),
-                 justify="left").pack(anchor="w", padx=12, pady=5)
+        et_hist = tk.Label(hist_f, textvariable=self.historial_label,
+                           bg="#ffffff", fg="#191919",
+                           font=("Consolas", 10), wraplength=640,
+                           justify="left", anchor="nw")
+        et_hist.pack(fill="x", anchor="nw", padx=12, pady=5)
+        self._etiquetas_wrap.append(et_hist)
         ttk.Label(f, text="Minería",
                   font=("Segoe UI", 11, "bold")).pack(
             anchor="w", pady=(6, 2))
@@ -3555,9 +4471,10 @@ class App:
         self.btn_probar_envio.pack(side="left", padx=2)
         self.diag_check = tk.StringVar(value="")
         self.diag_check_label = ttk.Label(
-            f, textvariable=self.diag_check,
+            f, textvariable=self.diag_check, wraplength=640,
             font=("Segoe UI", 11, "bold"))
         self.diag_check_label.pack(anchor="w", pady=(2, 4))
+        self._etiquetas_wrap.append(self.diag_check_label)
         # 3 salidas en columnas, como el mockup aprobado.
         ttk.Label(f, text="Salidas",
                   font=("Segoe UI", 11, "bold")).pack(
@@ -3624,12 +4541,21 @@ class App:
         req_h = f.winfo_reqheight() + 8
         self._contenido_ventana = f
         self._lienzo_id = ventana_id
-        # Jose (foto): media pantalla izquierda, alto completo
-        # sin barra de tareas, sin scroll; el tamano guardado
-        # viejo no manda al abrir.
-        w, h, gx, gy = _geometria_media_pantalla(
-            self.root.winfo_screenwidth(),
-            self.root.winfo_screenheight())
+        # Jose: la ventana quedaba POR ARRIBA de la del juego.
+        # Nace ya en el hueco sin taparlo (o mitad izquierda si
+        # toca partir pantalla, y el juego se mueve a la derecha
+        # en _colocar_ventana_frente). Alto completo sin barra de
+        # tareas, sin scroll; el tamano guardado viejo no manda.
+        _area0 = _area_trabajo(self.root.winfo_screenwidth(),
+                               self.root.winfo_screenheight())
+        _juego0, _hwnd0 = _rect_juego_actual()
+        if _juego0:
+            self._ventana, self._ventana_hwnd = _juego0, _hwnd0
+        (w, h, gx, gy), _jn, _modo0 = _acomodo_sin_solape(
+            _juego0, _area0)
+        self._rect_programa = (gx, gy, w, h)
+        self.root.after(350, lambda: self._colocar_ventana_frente(
+            "arranque"))
         lienzo.itemconfigure(ventana_id, width=max(320, w - 8))
         self.root.minsize(min(420, w), min(340, h))
         self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
@@ -3673,17 +4599,24 @@ class App:
             if req_h <= h + 4 and req_w <= w + 4:
                 self._ajustar_barra_ventana()
                 return
-            mw, mh, gx, gy = _geometria_media_pantalla(
-                self.root.winfo_screenwidth(),
-                self.root.winfo_screenheight())
+            # Crecer SOLO dentro del hueco sin tapar el juego:
+            # antes esto la regresaba a la mitad izquierda cada
+            # 5 s y quedaba por arriba del juego (Jose).
+            area = _area_trabajo(self.root.winfo_screenwidth(),
+                                 self.root.winfo_screenheight())
+            juego, _hw = _rect_juego_actual()
+            (mw, mh, gx, gy), _jn, _modo = _acomodo_sin_solape(
+                juego or getattr(self, "_ventana", None), area)
             nw, nh = min(req_w, mw), min(req_h, mh)
             nw, nh = max(nw, min(w, mw)), max(nh, min(h, mh))
-            if (nw, nh) != (w, h):
+            if (nw, nh, self.root.winfo_rootx(),
+                    self.root.winfo_rooty()) != (w, h, gx, gy):
                 self._ventana_guardada = (nw, nh)
+                self._rect_programa = (gx, gy, nw, nh)
                 self.root.geometry(
                     "%dx%d+%d+%d" % (nw, nh, gx, gy))
-                log("VENTANA", nota="creció para mostrar todo",
-                    abierta="%dx%d" % (nw, nh),
+                log("VENTANA", nota="creció sin tapar el juego",
+                    abierta="%dx%d+%d+%d" % (nw, nh, gx, gy),
                     contenido="%dx%d" % (req_w, req_h))
             self.root.after(400, self._ajustar_barra_ventana)
         except Exception:
@@ -3757,8 +4690,8 @@ class App:
         if lleva < 300:
             falta = 300 - lleva
             return ("envío: faltan %d:%02d corriendo y datos "
-                    "(nuevos: %d; a los 5 min con 8, a los 10 "
-                    "con 3; atasco/parada: ya)"
+                    "(tipos de aprendizaje nuevos: %d; a los "
+                    "5 min con 8, a los 10 con 3; atasco/parada: ya)"
                     % (falta // 60, falta % 60, nuevos))
         if nuevos >= 8 or (lleva >= 600 and nuevos >= 3):
             return ("envío: criterio cumplido (datos nuevos: "
@@ -3770,31 +4703,91 @@ class App:
         return ("envío: datos nuevos %d/3 para mandar; "
                 "atasco/parada: ya" % nuevos)
 
-    def _colocar_ventana_frente(self):
-        """Ventana del programa junto al juego SIN taparlo: se busca
-        un rect libre (izquierda/derecha/arriba/abajo). Si el juego
-        ocupa toda el área, no se levanta encima: queda detrás y se
-        anota. Solo lift, sin robar el foco al juego."""
+    def _mover_ventana_juego(self, rect):
+        """Mueve/redimensiona la ventana del juego a rect (x,y,w,h)
+        desmaximizando si hace falta. True si quedó ahí (verificado
+        con GetWindowRect, tolerancia por bordes invisibles)."""
+        hwnd = getattr(self, "_ventana_hwnd", None)
+        if os.name != "nt" or not hwnd:
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            u32, _k = _win32()
+            if not u32.IsWindow(hwnd):
+                return False
+            if u32.IsZoomed(hwnd) or u32.IsIconic(hwnd):
+                u32.ShowWindow(hwnd, 9)   # SW_RESTORE
+                time.sleep(0.15)
+            # HWND_TOP, SWP_NOACTIVATE: sin robar foco al moverla
+            u32.SetWindowPos(hwnd, 0, rect[0], rect[1], rect[2],
+                             rect[3], 0x0010)
+            time.sleep(0.15)
+            r = wintypes.RECT()
+            if not u32.GetWindowRect(hwnd, ctypes.byref(r)):
+                return False
+            real = (r.left, r.top, r.right - r.left,
+                    r.bottom - r.top)
+            self._ventana = real
+            self._last_seen = {}
+            self._lost_frames = 99
+            return _solape(real, getattr(self, "_rect_programa",
+                                         None)) == 0 or all(
+                abs(a - b) <= 24 for a, b in zip(real, rect))
+        except Exception:
+            return False
+
+    def _colocar_ventana_frente(self, contexto=""):
+        """Programa y juego SIN solaparse, nunca el programa encima
+        (Jose: quedaba por arriba del juego). Hueco libre si hay;
+        si el juego ocupa todo, pantalla partida moviendo el juego
+        a la mitad derecha; si ni moverlo se puede, el programa se
+        minimiza antes que taparlo. Sin robar el foco al juego."""
         def _hacer():
             try:
                 area = _area_trabajo(self.root.winfo_screenwidth(),
                                      self.root.winfo_screenheight())
-                rect = _rect_sin_tapar(getattr(self, "_ventana", None), area)
-                if rect is None:
-                    log("VENTANA", nota="el juego ocupa el área: no levanto "
-                        "la ventana del programa encima para no taparlo")
-                    return
-                w, h, gx, gy = rect
+                juego, hwnd = _rect_juego_actual()
+                if juego:
+                    self._ventana, self._ventana_hwnd = juego, hwnd
+                else:
+                    juego = getattr(self, "_ventana", None)
+                (w, h, gx, gy), juego_nuevo, modo = \
+                    _acomodo_sin_solape(juego, area)
+                self._rect_programa = (gx, gy, w, h)
+                if juego_nuevo is not None and juego is not None:
+                    if not self._mover_ventana_juego(juego_nuevo):
+                        # No se pudo mover (elevado/fullscreen):
+                        # minimizarse, jamás tapar el juego.
+                        log("VENTANA", nota="no pude mover el juego "
+                            "ni hay hueco: me minimizo para no "
+                            "taparlo", contexto=contexto or "-")
+                        try:
+                            self.root.iconify()
+                        except Exception:
+                            pass
+                        return
+                    juego = getattr(self, "_ventana", juego_nuevo)
                 if (self.root.winfo_width(), self.root.winfo_height(),
-                        self.root.winfo_rootx(), self.root.winfo_rooty()) != (w, h, gx, gy):
+                        self.root.winfo_rootx(),
+                        self.root.winfo_rooty()) != (w, h, gx, gy):
                     self._ventana_guardada = (w, h)
                     self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
-                self._rect_programa = (gx, gy, w, h)
+                    self.root.update_idletasks()
+                try:
+                    self.root.deiconify()
+                except Exception:
+                    pass
                 self.root.lift()
-                log("VENTANA", nota="programa junto al juego sin taparlo",
-                    abierta="%dx%d+%d+%d" % (w, h, gx, gy))
+                solape = _solape((gx, gy, w, h), juego)
+                self._solape_ventanas = solape
+                log("VENTANA", nota="programa y juego sin solaparse",
+                    modo=modo, contexto=contexto or "-",
+                    programa="%dx%d+%d+%d" % (w, h, gx, gy),
+                    juego=list(juego) if juego else None,
+                    solape_px=solape)
             except Exception:
-                pass
+                log_error("colocar ventana sin tapar el juego")
         try:
             self.root.after(0, _hacer)
         except Exception:
@@ -3815,6 +4808,23 @@ class App:
             self, "_revisiones_ventana", 0) + 1
         if self._revisiones_ventana % 5 == 0:
             self._crecer_ventana_si_falta()
+        if self._revisiones_ventana % 2 == 0 and \
+                getattr(self, "running", False):
+            # Nunca encima del juego mientras corre: si algo las
+            # solapó (juego maximizado, ventana movida), reacomodar.
+            try:
+                juego, _hw = _rect_juego_actual()
+                prog = (self.root.winfo_rootx(),
+                        self.root.winfo_rooty(),
+                        self.root.winfo_width(),
+                        self.root.winfo_height())
+                self._solape_ventanas = _solape(prog, juego)
+                if juego and self._solape_ventanas > 0:
+                    log("VENTANA", nota="solape detectado, reacomodo",
+                        solape_px=self._solape_ventanas)
+                    self._colocar_ventana_frente("solape")
+            except Exception:
+                pass
         try:
             self.root.after(1000, self._revisar_check_diagnostico)
         except Exception:
@@ -3887,19 +4897,25 @@ class App:
                 texto_ctrl = ("Velocidad de minado: Ctrl cada %.2f s"
                               % intervalo)
                 if golpes_min:
-                    texto_ctrl += " (~%d golpes/min)" % golpes_min
+                    texto_ctrl += (" (~%d golpes/min medidos)"
+                                   % golpes_min)
                 texto_ctrl += " [confianza %s]" % cal["confianza"]
             else:
                 texto_ctrl = ("Velocidad de minado: Ctrl cada %.2f s "
-                              "(aún sin medir confiable)" % intervalo)
+                              "(valor en uso, aún sin medir "
+                              "confiable)" % intervalo)
             self.ctrl_label.set(texto_ctrl)
             self.stats_label.set(self._texto_stats_mineria(ahora))
             tasas = _tasas_mineria(self._stats_mineria, ahora)
-            self.ores_label.set(str(tasas["ores_total"]))
+            self.ores_label.set(
+                str(tasas["ores_total"])
+                if tasas["tiempo_minando_s"] > 0 else "—")
             self.ores_hora_label.set(
                 "%.0f" % tasas["ores_hora"]
                 if tasas["ores_hora"] is not None else "—")
-            self.xp_label.set(str(tasas["xp_ganada"] or 0))
+            self.xp_label.set(
+                str(tasas["xp_ganada"])
+                if tasas["xp_ganada"] is not None else "—")
             self.xp_hora_label.set(
                 str(tasas["xp_hora"])
                 if tasas["xp_hora"] is not None else "—")
@@ -3915,9 +4931,11 @@ class App:
         leidos = sorted(set(str(d) for d in (
             self.cfg.get("digitos_banner_leidos") or [])))
         faltan = [d for d in "0123456789" if d not in leidos]
-        digitos = ("dígitos leídos %s/10 (plantillas %s/10)"
+        digitos = ("dígitos confirmados en banner %s/10 · "
+                   "plantillas %s/10"
                    % (len(leidos), len(conocidos))
-                   + (" faltan %s" % "".join(faltan) if faltan else " ✓"))
+                   + (" · faltan %s" % ", ".join(faltan)
+                      if faltan else " · todos ✓"))
         ultima = getattr(self, "_lectura_cd", {}).get(
             "ultima_" + modo) or {}
         conf = ultima.get("confianza")
@@ -3926,7 +4944,13 @@ class App:
         if tipo == "cooldown":
             falta = float(estado.get("hasta", 0)) - ahora
             if falta <= 0:
-                return "%s\nlisto · %s" % (nombre, digitos)
+                return ("%s\ncooldown vencido según la cuenta; "
+                        "sin confirmar en pantalla aún · %s"
+                        % (nombre, digitos))
+            if estado.get("visto_sin_bloquear"):
+                return ("%s\nvisto en banner: %s (sin confirmar "
+                        "que sea de esta actividad) · %s"
+                        % (nombre, _fmt_seg(falta), digitos))
             if estado.get("confirmado"):
                 return ("%s\nen cooldown · restante: %s\n%s%s"
                         % (nombre, _fmt_seg(falta), digitos,
@@ -3938,7 +4962,8 @@ class App:
         if pa.get("en_curso"):
             return "%s\nen partida ahora · %s" % (nombre, digitos)
         if tipo == "listo":
-            return "%s\nlisto · %s" % (nombre, digitos)
+            return ("%s\nsin cooldown visto la última vez que "
+                    "se comprobó · %s" % (nombre, digitos))
         return "%s\nsin leer aún · %s" % (nombre, digitos)
 
     def _texto_stats_mineria(self, ahora=None):
@@ -4165,6 +5190,23 @@ class App:
                     and not self._ventana_enfocada():
                 self._clic_bloqueado("el foco cambió antes del clic")
                 return pos_local, None
+            # Y que en ese píxel la ventana de arriba sea el juego
+            # (no el programa ni otra app tapándolo).
+            if getattr(self, "_ventana_hwnd", None) and os.name == "nt":
+                try:
+                    from ctypes import wintypes
+                    u32, _k = _win32()
+                    bajo = u32.WindowFromPoint(
+                        wintypes.POINT(pantalla[0], pantalla[1]))
+                    raiz = u32.GetAncestor(bajo, 2) if bajo else None
+                    if raiz and int(raiz) != int(self._ventana_hwnd):
+                        self._clic_bloqueado(
+                            "en el destino hay otra ventana encima "
+                            "del juego")
+                        self._colocar_ventana_frente("clic_tapado")
+                        return pos_local, None
+                except Exception:
+                    pass
         presionado = False
         try:
             if hasattr(mouse, "press") and hasattr(mouse, "release"):
@@ -4232,6 +5274,15 @@ class App:
             self._ventana_hwnd = cands[0][4]
         else:
             self._ventana_hwnd = None  # hwnd viejo fuera
+        self._asegurar_recop().serie("serie_rects", {
+            "t": round(ahora, 3),
+            "rect_juego": list(nueva) if nueva else None,
+            "rect_programa": list(getattr(
+                self, "_rect_programa", None) or ()) or None,
+            "solape_px": _solape(
+                getattr(self, "_rect_programa", None), nueva),
+            "foco_juego": bool(cands and cands[0][0]),
+            "estado": getattr(self, "estado", None)}, 400)
         if nueva != self._ventana:
             if nueva and self._ventana and all(
                     abs(a - b) <= 4 for a, b in zip(nueva, self._ventana)):
@@ -4484,6 +5535,35 @@ class App:
             log_error("guardar captura anotada")
             return None
 
+    def _sonda_constancia(self):
+        """Constancia honesta de la sonda de datos directos:
+        Electron sin puerto de depuración y sin clave de
+        cooldown en disco (diag-63da). No se inventa una vía;
+        relanzar el juego con depuración remota solo con
+        permiso de Jose."""
+        sonda = getattr(self, "_sonda", None) or {}
+        texto = json.dumps(sonda, ensure_ascii=False).lower() \
+            if sonda else ""
+        return {
+            "electron": (True if "electron" in texto else
+                         None if not sonda else False),
+            "puerto_depuracion": (
+                True if ("9229" in texto or "remote-debugging"
+                         in texto) else
+                False if sonda else None),
+            "clave_cooldown_en_disco": (
+                True if "cooldown" in texto and (
+                    "encontr" in texto or "clave" in texto)
+                else False if sonda else None),
+            "via_datos_directos": "no disponible sin relanzar "
+                "el juego con depuración remota",
+            "siguiente_paso": "solo con permiso de Jose: "
+                "relanzar el juego con depuración remota y "
+                "leer estado/cooldown de memoria; mientras, "
+                "pantalla (glifos/OCR/Score)",
+            "sonda_cruda_resumen": _resumir_sonda(sonda)[0]
+                if sonda else None}
+
     def _summary_dict(self):
         s = {k: 0 for k in ("active_s","frames","frames_darts",
              "frames_hoops","det_red","det_dardo","det_platform",
@@ -4662,7 +5742,22 @@ class App:
                 "admin": getattr(self, "_admin_info", {}),
                 "sin_clic": {"avisos": getattr(self, "_sin_clic_avisos", 0),
                              "tol_extra_dardos": getattr(self, "_tol_extra_dardos", 1.0),
-                             "stats": getattr(self, "_sin_clic_stats", None)}}
+                             "stats": getattr(self, "_sin_clic_stats", None)},
+                "score_juego": getattr(self, "_score_ultimo", None),
+                "tablero_cache": (
+                    {**self._tablero_cache,
+                     "edad_s": round(
+                         time.time() - self._tablero_cache["t"], 1)}
+                    if getattr(self, "_tablero_cache", None)
+                    else None),
+                "sonda_constancia": self._sonda_constancia(),
+                "recopilacion": self._asegurar_recop().manifiesto(),
+                "serie_fps_cpu": list(
+                    self._asegurar_recop().serie_fps_cpu[-60:]),
+                "fases_tiempos": self._asegurar_recop(
+                    ).para_diagnostico()["fases_resumen"],
+                "serie_rects_solape_foco": list(
+                    self._asegurar_recop().serie_rects[-30:])}
 
     def _diag_periodico_si_toca(self, ahora=None,
                                 importante=False, forzar=False):
@@ -4805,7 +5900,20 @@ class App:
                        "ventana_programa": {
                            "guardada": self.cfg.get("ventana"),
                            "actual": list(getattr(
-                               self, "_ventana_guardada", ()) or ())},
+                               self, "_ventana_guardada", ()) or ()),
+                           "rect_programa": list(getattr(
+                               self, "_rect_programa", None) or ()),
+                           "rect_juego": list(getattr(
+                               self, "_ventana", None) or ()),
+                           "solape_px": _solape(
+                               getattr(self, "_rect_programa", None),
+                               getattr(self, "_ventana", None)),
+                           "metodo": "sin solape: hueco libre o "
+                                     "pantalla partida moviendo el "
+                                     "juego; si no se puede, el "
+                                     "programa se minimiza"},
+                       "recopilacion": self._asegurar_recop(
+                           ).para_diagnostico(),
                        "cfg": self.cfg, "resumen": self._summary_dict(),
                        "python": sys.version.split()[0], "plataforma": platform.platform(),
                        "log": os.path.basename(LOG_PATH)}
@@ -4841,6 +5949,19 @@ class App:
                            "".join(lineas))
                 z.writestr("ajustes-y-resumen.json",
                            json.dumps(ajustes, indent=1, ensure_ascii=False))
+                recop = self._asegurar_recop()
+                z.writestr("recopilacion.json", json.dumps(
+                    recop.para_diagnostico(), indent=1,
+                    ensure_ascii=False))
+                frames_zip, frames_manifiesto = \
+                    recop.frames_para_zip()
+                descartado["recopilacion_manifiesto"] = \
+                    recop.manifiesto()
+                descartado["recopilacion_frames_zip"] = \
+                    frames_manifiesto
+                for nombre_f, jpeg_f in frames_zip:
+                    z.writestr("recopilacion/frames/" + nombre_f,
+                               jpeg_f)
                 if sonda_res:
                     z.writestr("sonda-datos-juego.json",
                                json.dumps(sonda_res, indent=1, ensure_ascii=False))
@@ -4859,7 +5980,19 @@ class App:
                            "de datos directos, log, ajustes/calibración y capturas\n"
                            "anotadas por evento a resolucion real con motivo/hora;\n"
                            "las de fallo (loop, tiro fallado, WhatsApp) nunca\n"
-                           "se descartan por parecerse.\n")
+                           "se descartan por parecerse.\n"
+                           "recopilacion.json + recopilacion/frames/: buffer\n"
+                           "circular congelado en tiro/fallo/loop/cooldown\n"
+                           "dudoso/envio (secuencia de frames, detecciones\n"
+                           "crudas/rechazadas, vuelo completo, clic/latencia,\n"
+                           "fases, fps/cpu, rects/solape/foco, avisos/XP\n"
+                           "crudos, lecturas cooldown con crop/glifos/\n"
+                           "candidatos, pasos WhatsApp, snapshots) con\n"
+                           "manifiesto de que se descarto y por que.\n"
+                           "Las capturas de tiro (antes/clic/resultado/\n"
+                           "inicio) y de pasos WhatsApp van protegidas: la\n"
+                           "poda las conserva primero y nombra en el\n"
+                           "manifiesto cualquier omitida.\n")
                 # Solo capturas de ESTA sesión: las de corridas
                 # anteriores confundían (diag-unico traía canastas
                 # viejas en una corrida solo de dardos).
@@ -4880,11 +6013,28 @@ class App:
                         0 if _es_captura_fallo(c) else 1, c),
                     reverse=False)
                 # dentro de cada grupo, las mas recientes primero
+                # diag-63da: las capturas de tiros de dardos NO
+                # vinieron en el zip (podadas por el tope, solo
+                # referencias en JSON): imposible ver tiro por
+                # tiro. Secuencia de tiro (antes/clic/resultado/
+                # inicio) y pasos WhatsApp protegidos: entran
+                # primero, completos por tiro reciente, y el
+                # manifiesto nombra cualquier omitida.
+                def _protegida(c):
+                    return ("-tiro-" in c
+                            or "whatsapp-paso-" in c
+                            or "whatsapp-fallo" in c)
+                protegidas_caps = [c for c in reversed(caps)
+                                   if _protegida(c)]
                 fallos_caps = [c for c in reversed(caps)
-                               if _es_captura_fallo(c)]
+                               if _es_captura_fallo(c)
+                               and not _protegida(c)]
                 normales_caps = [c for c in reversed(caps)
-                                 if not _es_captura_fallo(c)]
-                for cap in fallos_caps + normales_caps:
+                                 if not _es_captura_fallo(c)
+                                 and not _protegida(c)]
+                orden_caps = (protegidas_caps + fallos_caps
+                              + normales_caps)
+                for cap in orden_caps:
                     tipo = re.sub(r"^\d+-\d+-", "", cap)
                     tipo = re.sub(r"\.(png|jpg)$", "", tipo)
                     es_fallo = _es_captura_fallo(tipo)
@@ -4914,13 +6064,18 @@ class App:
                         hashes.append(h)
                     por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
                     elegidas.append((cap, img, es_fallo))
-                    if len(elegidas) >= 32:
-                        restantes = [c for c in fallos_caps + normales_caps
+                    if len(elegidas) >= 40:
+                        restantes = [c for c in orden_caps
                                      if c not in [e[0] for e in elegidas]]
-                        descartado["capturas_omitidas_tope_32"] = len(restantes)
+                        descartado["capturas_omitidas_tope_40"] = len(restantes)
                         descartado["capturas_fallo_omitidas_tope"] = sum(
                             1 for c in restantes if _es_captura_fallo(c))
+                        descartado["capturas_protegidas_omitidas"] = [
+                            c for c in restantes if _protegida(c)]
+                        descartado["capturas_omitidas_nombres"] = restantes
                         break
+                descartado["capturas_protegidas_incluidas"] = sum(
+                    1 for c, _, _f in elegidas if _protegida(c))
                 descartado["capturas_incluidas"] = len(elegidas)
                 descartado["capturas_fallo_incluidas"] = sum(
                     1 for _, _, f in elegidas if f)
@@ -5587,6 +6742,8 @@ class App:
             def _reg(via, det=""):
                 vias.append({"via": via, "detalle": det})
                 log("DESARROLLO_WHATSAPP_VIA", via=via, detalle=det)
+            self._recop_registrar("whatsapp_via", {
+                "via": via, "detalle": str(det)[:300]})
             captura = os.path.join(
                 self._capture_dir,
                 "whatsapp-fallo-%s.jpg" % datetime.datetime.now(
@@ -6031,8 +7188,13 @@ class App:
         if nuevo != self.estado:
             log("ESTADO_MAQUINA", de=self.estado, a=nuevo, razon=razon,
                 actividad=self.actividad)
+            anterior = self.estado
             self.estado = nuevo
             self.estado_desde = time.time()
+            self._recop_snapshot("estado->" + str(nuevo))
+            self._recop_registrar("estado", {
+                "de": anterior, "a": nuevo, "razon": razon,
+                "actividad": self.actividad})
             self._persistir()
             if nuevo != "pausa":
                 self._registrar_loop("estado", nuevo)
@@ -6244,6 +7406,8 @@ class App:
                     "destino": e["destino"], "estado": e["estado"]}
                     for e in self._loop_hist[-40:]]}
         self._loop_info = info
+        self._recop_congelar("loop", {"info": info})
+        self._recop_snapshot("loop")
         self._loop_disparado = True
         log("LOOP_DETECTADO", motivo="loop",
             tipo_deteccion=info["tipo_deteccion"],
@@ -6722,6 +7886,8 @@ class App:
             return False
         if modo in self.cooldown_tiempo_confirmado:
             return False
+        if self._cuenta_anterior_cd(modo, ahora):
+            return False
         registrado = self._cooldown_registrado_en.get(modo, 0)
         espera = self._cooldown_espera_s.get(
             modo, COOLDOWN_REVERIFICAR_TRAS_S)
@@ -7130,6 +8296,66 @@ class App:
                 return None
         return intento
 
+    def _cuenta_anterior_cd(self, modo, ahora=None):
+        """Cuenta firme ya aceptada de `modo` que sigue vigente:
+        (hasta, restante_s, fuente) o None."""
+        ahora = time.time() if ahora is None else ahora
+        self._asegurar_cd()
+        aceptada = (getattr(self, "_banner_aceptada", {})
+                    or {}).get(modo)
+        if aceptada:
+            restante = float(aceptada["segundos"]) - (
+                ahora - float(aceptada["t"]))
+            if restante > 0:
+                return (ahora + restante, restante,
+                        "lectura_aceptada_anterior")
+        hasta = self.cooldown_hasta.get(modo, 0)
+        if (hasta > ahora
+                and modo in self.cooldown_tiempo_confirmado
+                and modo not in self._cd_placeholder):
+            return hasta, hasta - ahora, "cooldown_confirmado"
+        return None
+
+    def _mantener_cuenta_y_releer(self, modo, motivo, ahora=None,
+                                  evidencia=None):
+        """Lectura inconsistente/ilegible con cuenta anterior
+        firme: NO placeholder de 20 s que al vencer reintente el
+        item en cooldown real (loop diag-63da). Se mantiene la
+        cuenta anterior y se re-lee el banner en ~20 s sin salir
+        de cooldown/minería. True si había cuenta que mantener."""
+        ahora = time.time() if ahora is None else ahora
+        cuenta = self._cuenta_anterior_cd(modo, ahora)
+        if not cuenta:
+            return False
+        hasta, restante, fuente = cuenta
+        self.cooldown_hasta[modo] = hasta
+        self.cooldown_confirmado.add(modo)
+        self.cooldown_tiempo_confirmado.add(modo)
+        self._cd_placeholder.discard(modo)
+        self._cd_estado[modo] = {"tipo": "cooldown",
+                                 "hasta": hasta,
+                                 "confirmado": True}
+        if not hasattr(self, "_cd_relectura_en"):
+            self._cd_relectura_en = {}
+        self._cd_relectura_en[modo] = ahora + 20.0
+        log("COOLDOWN_CUENTA_MANTENIDA", actividad=modo,
+            motivo=motivo, restante_s=round(restante),
+            fuente=fuente, relectura_en_s=20,
+            nota="lectura inconsistente/ilegible: mantengo la "
+                 "cuenta anterior y re-leo el banner en 20 s "
+                 "sin salir de cooldown/minería; nada de "
+                 "placeholder que reintente el item")
+        self._recop_registrar("cooldown_cuenta_mantenida", {
+            "actividad": modo, "motivo": motivo,
+            "restante_s": round(restante), "fuente": fuente,
+            "evidencia": evidencia or {}})
+        self._recop_congelar("cooldown_dudoso", {
+            "actividad": modo, "motivo": motivo,
+            "restante_s": round(restante)},
+            min_intervalo_s=30.0)
+        self._persistir()
+        return True
+
     def _registrar_banner_cooldown(self, modo, segundos, ahora=None):
         """Registra el cooldown que el banner acaba de confirmar para
         `modo` (la actividad recién intentada). Segundos legibles
@@ -7146,6 +8372,13 @@ class App:
             return
         veces = self._banner_ilegible_veces.get(modo, 0) + 1
         self._banner_ilegible_veces[modo] = veces
+        if self._mantener_cuenta_y_releer(
+                modo, "banner ilegible vez %d" % veces, ahora):
+            cuenta = self._cuenta_anterior_cd(modo, ahora)
+            self._siguiente_tras_cooldown(
+                modo, cuenta[1] if cuenta else 0, ahora, True,
+                "banner ilegible, cuenta anterior mantenida")
+            return
         # Captura del banner ilegible (ventana completa, se lee
         # el banner arriba a la derecha): la primera vez y cuando
         # ya persiste tras los reintentos cortos.
@@ -7182,6 +8415,15 @@ class App:
         ahora = time.time() if ahora is None else ahora
         vencidos = [k for k, v in list(self.cooldown_hasta.items())
                     if v <= ahora]
+        # Placeholder vencido pero con cuenta anterior firme
+        # vigente: se convierte a esa cuenta, nunca vence a
+        # reintentar el item en cooldown real (diag-63da).
+        for k in list(vencidos):
+            if k in self._cd_placeholder and \
+                    self._mantener_cuenta_y_releer(
+                        k, "placeholder vencido con cuenta "
+                           "anterior vigente", ahora):
+                vencidos.remove(k)
         reales = []
         for k in vencidos:
             es_placeholder = k in self._cd_placeholder
@@ -7207,6 +8449,43 @@ class App:
             log("COOLDOWN_VENCIDO_LIMPIADO", actividades=reales)
         return reales
 
+    def _releer_banner_programado(self, ahora=None):
+        """Re-lectura de banner a los ~20 s tras una lectura
+        inconsistente/ilegible, sin salir de cooldown/minería:
+        mira el último frame amplio; si la lectura cuadra,
+        actualiza la cuenta; si sigue dudosa, se mantiene la
+        anterior y se reprograma."""
+        ahora = time.time() if ahora is None else ahora
+        pendientes = getattr(self, "_cd_relectura_en", {}) or {}
+        for modo, cuando in list(pendientes.items()):
+            if ahora < cuando:
+                continue
+            pendientes.pop(modo, None)
+            frame = getattr(self, "_last_full", None)
+            if frame is None:
+                pendientes[modo] = ahora + 5.0
+                continue
+            t0 = time.perf_counter()
+            resultado = self._detectar_banner(frame)
+            self._recop_fase("cooldown_relectura", t0)
+            segundos, actividad = (resultado if resultado
+                                   else (None, None))
+            self._recop_registrar("cooldown_relectura", {
+                "actividad": modo, "segundos_leidos": segundos,
+                "actividad_banner": actividad,
+                "estado": getattr(self, "estado", None)})
+            log("COOLDOWN_RELECTURA", actividad=modo,
+                segundos_leidos=segundos,
+                actividad_banner=actividad,
+                nota="re-lectura sin salir de cooldown/minería")
+            if segundos and actividad == modo:
+                self._entrar_cooldown(
+                    modo, segundos, "banner re-leído consistente",
+                    confirmado=True, tiempo_confirmado=True,
+                    ahora=ahora)
+            elif self._cuenta_anterior_cd(modo, ahora):
+                pendientes[modo] = ahora + 20.0
+
     def _paso_cooldown(self, ahora=None):
         """Un paso de la espera de cooldown (el bucle duerme 0.5 s entre
         pasos: cuenta regresiva visible y latido fresco). Solo se espera
@@ -7217,6 +8496,7 @@ class App:
         + 15 s, sale a re-detectar; si se repite, diagnóstico loop."""
         ahora = time.time() if ahora is None else ahora
         self._watchdog_beat = ahora
+        self._releer_banner_programado(ahora)
         self._limpiar_cooldowns_vencidos(ahora)
         disp = self._actividad_disponible(ahora)
         if disp:
@@ -8150,7 +9430,11 @@ class App:
         if ahora < self._mineria_pausa_hasta:
             return True  # Jose movió el mouse: pausa breve, no peleo
         if frame is not None:
+            self._last_full = frame
+            self._releer_banner_programado(ahora)
+            t0_min = time.perf_counter()
             self._actualizar_avisos(frame, ahora)
+            self._recop_fase("paso_mineria_avisos", t0_min)
         if frame is not None and getattr(self, "_cal", None):
             # cada frame (el bucle captura rápido al calibrar); el
             # tiempo activo no avanza en pausas, el barrido reanuda
@@ -8549,7 +9833,14 @@ class App:
         if ahora - getattr(self, "_avisos_ultimo", 0) < 0.4:
             return
         self._avisos_ultimo = ahora
+        t0_av = time.perf_counter()
         avisos, crudas, desconocidos = self._leer_avisos(frame)
+        self._recop_fase("mineria_avisos", t0_av)
+        if crudas or desconocidos:
+            self._asegurar_recop().serie("serie_avisos", {
+                "t": round(ahora, 3), "crudas": crudas,
+                "avisos": avisos,
+                "desconocidos": len(desconocidos)}, 400)
         # recopilacion de evidencia sin pasos extra para Jose:
         # captura anotada de la zona de avisos la primera vez
         # que se ven y cuando hay un caracter desconocido
@@ -8642,7 +9933,18 @@ class App:
         if ahora - stats.get("_xp_ultimo_intento", 0) < 5:
             return
         stats["_xp_ultimo_intento"] = ahora
+        t0_xp = time.perf_counter()
         lectura = self._leer_xp(frame)
+        self._recop_fase("mineria_xp", t0_xp)
+        self._asegurar_recop().serie("serie_xp", {
+            "t": round(ahora, 3),
+            "lectura": {k: lectura.get(k) for k in (
+                "actual", "total", "barra_frac", "texto")
+                if k in lectura},
+            "aceptada": bool(lectura.get("actual") is not None),
+            "motivo_descarte": (None if lectura.get("actual")
+                                is not None else
+                                "texto_xp_no_cuadra")}, 200)
         if lectura.get("barra_frac") is not None:
             stats["xp_barra_frac"] = lectura["barra_frac"]
         if "actual" not in lectura:
@@ -8732,6 +10034,12 @@ class App:
         threading.Thread(target=_hilo, daemon=True).start()
 
     def _auto_diag(self, motivo):
+        self._recop_congelar("fallo_" + str(motivo),
+                             {"motivo": motivo},
+                             min_intervalo_s=20.0)
+        return self._auto_diag_real(motivo)
+
+    def _auto_diag_real(self, motivo):
         # Máximo 1 diagnóstico automático por motivo por corrida
         # (diag-0236: 7 zips de la misma corrida, 3 motivos repetidos).
         # El manual del botón no pasa por aquí. Se reinicia con F8.
@@ -9067,13 +10375,31 @@ try {
             return None, [], actividad
         glifos = self._cargar_glifos("banner")
         patron, bitmaps, confianzas = "", [], []
+        candidatos = []
         for c in numero:
             bmp = sub[c["y"]:c["y"] + c["h"], c["x"]:c["x"] + c["w"]]
             bitmaps.append(bmp)
             digito, conf = _clasificar_glifo(bmp, glifos)
             patron += digito or "?"
             confianzas.append(conf)
+            candidatos.append({
+                "elegido": digito, "confianza": conf,
+                "alternativas": _candidatos_glifo(bmp, glifos)[:4],
+                "glifo": ["".join("1" if v else "0" for v in fila)
+                          for fila in (bmp > 0)]})
         self._banner_confianzas = confianzas
+        # Evidencia de actividad: ¿el título era Darts o
+        # Basketball? (diag-63da: lectura 232 vs esperado 735,
+        # pudo ser el banner de la otra actividad).
+        self._banner_segmentacion = {
+            "actividad_por_titulo": actividad,
+            "ratio_titulo": round(ratio_titulo, 3),
+            "ancho_titulo_px": int(ancho_titulo),
+            "ancho_banner_px": int(w),
+            "rect": [int(x), int(y), int(w), int(h)],
+            "lineas": len(lineas),
+            "palabras_espera": len(palabras),
+            "candidatos_glifo": candidatos}
         return patron, bitmaps, actividad
 
     def _aprender_digitos_banner(self):
@@ -9157,7 +10483,7 @@ try {
 
     def _registrar_lectura_cd(self, t, patron, segundos,
                               actividad, fuente, confianza,
-                              confianzas, aceptada):
+                              confianzas, aceptada, evidencia=None):
         """Cada lectura de cooldown al diagnostico robusto:
         patron, digitos, confianza por digito, fuente y si se
         acepto o quedo sospechosa. Sin perder evidencia."""
@@ -9173,10 +10499,24 @@ try {
             "confianzas": confianzas, "aceptada": aceptada,
             "digitos_conocidos": conocidos,
             "digitos_faltantes": [d for d in "0123456789"
-                                  if d not in conocidos]})
+                                  if d not in conocidos],
+            "evidencia": _recop_sanear(evidencia or {})})
         del self._lecturas_cd[:-200]
+        self._recop_registrar("cooldown_lectura", {
+            "patron": patron, "segundos": segundos,
+            "actividad": actividad, "fuente": fuente,
+            "confianza_min": confianza,
+            "confianzas": confianzas, "aceptada": aceptada,
+            "evidencia": evidencia or {}})
 
     def _detectar_banner(self, frame):
+        t0_fase = time.perf_counter()
+        try:
+            return self._detectar_banner_real(frame)
+        finally:
+            self._recop_fase("detectar_banner", t0_fase)
+
+    def _detectar_banner_real(self, frame):
         """Banner azul arriba a la derecha con 'wait another N seconds'.
         Devuelve (segundos|None, actividad|None) o None si no hay banner."""
         H, W = frame.shape[:2]
@@ -9266,6 +10606,29 @@ try {
         fuente_lectura = ("glifos" if patron and "?" not in patron
                           else "plantillas" if segundos
                           else "sin_leer")
+        # Crop de cada lectura + evidencia completa al buffer:
+        # glifos, candidatos, título/actividad, geometría.
+        crop_nombre = self._recop_frame(
+            frame[:int(H * 0.28), int(W * 0.45):],
+            "cooldown-lectura",
+            {"patron": patron, "segundos": segundos,
+             "actividad": actividad})
+        evidencia_cd = {
+            "crop": crop_nombre,
+            "rect_banner": [int(rect[0] + W * 0.55),
+                            int(rect[1]), int(rect[2]),
+                            int(rect[3])],
+            "frac_azul": round(frac_azul, 3),
+            "frac_blanco": round(frac_blanco, 4),
+            "segmentacion": getattr(
+                self, "_banner_segmentacion", None),
+            "cuenta_otra_actividad": {
+                otra: (round(self._cuenta_anterior_cd(
+                    otra, t0)[1])
+                    if self._cuenta_anterior_cd(otra, t0)
+                    else None)
+                for otra in ("darts", "hoops")
+                if otra != actividad}}
         confianzas = getattr(self, "_banner_confianzas", []) or []
         confianza = (round(min(confianzas), 3)
                      if confianzas and segundos else None)
@@ -9307,10 +10670,29 @@ try {
                                    segundos,
                                    round(esperado) if esperado
                                    else "?"))
+                    evidencia_cd["esperado"] = (
+                        round(esperado) if esperado else None)
+                    evidencia_cd["diferencia"] = round(dif)
+                    otra_act = ("hoops" if actividad == "darts"
+                                else "darts")
+                    cuenta_otra = self._cuenta_anterior_cd(
+                        otra_act, t0)
+                    evidencia_cd["pudo_ser_otra_actividad"] = bool(
+                        cuenta_otra and abs(
+                            cuenta_otra[1] - segundos) <= 10)
                     self._registrar_lectura_cd(
                         t0, patron, segundos, actividad,
                         fuente_lectura, confianza, confianzas,
-                        aceptada=False)
+                        aceptada=False, evidencia=evidencia_cd)
+                    # Cuenta anterior firme: mantenerla y
+                    # re-leer en 20 s sin salir de cooldown/
+                    # minería; jamás placeholder que reintente.
+                    self._mantener_cuenta_y_releer(
+                        actividad,
+                        "lectura sospechosa %s vs esperado %s"
+                        % (segundos,
+                           round(esperado) if esperado else "?"),
+                        t0, evidencia=evidencia_cd)
                     return None, actividad
             if not hasattr(self, "_banner_aceptada"):
                 self._banner_aceptada = {}
@@ -9321,7 +10703,8 @@ try {
                 "confianza": confianza, "fuente": fuente_lectura}
         self._registrar_lectura_cd(
             t0, patron, segundos, actividad, fuente_lectura,
-            confianza, confianzas, aceptada=bool(segundos))
+            confianza, confianzas, aceptada=bool(segundos),
+            evidencia=evidencia_cd)
         ms = (time.time() - t0) * 1000
         self._lectura_cd["tiempos_ms"].append(round(ms, 1))
         self._lectura_cd["tiempos_ms"] = \
@@ -9519,6 +10902,17 @@ try {
         el dardo el tablero. Se verifica que el texto desaparece."""
         tablero = det.get("tablero") or {}
         self.actividad = "darts"
+        # pantalla inicial = partida nueva: la leyenda vuelve
+        # a +1/+5 y las vidas a 3 hasta que la barra diga
+        # otra cosa (no resetear al re-detectar una partida
+        # en curso con Bust/+1 Life ya activos)
+        self._asegurar_viento()
+        self._darts_bust_activo = None
+        self._darts_life_activo = None
+        self._darts_vidas_est = 3
+        self.cfg["darts_bust_activo"] = None
+        self.cfg["darts_life_activo"] = None
+        self.cfg["darts_vidas_est"] = 3
         ya_en_inicio = bool(getattr(self, "_inicio_dardos", False)
                             and getattr(self, "_inicio_lanzamientos", 0))
         self._inicio_dardos = True
@@ -10086,11 +11480,42 @@ try {
         v = self.cfg.get("darts_angulo_objetivo")
         return float(v) if v is not None else DARTS_ANGULO_OBJETIVO_INICIAL
 
+    def _hoops_aciertos_rango(self):
+        """Rango de pred_dy de aciertos reales (modelo_hist con
+        error chico + aciertos registrados). diag-63da: los
+        aciertos iban a dif -121..-88 (pred -133..-107) y el
+        objetivo aprendido -56/-30 era falso: el modelo no debe
+        mover el objetivo lejos del rango que sí encesta."""
+        preds = []
+        for h in self.cfg.get("hoops_modelo_hist") or []:
+            try:
+                if abs(float(h["error_x"])) <= 25:
+                    preds.append(float(h["pred_dy"]))
+            except Exception:
+                pass
+        for v in self.cfg.get("hoops_aciertos_pred") or []:
+            try:
+                preds.append(float(v))
+            except Exception:
+                pass
+        if not preds:
+            return None
+        preds.sort()
+        return {"min": preds[0], "max": preds[-1],
+                "mediana": preds[len(preds) // 2],
+                "n": len(preds)}
+
     def _objetivo_hoops(self):
         sesion = getattr(self, "_objetivo_sesion", {}).get("hoops")
-        if sesion is not None:
-            return float(sesion)
-        return float(self.cfg.get("hoops_target_dy", 0) or 0)
+        objetivo = (float(sesion) if sesion is not None else
+                    float(self.cfg.get("hoops_target_dy", 0) or 0))
+        rango = self._hoops_aciertos_rango()
+        if rango and not (rango["min"] - 25 <= objetivo
+                          <= rango["max"] + 25):
+            # Objetivo contaminado lejos de donde sí encesta:
+            # manda la mediana de aciertos, no el valor falso.
+            return float(rango["mediana"])
+        return objetivo
 
     def _registrar_historial(self, modo, control, error):
         hist = self.cfg.setdefault("aprendizaje_hist",
@@ -10102,23 +11527,49 @@ try {
 
     def _darts_modelo(self):
         hist = self.cfg.get("darts_modelo_hist") or []
+        clave = (len(hist), round(self._angulo_objetivo_dardos(), 2),
+                 hist[-1].get("error_norm") if hist else None,
+                 hist[-1].get("viento_mph") if hist else None,
+                 hist[-1].get("mano_y") if hist else None)
+        cache = getattr(self, "_darts_modelo_cache", None)
+        if cache and cache[0] == clave:
+            return cache[1], cache[2]
         beta = _darts_modelo_ajustar(hist, self._angulo_objetivo_dardos())
         residuos = []
         for h in hist:
             try:
+                mano_h = ([h["mano_x"], h["mano_y"]]
+                          if h.get("mano_x") is not None
+                          and h.get("mano_y") is not None
+                          else None)
                 residuos.append(float(h["error_norm"]) -
                                 _darts_modelo_predecir(
                                     beta, h["pred_deg"], h["omega"],
-                                    h["lat_ms"]))
+                                    h["lat_ms"],
+                                    dist_px=h.get("dist_px")
+                                    or 514.0,
+                                    viento_mph=h.get("viento_mph"),
+                                    viento_dir=h.get("viento_dir"),
+                                    mano=mano_h))
             except Exception:
                 pass
-        return beta, _modelo_confianza(hist, residuos)
+        conf = _modelo_confianza(hist, residuos)
+        self._darts_modelo_cache = (clave, beta, conf)
+        return beta, conf
 
     def _hoops_modelo(self):
         hist = self.cfg.get("hoops_modelo_hist") or []
+        clave = (len(hist), round(self._objetivo_hoops(), 2),
+                 hist[-1].get("error_x") if hist else None)
+        cache = getattr(self, "_hoops_modelo_cache", None)
+        if cache and cache[0] == clave:
+            return cache[1], cache[2]
         beta = _hoops_modelo_ajustar(hist, self._objetivo_hoops())
+        hist_ok = [h for h in hist if isinstance(h, dict)
+                   and not _hoops_resultado_imposible(
+                       h.get("error_x"))]
         residuos = []
-        for h in hist:
+        for h in hist_ok:
             try:
                 residuos.append(float(h["error_x"]) -
                                 _hoops_modelo_predecir(
@@ -10128,15 +11579,19 @@ try {
         # direcciones_vistas de canastas = signo de velocidad
         hist_dir = [{"omega": (50 if float(h.get("vel", 0)) > 20 else
                                -50 if float(h.get("vel", 0)) < -20 else 0)}
-                    for h in hist if isinstance(h, dict)]
-        return beta, _modelo_confianza(hist_dir, residuos)
+                    for h in hist_ok]
+        conf = _modelo_confianza(hist_dir, residuos)
+        self._hoops_modelo_cache = (clave, beta, conf)
+        return beta, conf
 
     def _texto_modelo_dardos(self):
         _, conf = self._darts_modelo()
         tip = ("±%.0fpx" % conf["error_tipico_px"]
                if conf["error_tipico_px"] is not None else "sin medir")
-        return ("Modelo dardos (ángulo+dirección+velocidad+latencia): "
-                "obj %.0f° · confianza %s (%d tiros, %s)"
+        return ("Modelo dardos (ángulo+dirección+velocidad+latencia"
+                "+viento+mano/distancia): "
+                "objetivo base %.0f° · confianza %s "
+                "(%d tiros guardados, residuo histórico %s)"
                 % (self._angulo_objetivo_dardos(), conf["nivel"],
                    conf["tiros"], tip))
 
@@ -10145,24 +11600,41 @@ try {
         tip = ("±%.0fpx" % conf["error_tipico_px"]
                if conf["error_tipico_px"] is not None else "sin medir")
         return ("Modelo canastas (diferencia+velocidad+latencia): "
-                "obj %.0f · confianza %s (%d tiros, %s)"
+                "objetivo base %.0f · confianza %s "
+                "(%d tiros guardados, residuo histórico %s)"
                 % (self._objetivo_hoops(), conf["nivel"],
                    conf["tiros"], tip))
 
-    def _registrar_modelo_dardos(self, det, error_y, dist_px):
+    def _registrar_modelo_dardos(self, det, error_y, dist_px,
+                                 extra=None):
         """Cada tiro observado ensena al modelo completo y queda
         prediccion vs impacto real en log/diagnostico."""
         if det.get("pred_angulo_deg") is None or not dist_px:
             return
         hist = self.cfg.setdefault("darts_modelo_hist", [])
-        hist.append({
+        mano = det.get("mano") or [None, None]
+        fila = {
             "pred_deg": round(float(det["pred_angulo_deg"]), 2),
             "omega": round(float(det.get("omega_deg_s") or 0), 1),
             "lat_ms": round(float(det.get("latencia_total_ms") or 105), 1),
             "error_norm": round(float(error_y) * 514.0 / float(dist_px), 1),
             "error_y": round(float(error_y), 1),
             "prediccion_error_px": det.get("prediccion_error_px"),
-            "direccion": det.get("direccion")})
+            "direccion": det.get("direccion"),
+            # features barra/plataforma (video 2026-12-17)
+            "viento_mph": det.get("viento_mph"),
+            "viento_dir": det.get("viento_dir"),
+            "viento_dir_x": det.get("viento_dir_x"),
+            "mano_x": mano[0], "mano_y": mano[1],
+            "dist_px": round(float(dist_px), 1)}
+        if extra:
+            for clave in ("segmento", "resultado", "bust_activo",
+                          "life_activo", "suma_vida",
+                          "descuenta_vida", "vidas_antes",
+                          "vidas_despues"):
+                if extra.get(clave) is not None:
+                    fila[clave] = extra[clave]
+        hist.append(fila)
         del hist[:-60]
         beta, conf = self._darts_modelo()
         log("MODELO_DARDOS", tiros=len(hist),
@@ -10173,15 +11645,27 @@ try {
                         if det.get("prediccion_error_px") is not None
                         else None),
             direccion=det.get("direccion"),
+            viento_mph=det.get("viento_mph"),
+            viento_dir=det.get("viento_dir"),
+            mano=det.get("mano"), dist_px=round(float(dist_px), 1),
+            segmento=(extra or {}).get("segmento"),
+            resultado=(extra or {}).get("resultado"),
             omega_deg_s=det.get("omega_deg_s"),
             latencia_total_ms=det.get("latencia_total_ms"),
             beta=[round(v, 3) for v in beta], confianza=conf,
-            nota="angulo+direccion+velocidad+latencia predicen el "
-                 "impacto; el modelo se reajusta con cada tiro")
+            nota="angulo+direccion+velocidad+latencia+viento+"
+                 "mano/distancia predicen el impacto; el "
+                 "modelo se reajusta con cada tiro")
         self._persistir()
 
     def _registrar_modelo_hoops(self, detalle, error_x):
         if detalle.get("prediccion") is None:
+            return
+        if _hoops_resultado_imposible(error_x):
+            log("MODELO_CANASTAS_RECHAZADO",
+                error_x=round(float(error_x), 1),
+                nota="error imposible (>150 px): no entra al "
+                     "modelo ni a la confianza")
             return
         hist = self.cfg.setdefault("hoops_modelo_hist", [])
         hist.append({
@@ -10265,18 +11749,38 @@ try {
         con el tiro anterior y amortiguación si cambió de signo.
         Solo se guarda en cfg con cercanía (|error|<=60 px) o
         acierto; el historial siempre se guarda."""
+        if _hoops_resultado_imposible(error_x):
+            log("APRENDIZAJE_HOOPS_RECHAZADO_IMPOSIBLE",
+                error_x=round(float(error_x), 1), contexto=contexto,
+                nota="error imposible: objetivo e historial "
+                     "quedan como estaban")
+            return self._objetivo_hoops()
         antes = self._objetivo_hoops()
         control = detalle.get("control_disparo")
         control = float(control) if control is not None else antes
         hist_previo = self._registrar_historial("hoops", control, error_x)
+        # Con pocos tiros el objetivo se mueve poco: un salto
+        # grande con 1-2 observaciones fue lo que lo dejó en
+        # -56, lejos del rango de aciertos -121..-88.
+        n_hist = len(hist_previo)
+        delta_max = 8.0 if n_hist < 4 else (16.0 if n_hist < 10
+                                            else 32.0)
         despues, pendiente, amort = _correccion_rapida(
             control, float(error_x), hist_previo,
             pendiente_defecto=-2.0, pendiente_min=-6.0,
-            pendiente_max=-0.7, ganancia=0.9, delta_max=32.0)
+            pendiente_max=-0.7, ganancia=0.9,
+            delta_max=delta_max)
         # La predicción al clicar difiere del objetivo dentro de la
         # tolerancia; conservar la mitad de ese desfase.
         despues = despues + 0.5 * (antes - control)
-        despues = max(-30.0, min(30.0, despues))
+        rango = self._hoops_aciertos_rango()
+        if rango:
+            despues = max(rango["min"] - 20.0,
+                          min(rango["max"] + 20.0, despues))
+        else:
+            # La dif real de acierto llega a -121: el tope viejo
+            # [-30,30] hacía imposible el objetivo correcto.
+            despues = max(-140.0, min(40.0, despues))
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
         self._objetivo_sesion["hoops"] = round(despues, 1)
@@ -10293,6 +11797,240 @@ try {
             guardado_en_cfg=guardado,
             nota="salto proporcional al error contra el centro del aro")
         return despues
+
+    # ---------- barra superior dardos: viento/Bust/Life ----------
+    def _asegurar_viento(self):
+        cfg = getattr(self, "cfg", None) or {}
+        for clave, defecto in (
+                ("_viento_ultimo_ocr", 0.0),
+                ("_viento_ultimo_chequeo", 0.0),
+                ("_viento_pendiente", None),
+                ("_viento_hilo", None),
+                ("_viento_banner_prev", False),
+                ("_viento_cian_prev", None),
+                ("_viento_leido_t", None),
+                ("_viento_dir_x", None),
+                ("_viento_angulo_deg", None),
+                ("_darts_bust_activo",
+                 cfg.get("darts_bust_activo")),
+                ("_darts_life_activo",
+                 cfg.get("darts_life_activo")),
+                ("_darts_vidas_est",
+                 cfg.get("darts_vidas_est", 3))):
+            if not hasattr(self, clave):
+                setattr(self, clave, defecto)
+
+    def _viento_estado(self):
+        self._asegurar_viento()
+        cfg = self.cfg
+        return {"viento_mph": cfg.get("wind_mph", 0),
+                "viento_dir": cfg.get("wind_dir", 0),
+                "viento_dir_x": self._viento_dir_x,
+                "viento_angulo_deg": self._viento_angulo_deg,
+                "viento_leido_t": self._viento_leido_t,
+                "bust_activo": self._darts_bust_activo,
+                "life_activo": self._darts_life_activo,
+                "vidas_est": self._darts_vidas_est}
+
+    def _aplicar_barra_dardos(self, parse, flecha=None,
+                              fuente="ocr", frame=None):
+        """Aplica una lectura OCR+flecha a cfg/estado. mph sin
+        flecha legible -> viento_dir None (sin leer, no se
+        inventa ni se aplica en la fórmula); leyenda solo se
+        afirma al verla (Bust/+1 Life), nunca se apaga por
+        ausencia en un OCR flojo."""
+        self._asegurar_viento()
+        cfg = self.cfg
+        antes = (cfg.get("wind_mph"), cfg.get("wind_dir"),
+                 self._darts_bust_activo,
+                 self._darts_life_activo)
+        mph = parse.get("viento_mph")
+        if mph is not None:
+            cfg["wind_mph"] = mph
+            if not mph:
+                cfg["wind_dir"] = 0
+                self._viento_dir_x = 0
+                self._viento_angulo_deg = None
+            elif flecha and flecha.get("viento_dir") is not None:
+                cfg["wind_dir"] = flecha["viento_dir"]
+                self._viento_dir_x = flecha.get("viento_dir_x")
+                self._viento_angulo_deg = flecha.get(
+                    "viento_angulo_deg")
+            else:
+                cfg["wind_dir"] = None
+                self._viento_dir_x = None
+                self._viento_angulo_deg = None
+            self._viento_leido_t = round(time.time(), 3)
+        if parse.get("bust_activo"):
+            self._darts_bust_activo = True
+        if parse.get("life_activo"):
+            self._darts_life_activo = True
+        cfg["darts_bust_activo"] = self._darts_bust_activo
+        cfg["darts_life_activo"] = self._darts_life_activo
+        cfg["darts_vidas_est"] = self._darts_vidas_est
+        estado = self._viento_estado()
+        cambio = antes != (cfg.get("wind_mph"),
+                           cfg.get("wind_dir"),
+                           self._darts_bust_activo,
+                           self._darts_life_activo)
+        self._recop_registrar("viento_dardos", {
+            "fuente": fuente, "cambio": cambio,
+            "parse": parse, "flecha": flecha, **estado})
+        if cambio:
+            log("VIENTO_DARDOS", fuente=fuente,
+                banner_viento=parse.get("banner_viento"),
+                banner_bust=parse.get("banner_bust"),
+                texto=(parse.get("texto") or "")[:120],
+                nota="viento/leyenda leídos de la barra "
+                     "superior; dir None = dirección sin leer",
+                **estado)
+            if frame is not None:
+                # frame ya es el recorte de la barra superior
+                self._recop_frame(frame, "darts-barra-viento",
+                                  estado)
+            self._persistir()
+        return estado
+
+    def _viento_refrescar(self, frame, forzar=False):
+        """Refresco sin bajar fps: chequeo barato (flecha
+        cian + banner gris + corazones) como mucho cada
+        0,4 s sobre el frame amplio ya capturado, y OCR de
+        Windows en hilo aparte cada ~4 s, o enseguida si
+        aparece el banner gris o cambia la flecha cian
+        (viento cambiado). Devuelve el hilo OCR o None."""
+        if frame is None or not hasattr(frame, "shape"):
+            return None
+        self._asegurar_viento()
+        ahora = time.time()
+        if not forzar and ahora - self._viento_ultimo_chequeo < 0.4:
+            return None
+        self._viento_ultimo_chequeo = ahora
+        try:
+            flecha = _direccion_flecha_viento(frame)
+            banner = _banner_gris_dardos(frame)
+            vidas = _contar_vidas_dardos(frame)
+        except Exception:
+            return None  # frame ilegible: el juego sigue
+        if vidas is not None:
+            self._darts_vidas_est = vidas
+            self.cfg["darts_vidas_est"] = vidas
+        cian = flecha is not None
+        disparar = bool(
+            forzar
+            or (banner["presente"]
+                and not self._viento_banner_prev)
+            or (self._viento_cian_prev is not None
+                and cian != self._viento_cian_prev)
+            or ahora - self._viento_ultimo_ocr >= 4.0)
+        self._viento_banner_prev = banner["presente"]
+        self._viento_cian_prev = cian
+        if not disparar or self._viento_pendiente:
+            return None
+        if ahora - self._viento_ultimo_ocr < 1.2 and not forzar:
+            return None
+        self._viento_ultimo_ocr = ahora
+        self._viento_pendiente = True
+        H, W = frame.shape[:2]
+        # leyenda + Wind + banner (sin «Lives Left» de la
+        # derecha, que confundiría el +1 Life)
+        copia = frame[:int(H * 0.30),
+                      int(W * 0.06):int(W * 0.80)].copy()
+        barra = frame[:int(H * 0.30), :int(W * 0.85)].copy()
+        def _hilo():
+            try:
+                texto = self._ocr_windows(copia, forzar=True)
+                parse = _parsear_barra_dardos_ocr(texto)
+                if parse["viento_mph"] is None \
+                        and not parse["bust_activo"] \
+                        and not parse["life_activo"]:
+                    # sin leer: queda registrado con la
+                    # flecha vista, cfg no se toca
+                    self._recop_registrar(
+                        "viento_dardos_sin_leer", {
+                            "texto": (texto or "")[:160],
+                            "flecha": flecha,
+                            "banner_gris": banner})
+                    log("VIENTO_DARDOS_SIN_LEER",
+                        texto=(texto or "")[:120],
+                        flecha=flecha,
+                        nota="OCR no leyó mph/leyenda; "
+                             "no invento viento")
+                else:
+                    self._aplicar_barra_dardos(
+                        parse, flecha, fuente="ocr_barra",
+                        frame=barra)
+            except Exception:
+                log_error("OCR viento dardos")
+            finally:
+                self._viento_pendiente = None
+        hilo = threading.Thread(target=_hilo, daemon=True)
+        self._viento_hilo = hilo
+        hilo.start()
+        return hilo
+
+    def _score_leer(self, frame, cuando=""):
+        """Score del juego por glifos (síncrono, barato); si el
+        dígito no tiene plantilla, OCR de Windows en hilo aparte
+        lo lee y etiqueta el glifo para la próxima. Devuelve
+        valor|None y deja evidencia en la recopilación."""
+        valor, info = _segmentar_score(
+            frame, self.cfg.get("score_digitos_aprendidos"))
+        if valor is not None:
+            self._score_ultimo = {"valor": valor,
+                                  "t": time.time(),
+                                  "cuando": cuando,
+                                  "fuente": "glifos"}
+            return valor
+        if info.get("glifos"):
+            self._recop_registrar("score_sin_leer", {
+                "cuando": cuando, "motivo": info.get("motivo"),
+                "candidatos": info.get("candidatos")})
+            self._score_ocr_async(frame, info, cuando)
+        return None
+
+    def _score_ocr_async(self, frame, info, cuando):
+        if getattr(self, "_score_ocr_pendiente", None):
+            return
+        if time.time() - getattr(self, "_score_ocr_ultimo", 0) < 10:
+            return
+        self._score_ocr_ultimo = time.time()
+        self._score_ocr_pendiente = True
+        H, W = frame.shape[:2]
+        copia = frame[:int(H * 0.24), :int(W * 0.22)].copy()
+        glifos = info.get("glifos") or []
+        def _hilo():
+            try:
+                texto = self._ocr_windows(copia, forzar=True)
+                m = re.search(r"[Ss]core\D*(\d{1,3})", texto or "")
+                if m:
+                    valor = int(m.group(1))
+                    self._score_ultimo = {
+                        "valor": valor, "t": time.time(),
+                        "cuando": cuando, "fuente": "ocr"}
+                    log("SCORE_OCR", score=valor, cuando=cuando,
+                        texto=(texto or "").replace(
+                            "\n", " | ")[:120])
+                    # etiquetar glifos dígito a dígito
+                    if len(str(valor)) == len(glifos):
+                        aprendidos = dict(self.cfg.get(
+                            "score_digitos_aprendidos") or {})
+                        for ch, bmp in zip(str(valor), glifos):
+                            if ch not in _SCORE_GLIFOS:
+                                lista = aprendidos.setdefault(ch, [])
+                                if bmp not in lista and len(lista) < 3:
+                                    lista.append(bmp)
+                        self.cfg["score_digitos_aprendidos"] = \
+                            aprendidos
+                        self._persistir()
+                else:
+                    self._recop_registrar("score_ocr_sin_leer", {
+                        "cuando": cuando,
+                        "texto": (texto or "")[:160]})
+            except Exception:
+                log_error("OCR score async")
+            finally:
+                self._score_ocr_pendiente = None
+        threading.Thread(target=_hilo, daemon=True).start()
 
     def _resultado_auto(self, modo, resultado, detalle=None):
         # Jose 2026-12-17: capturas de CADA tiro (antes y clic
@@ -10330,6 +12068,40 @@ try {
                     datetime.datetime.now().isoformat(
                         timespec="seconds")
                 break
+        if modo == "hoops" and resultado != "no_observable" \
+                and _hoops_resultado_imposible(
+                    detalle0.get("error_x")):
+            # Vuelo completo registrado, pero no cuenta como
+            # fallo ni enseña: es detección falsa, no un tiro.
+            log("RESULTADO_CANASTAS_RECHAZADO_IMPOSIBLE",
+                resultado_crudo=resultado,
+                error_x=round(float(detalle0["error_x"]), 1),
+                observaciones=detalle0.get("observaciones"),
+                nota="|error|>150 px imposible: pasa a "
+                     "no_observable, sin aprender ni contar "
+                     "fallo; objetivo y modelo intactos")
+            self._recop_registrar(
+                "hoops_resultado_imposible",
+                {"resultado_crudo": resultado,
+                 "error_x": detalle0.get("error_x"),
+                 "observaciones": detalle0.get(
+                     "observaciones")})
+            self._recop_congelar(
+                "hoops_resultado_imposible",
+                {"error_x": detalle0.get("error_x")})
+            detalle = dict(detalle0)
+            detalle["resultado_crudo_rechazado"] = resultado
+            resultado = "no_observable"
+            detalle0 = detalle
+        self._recop_registrar("tiro_resultado", {
+            "actividad": modo, "resultado": resultado,
+            "detalle": detalle0})
+        self._recop_congelar("tiro_" + str(modo), {
+            "resultado": resultado,
+            "error": detalle0.get(
+                "error_y", detalle0.get("error_x")),
+            "score_antes": detalle0.get("score_antes"),
+            "score_despues": detalle0.get("score_despues")})
         self._marcar_aprendizaje(
             "resultado observado %s (%s)" % (resultado, modo),
             "Aprendiendo: vi el resultado del tiro (%s) y "
@@ -10354,6 +12126,12 @@ try {
                 resultado.replace("_", " "),
                 " (%+d px)" % round(float(error_txt))
                 if error_txt is not None else "")
+        if modo == "darts" and resultado == "bust_miss":
+            pa["bust_miss"] = pa.get("bust_miss", 0) + 1
+        if modo == "darts" and detalle.get("suma_vida"):
+            pa["vidas_extra"] = pa.get("vidas_extra", 0) + 1
+        if detalle.get("vidas_despues") is not None:
+            pa["vidas_est"] = detalle["vidas_despues"]
         self._feedback_counts[resultado] = self._feedback_counts.get(resultado, 0) + 1
         reg = self.intentos.setdefault(modo, {"clics": 0, "aciertos": 0, "fallos": 0})
         if resultado == "acierto":
@@ -10367,7 +12145,17 @@ try {
                     detalle.get("dist_px"), "acierto",
                     angulo_disparo=detalle.get("angulo_deg"),
                     objetivo_efectivo=detalle.get("angulo_objetivo_efectivo"))
-            if modo == "hoops" and detalle.get("error_x") is not None:
+            if modo == "hoops":
+                pred_acierto = detalle.get(
+                    "prediccion", detalle.get("control_disparo"))
+                if pred_acierto is not None:
+                    lista = self.cfg.setdefault(
+                        "hoops_aciertos_pred", [])
+                    lista.append(round(float(pred_acierto), 1))
+                    del lista[:-30]
+            if modo == "hoops" and detalle.get("error_x") is not None \
+                    and not _hoops_resultado_imposible(
+                        detalle["error_x"]):
                 self._registrar_modelo_hoops(
                     detalle, float(detalle["error_x"]))
             if modo == "hoops" and detalle.get("error_x") is not None \
@@ -10505,9 +12293,48 @@ try {
                                      {"observaciones": obs})
             return True
         error_y = y_cruce - y_rojo
-        self._registrar_modelo_dardos(det, error_y, dist)
-        bbox = self._inicio_bbox
-        en_tablero = bool(bbox and bbox[1] <= y_cruce <= bbox[3])
+        score_antes = tiro.get("score_antes")
+        score_despues = tiro.get("score_despues")
+        if score_despues is None and frame is not None:
+            score_despues = self._score_leer(frame, "resultado_darts")
+        # segmento donde cruzó + corazones: Bust cuenta miss
+        # y +1 Life suma vida (video 2026-12-17). La barra se
+        # refresca de paso (banner nuevo tras el tiro).
+        self._asegurar_viento()
+        if frame is not None and not inicio:
+            self._viento_refrescar(frame)
+        segmento = _segmento_dardos_en(frame, x_tab, y_cruce)
+        vidas_antes = det.get("vidas_est",
+                              self._darts_vidas_est)
+        vidas_vistas = _contar_vidas_dardos(frame)
+        bbox = getattr(self, "_inicio_bbox", None)
+        en_tablero = bool(segmento is not None
+                          or (bbox and bbox[1] <= y_cruce <= bbox[3]))
+        tol_res = max(12.0, float(self.cfg.get("darts_tol", 14)))
+        if inicio:
+            resultado, extra_res = None, {"segmento": segmento}
+            vidas_despues = vidas_vistas
+        else:
+            resultado, extra_res = _clasificar_resultado_dardos(
+                segmento, self._darts_bust_activo,
+                self._darts_life_activo, score_antes,
+                score_despues, vidas_antes, vidas_vistas,
+                error_y, tol_res)
+            if vidas_vistas is not None:
+                vidas_despues = vidas_vistas
+            elif extra_res.get("suma_vida"):
+                vidas_despues = min(3, (vidas_antes or 3) + 1)
+            elif extra_res.get("descuenta_vida"):
+                vidas_despues = max(0, (vidas_antes or 3) - 1)
+            else:
+                vidas_despues = vidas_antes
+            self._darts_vidas_est = vidas_despues
+            self.cfg["darts_vidas_est"] = vidas_despues
+        extra_res.update(resultado=resultado,
+                         vidas_antes=vidas_antes,
+                         vidas_despues=vidas_despues)
+        self._registrar_modelo_dardos(det, error_y, dist,
+                                      extra=extra_res)
         detalle = {"error_y": round(error_y, 1), "dist_px": round(dist),
                    "prediccion_error_px": det.get("prediccion_error_px"),
                    "residuo_px": (round(error_y - float(
@@ -10522,6 +12349,17 @@ try {
                    "en_tablero": en_tablero,
                    "angulo_deg": det.get("angulo_deg"),
                    "angulo_objetivo_efectivo": det.get("angulo_objetivo"),
+                   "segmento": segmento,
+                   "bust_activo": self._darts_bust_activo,
+                   "life_activo": self._darts_life_activo,
+                   "suma_vida": extra_res.get("suma_vida"),
+                   "descuenta_vida": extra_res.get(
+                       "descuenta_vida"),
+                   "vidas_antes": vidas_antes,
+                   "vidas_despues": vidas_despues,
+                   "viento_mph": det.get("viento_mph"),
+                   "viento_dir": det.get("viento_dir"),
+                   "mano": det.get("mano"),
                    "observaciones": obs}
         if inicio:
             nuevo = self._ajustar_angulo_objetivo(
@@ -10552,12 +12390,65 @@ try {
             self._marcar_avance("lanzamiento de inicio observado",
                                 forzar=True)
             return True
-        if abs(error_y) <= max(12.0, float(self.cfg["darts_tol"])):
-            self._resultado_auto("darts", "acierto", detalle)
-        else:
-            self._resultado_auto(
-                "darts", "fallo_arriba" if error_y < 0 else "fallo_abajo",
-                detalle)
+        detalle["score_antes"] = score_antes
+        detalle["score_despues"] = score_despues
+        if extra_res.get("score_subio"):
+            detalle["confirmado_por_score"] = True
+        if resultado == "bust_miss":
+            log("BUST_MISS_DARDOS", segmento=segmento,
+                score_antes=score_antes,
+                score_despues=score_despues,
+                vidas_antes=vidas_antes,
+                vidas_despues=vidas_despues,
+                nota="cayó en el segmento Bust: cuenta como "
+                     "miss y descuenta vida estimada")
+        self._resultado_auto("darts", resultado, detalle)
+        return True
+
+    def _resolver_tiro_hoops(self, tiro, resultado, dist, frame):
+        """Cierra un tiro de canastas: el Score del juego manda
+        si subió (acierto aunque el balón no se viera, diag-63da
+        06:09:54 Score 3->4 con no_observable); la trayectoria
+        aporta el error solo si es usable (|error|<=150)."""
+        det = tiro["det"]
+        obs = tiro["observaciones"]
+        score_antes = tiro.get("score_antes")
+        score_despues = tiro.get("score_despues")
+        if score_despues is None and frame is not None:
+            score_despues = self._score_leer(frame, "resultado")
+        error_x = (_error_cuantitativo_hoops(obs, det["aro"])
+                   if det.get("aro") else None)
+        detalle = {"observaciones": obs,
+                   "error_x": error_x,
+                   "velocidad_disparo": det.get("velocidad_px_s"),
+                   "velocidad_px_s": det.get("velocidad_px_s"),
+                   "prediccion": det.get("prediccion"),
+                   "prediccion_error_px": det.get(
+                       "prediccion_error_px"),
+                   "modelo_confianza": det.get("modelo_confianza"),
+                   "control_disparo": det.get("prediccion"),
+                   "score_antes": score_antes,
+                   "score_despues": score_despues}
+        if dist:
+            detalle["distancia_aro_px"] = dist
+        if (score_antes is not None and score_despues is not None
+                and score_despues > score_antes
+                and resultado != "acierto"):
+            log("ACIERTO_POR_SCORE",
+                actividad="hoops", resultado_trayectoria=resultado,
+                score_antes=score_antes,
+                score_despues=score_despues, error_x=error_x,
+                nota="el Score del juego subió: sí encestó "
+                     "aunque el balón no se viera; acierto "
+                     "confirmado por Score")
+            detalle["confirmado_por_score"] = True
+            if _hoops_resultado_imposible(error_x):
+                # Paso real pero magnitud no usable: acierto por
+                # Score sin aprender del error imposible.
+                detalle["error_x"] = None
+            resultado = "acierto"
+        self._tiro_pendiente = None
+        self._resultado_auto("hoops", resultado, detalle)
         return True
 
     def _observar_tiro(self, sct, mon, full):
@@ -10581,9 +12472,28 @@ try {
         if ahora - tiro.get("ultima_mirada", 0) < cadencia:
             return False
         tiro["ultima_mirada"] = ahora
+        t0_fase = time.perf_counter()
         img = np.array(sct.grab(self._region(mon)))[:, :, :3][:, :, ::-1]
         frame = np.ascontiguousarray(img)
         self._last_full = frame
+        self._recop_fase("observar_captura", t0_fase)
+        # Score antes/después + secuencia de frames del vuelo
+        # en el buffer (congelada al resolver el tiro).
+        score = self._score_leer(frame, "vuelo_" + modo)
+        if score is not None:
+            if tiro.get("score_antes") is None:
+                tiro["score_antes"] = score
+            tiro["score_despues"] = score
+        self._recop_frame(frame, modo + "-vuelo", {
+            "t_rel_s": round(ahora - tiro["t"], 3),
+            "score": score,
+            "observaciones": len(tiro["observaciones"])})
+        self._recop_registrar("vuelo_mirada", {
+            "actividad": modo,
+            "t_rel_s": round(ahora - tiro["t"], 3),
+            "score_antes": tiro.get("score_antes"),
+            "score_despues": tiro.get("score_despues"),
+            "observaciones": list(tiro["observaciones"])})
         if modo == "darts":
             vuelo = detect_dart_vuelo(frame)
             obs = tiro["observaciones"]
@@ -10632,19 +12542,8 @@ try {
                 if len(obs) >= 3 and (cy > ay + ah or rebote):
                     resultado, dist = _clasificar_tiro_hoops(obs, aro)
                     if resultado:
-                        self._tiro_pendiente = None
-                        detalle = {"observaciones": obs,
-                                   "error_x": _error_cuantitativo_hoops(obs, aro),
-                                   "velocidad_disparo": det.get("velocidad_px_s"),
-                                   "velocidad_px_s": det.get("velocidad_px_s"),
-                                   "prediccion": det.get("prediccion"),
-                                   "prediccion_error_px": det.get("prediccion_error_px"),
-                                   "modelo_confianza": det.get("modelo_confianza"),
-                                   "control_disparo": det.get("prediccion")}
-                        if dist:
-                            detalle["distancia_aro_px"] = dist
-                        self._resultado_auto(modo, resultado, detalle)
-                        return True
+                        return self._resolver_tiro_hoops(
+                            tiro, resultado, dist, frame)
         if ahora - tiro["t"] > (1.9 if modo == "darts" else 3.2):
             if modo == "darts":
                 # Con trayectoria se estima el cruce; sin dardo visible
@@ -10655,24 +12554,22 @@ try {
                 resultado, dist = _clasificar_tiro_hoops(
                     tiro["observaciones"], det["aro"])
                 if resultado:
-                    self._tiro_pendiente = None
-                    detalle = {"observaciones": tiro["observaciones"],
-                               "error_x": _error_cuantitativo_hoops(
-                                   tiro["observaciones"], det["aro"]),
-                               "velocidad_disparo": det.get("velocidad_px_s"),
-                               "velocidad_px_s": det.get("velocidad_px_s"),
-                               "prediccion": det.get("prediccion"),
-                               "prediccion_error_px": det.get("prediccion_error_px"),
-                               "modelo_confianza": det.get("modelo_confianza"),
-                               "control_disparo": det.get("prediccion")}
-                    if dist:
-                        detalle["distancia_aro_px"] = dist
-                    self._resultado_auto(modo, resultado, detalle)
-                    return True
+                    return self._resolver_tiro_hoops(
+                        tiro, resultado, dist, frame)
+                # Sin trayectoria pero con Score que subió: acierto.
+                if (tiro.get("score_antes") is not None
+                        and tiro.get("score_despues") is not None
+                        and tiro["score_despues"]
+                        > tiro["score_antes"]):
+                    return self._resolver_tiro_hoops(
+                        tiro, "no_observable", None, frame)
             self._queue_annotated(frame, modo, "resultado-no-observable", det)
             self._tiro_pendiente = None
             self._resultado_auto(modo, "no_observable",
-                                 {"observaciones": tiro["observaciones"]})
+                                 {"observaciones": tiro["observaciones"],
+                                  "score_antes": tiro.get("score_antes"),
+                                  "score_despues": tiro.get(
+                                      "score_despues")})
             return True
         return False
 
@@ -11120,7 +13017,7 @@ try {
                 if self._tiro_pendiente and self._observar_tiro(sct, mon, full):
                     continue
                 a, b = self._roi_centers(mode)
-                chequeo_texto = (t_frame - self._ultimo_chequeo_texto > 1.0)
+                chequeo_texto = (t_frame - self._ultimo_chequeo_texto > 2.5)
                 amplio = (a is None or b is None or self._lost_frames > 15
                           or t_frame - self._last_wide > 10.0 or chequeo_texto)
                 if amplio:
@@ -11281,6 +13178,33 @@ try {
                     # observó en 60 clics. Un tiro a la vez.
                     fire = False
                     det["razon_no_clic"] = "observando_resultado"
+                self._recop_registrar("modelo_entrada_frame", {
+                    "actividad": mode, "fire": bool(fire),
+                    "det": {k: det.get(k) for k in (
+                        "angulo_deg", "error_px", "diferencia",
+                        "prediccion", "prediccion_error_px",
+                        "velocidad_px_s", "omega_deg_s",
+                        "objetivo", "angulo_objetivo",
+                        "viento_mph", "viento_dir",
+                        "viento_dir_x", "mano", "dist_px",
+                        "bust_activo", "life_activo",
+                        "vidas_est",
+                        "razon_no_clic", "deteccion_cruda",
+                        "rojo_cache_edad_s", "rojo_fuente",
+                        "modelo_confianza") if k in det}})
+                if (now - getattr(self, "_recop_frame_ultimo", 0)
+                        >= 0.15
+                        and getattr(self, "_last_full", None)
+                        is not None):
+                    self._recop_frame_ultimo = now
+                    self._recop_frame(
+                        self._last_full,
+                        mode + ("-inicio-secuencia"
+                                if self._inicio_dardos
+                                else "-secuencia"),
+                        {"fire": bool(fire),
+                         "razon_no_clic": det.get(
+                             "razon_no_clic")})
                 self._seguir_sin_clic(mode, det, fire, now)
                 if fire and self.armed and now - self.last_click > 0.9:
                     if self._es_prueba():
@@ -11302,7 +13226,27 @@ try {
                             estrategia, pos_clic = "centro", [full[0] / 2.0, full[1] / 2.0]
                         det["clic_estrategia"] = estrategia
                         det["clic_pos_local"] = pos_clic
+                        t_decision = time.time()
+                        t_clic0 = time.perf_counter()
                         _, pos_pantalla = self._click(pos_clic)
+                        t_clic1 = time.perf_counter()
+                        det["clic_timestamps"] = {
+                            "frame_t": round(now, 3),
+                            "decision_t": round(t_decision, 3),
+                            "clic_inicio_perf": round(t_clic0, 4),
+                            "clic_fin_perf": round(t_clic1, 4),
+                            "latencia_real_ms": round(
+                                (t_clic1 - t_clic0) * 1000.0, 1),
+                            "frame_a_clic_ms": round(
+                                (t_decision - now) * 1000.0, 1)}
+                        self._recop_registrar("clic", {
+                            "actividad": mode,
+                            "timestamps": det["clic_timestamps"],
+                            "pos_local": pos_clic,
+                            "error_px": det.get("error_px"),
+                            "angulo_deg": det.get("angulo_deg"),
+                            "diferencia": det.get("diferencia")})
+                        self._recop_fase("clic", t_clic0)
                         det["clic_pos_pantalla"] = list(pos_pantalla) if pos_pantalla else None
                         if pos_pantalla is None:
                             # Clic bloqueado (sin foco/destino inseguro):
@@ -11435,6 +13379,15 @@ try {
                         prueba=self._es_prueba(), fps=f"{fps:.1f}",
                         cpu_pct=f"{self._cpu_pct:.0f}", amplio=amplio,
                         armado=self.armed, **det)
+                    self._asegurar_recop().serie(
+                        "serie_fps_cpu", {
+                            "t": round(now, 3),
+                            "fps": round(fps, 1),
+                            "cpu_pct_1_nucleo": round(
+                                self._cpu_pct),
+                            "estado": self.estado,
+                            "actividad": mode,
+                            "amplio": bool(amplio)}, 600)
                     self._last_periodic = now; self._periodic_frames = 0
                 if now - self._last_ui >= 0.25:
                     self._last_ui = now
@@ -11540,6 +13493,12 @@ try {
                            ("angulo_deg", "error_px", "diferencia",
                             "objetivo", "razon_no_clic")}})
         del self._sin_clic_historial[:-40]
+        self._recop_registrar("sin_clic_aviso", {
+            "actividad": mode, "aviso": self._sin_clic_avisos,
+            "stats": st})
+        self._recop_congelar("sin_clic_" + str(mode), {
+            "aviso": self._sin_clic_avisos, "stats": st},
+            min_intervalo_s=30.0)
         if getattr(self, "_last_full", None) is not None:
             self._queue_annotated(self._last_full, mode,
                                   "sin-clic-aviso", det)
@@ -11559,7 +13518,12 @@ try {
             elif st["err_min"] > tol:
                 nuevo = objetivo + st["err_min"]
             if nuevo is not None:
-                nuevo = max(-60.0, min(45.0, nuevo))
+                rango = self._hoops_aciertos_rango()
+                if rango:
+                    nuevo = max(rango["min"] - 20.0,
+                                min(rango["max"] + 20.0, nuevo))
+                else:
+                    nuevo = max(-140.0, min(45.0, nuevo))
                 if not hasattr(self, "_objetivo_sesion"):
                     self._objetivo_sesion = {}
                 self._objetivo_sesion["hoops"] = nuevo
@@ -11615,21 +13579,116 @@ try {
         self.prev = (now, value)
         return vel
 
+    def _tablero_cache_guardar(self, red, full, fuente):
+        if red is None:
+            return
+        self._tablero_cache = {
+            "cx": float(red["cx"]), "cy": float(red["cy"]),
+            "w": float(red.get("w") or 30),
+            "h": float(red.get("h") or 60),
+            "t": time.time(), "full": list(full),
+            "fuente": fuente}
+
+    def _tablero_cache_usable(self, full, ahora=None):
+        """Geometría del tablero ya conocida, con su edad.
+
+        diag-63da: sin_rojo 65/72 frames en un tramo y el tiro
+        se perdía aunque el tablero se conocía de sobra. Si el
+        rojo no se ve este frame pero la geometría es reciente
+        (<=30 s, misma ventana) o está aprendida en cfg, se usa
+        esa y se registra la edad; el ángulo válido del dardo
+        sigue siendo requisito para disparar."""
+        ahora = time.time() if ahora is None else ahora
+        cache = getattr(self, "_tablero_cache", None)
+        if cache and list(full) == cache.get("full"):
+            edad = ahora - cache["t"]
+            if edad <= 30.0:
+                return ({"cx": cache["cx"], "cy": cache["cy"],
+                         "w": cache["w"], "h": cache["h"]},
+                        round(edad, 1), cache.get("fuente"))
+        aprendido = (self.cfg.get("darts_red")
+                     if hasattr(self, "cfg") else None)
+        if aprendido and 0 <= aprendido[0] < full[0] \
+                and 0 <= aprendido[1] < full[1]:
+            return ({"cx": float(aprendido[0]),
+                     "cy": float(aprendido[1]),
+                     "w": 30.0, "h": 60.0},
+                    None, "aprendido_cfg")
+        return None, None, None
+
+    def _darts_excluidos_vigentes(self, ahora=None):
+        ahora = time.time() if ahora is None else ahora
+        vigentes = [(d, hasta) for d, hasta in
+                    getattr(self, "_darts_angulos_excluidos", [])
+                    if hasta > ahora]
+        self._darts_angulos_excluidos = vigentes
+        return [d for d, _ in vigentes]
+
+    def _darts_registrar_angulo(self, angulo_deg, ahora=None):
+        """Cluster constante en el tiempo: el dardo oscila; un
+        ángulo clavado +-0.6° durante >=2 s y >=12 frames no es
+        el dardo (fondo/mano). Se excluye 20 s y el detector
+        busca el siguiente pico válido."""
+        ahora = time.time() if ahora is None else ahora
+        hist = getattr(self, "_darts_angulos_hist", None)
+        if hist is None:
+            hist = self._darts_angulos_hist = []
+        hist.append((ahora, float(angulo_deg)))
+        hist[:] = [(t, v) for t, v in hist if ahora - t <= 3.0]
+        if len(hist) >= 12 and ahora - hist[0][0] >= 2.0:
+            vals = [v for _, v in hist]
+            if max(vals) - min(vals) <= 1.2:
+                centro = round(sum(vals) / len(vals), 1)
+                excluidos = self._darts_excluidos_vigentes(ahora)
+                if not any(abs(centro - e) <= 6.0
+                           for e in excluidos):
+                    self._darts_angulos_excluidos.append(
+                        (centro, ahora + 20.0))
+                    log("DARTS_CLUSTER_CONSTANTE",
+                        angulo_deg=centro, frames=len(hist),
+                        span_s=round(ahora - hist[0][0], 1),
+                        nota="ángulo clavado: no es el dardo que "
+                             "oscila; lo excluyo 20 s y busco el "
+                             "siguiente pico válido")
+                    self._recop_registrar(
+                        "darts_cluster_constante",
+                        {"angulo_deg": centro,
+                         "frames": len(hist)})
+                hist.clear()
+                return centro
+        return None
+
     def _step_darts(self, frame, origin, esc, full, sct, mon):
+        t0_fase = time.perf_counter()
+        try:
+            return self._step_darts_real(
+                frame, origin, esc, full, sct, mon)
+        finally:
+            self._recop_fase("step_dardos", t0_fase)
+
+    def _step_darts_real(self, frame, origin, esc, full, sct, mon):
         cfg = self.cfg
         W, H = full
+        if frame is not None:
+            # barra superior (viento/Bust/Life/corazones):
+            # chequeo barato + OCR en hilo, sin bajar fps
+            self._viento_refrescar(frame)
+        excluidos = self._darts_excluidos_vigentes()
+        det_info = {}
         if frame is not None:  # búsqueda amplia: frame reducido completo
             red = detect_red(frame, cfg.get("darts_red"), origin, esc, full)
             tablero = detect_tablero_dardos(frame, origin, esc, full)
             if tablero is not None:
                 red = tablero["red"]
-            arm = detect_dart_angle(frame, cfg.get("darts_hand"), origin, esc, full)
+            arm, det_info = detect_dart_angle_detalle(
+                frame, cfg.get("darts_hand"), origin, esc, full,
+                excluir_deg=excluidos)
             if arm is None:
                 # personaje al centro en ventana chica / mano vieja
-                for fx, fy in ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58),
-                               (0.22, 0.5), (0.5, 0.5)):
-                    arm = detect_dart_angle(frame, [W * fx, H * fy],
-                                           origin, esc, full)
+                for fx, fy in ((0.38, 0.58), (0.42, 0.5)):
+                    arm, det_info = detect_dart_angle_detalle(
+                        frame, [W * fx, H * fy], origin, esc, full,
+                        excluir_deg=excluidos)
                     if arm is not None:
                         break
         else:  # ROI: franja del tablero + caja de la mano
@@ -11640,26 +13699,62 @@ try {
             R = max(90, int(W * 0.11)) + 30
             f_arm, o_arm = self._grab_roi(sct, mon, hand_c[0] - R, hand_c[1] - R,
                                           hand_c[0] + R, hand_c[1] + R)
-            arm = detect_dart_angle(f_arm, cfg.get("darts_hand"), o_arm, 1.0, full)
+            arm, det_info = detect_dart_angle_detalle(
+                f_arm, cfg.get("darts_hand"), o_arm, 1.0, full,
+                excluir_deg=excluidos)
             if arm is None:
-                for fx, fy in ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58)):
-                    arm = detect_dart_angle(f_arm, [W * fx, H * fy],
-                                           o_arm, 1.0, full)
+                for fx, fy in ((0.38, 0.58),):
+                    arm, det_info = detect_dart_angle_detalle(
+                        f_arm, [W * fx, H * fy], o_arm, 1.0, full,
+                        excluir_deg=excluidos)
                     if arm is not None:
                         break
+        rojo_cache_edad = None
+        rojo_fuente = "visto"
         if red is not None:
             self._last_seen["red"] = [red["cx"], red["cy"]]
+            self._tablero_cache_guardar(red, full, "visto")
+        else:
+            # sin_rojo no pierde el tiro si el tablero ya se
+            # conoce (caché con edad o aprendido en cfg).
+            red_cache, rojo_cache_edad, rojo_fuente = \
+                self._tablero_cache_usable(full)
+            if red_cache is not None and arm is not None:
+                red = red_cache
+                self._recop_registrar("darts_sin_rojo_con_cache", {
+                    "edad_s": rojo_cache_edad,
+                    "fuente": rojo_fuente,
+                    "rojo": [red["cx"], red["cy"]]})
+            else:
+                rojo_fuente = None
         if arm is not None:
             self._last_seen["hand"] = [arm[1][0], arm[1][1]]
+            self._darts_registrar_angulo(math.degrees(arm[0]))
         if red is None:
             return ("Dardos: no veo el segmento rojo; re-busco solo.", False,
-                    {"red": False, "arm": arm is not None, "razon_no_clic": "sin_rojo"})
+                    {"red": False, "arm": arm is not None,
+                     "deteccion_cruda": det_info,
+                     "razon_no_clic": "sin_rojo"})
         if arm is None:
             return (f"Dardos: rojo en y={red['cy']:.0f}, no veo el dardo/dardo; re-busco solo.",
                     False,
                     {"red": True, "arm": False, "rojo_cx": round(red["cx"], 1),
-                     "rojo_cy": round(red["cy"], 1), "razon_no_clic": "sin_dardo"})
+                     "rojo_cy": round(red["cy"], 1),
+                     "rojo_cache_edad_s": rojo_cache_edad,
+                     "rojo_fuente": rojo_fuente,
+                     "deteccion_cruda": det_info,
+                     "razon_no_clic": "sin_dardo"})
         angle, hand = arm
+        # Foto v22: angulo +15.3 grados. El dardo oscila aprox.
+        # -64..-8; fuera de [-70,-5] es otra cosa (fondo/mano),
+        # no un angulo: no se muestra como dato, no alimenta
+        # velocidad/modelo y no se extrapola un error de 836px.
+        if not (-70.0 <= math.degrees(angle) <= -5.0):
+            return ("Dardos: ángulo sin leer (detección fuera de "
+                    "la oscilación real); re-busco solo.", False,
+                    {"red": True, "arm": False,
+                     "angulo_crudo_deg": round(math.degrees(angle), 1),
+                     "razon_no_clic": "angulo_fuera_de_rango"})
         omega = self._velocity(angle, "darts")
         # Latencia REAL hasta que el clic presiona: frame->decisión
         # (latency_ms) + movimiento en 2 pasos (0.04) + espera_mouse
@@ -11673,7 +13768,12 @@ try {
         drop_ef = cfg["drop_px"] * dist / 1064.0
         tol_ef = max(8.0, min(40.0, red["h"] * 0.28)) * \
             getattr(self, "_tol_extra_dardos", 1.0)
-        wind = cfg["wind_mph"] * cfg["wind_px"] * cfg["wind_dir"] * dist / 1064.0
+        # viento leído de la barra; dirección sin leer (None)
+        # no se aplica: no se inventa el empuje
+        viento_mph = cfg.get("wind_mph") or 0
+        viento_dir = cfg.get("wind_dir")
+        wind = (viento_mph * cfg["wind_px"] * viento_dir
+                * dist / 1064.0 if viento_dir else 0.0)
         # impacto_y del modelo viejo solo para el log/anotación: la
         # caída real es mucho mayor (diag-0227) y no manda el disparo.
         impact = hand[1] + math.tan(pred_angle) * dist + drop_ef + wind
@@ -11715,15 +13815,17 @@ try {
         omega_deg = math.degrees(omega)
         lat_total_ms = lat * 1000.0
         beta_m, conf_m = self._darts_modelo()
-        pred_err = _darts_modelo_predecir(beta_m, pred_deg, omega_deg,
-                                          lat_total_ms, dist)
+        pred_err = _darts_modelo_predecir(
+            beta_m, pred_deg, omega_deg, lat_total_ms, dist,
+            viento_mph=viento_mph, viento_dir=viento_dir,
+            mano=hand)
         # angulo predicho donde el modelo dice error 0 ahora mismo
         objetivo_modelo = pred_deg - (pred_err * 514.0 / dist) / beta_m[1]
         objetivo_modelo = max(-64.0, min(-8.0, objetivo_modelo))
         objetivo_ef = objetivo_modelo
         if (objetivo_ef < min_reciente - 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
-                and len(self._angulos_recientes) >= 15):
+                and len(self._angulos_recientes) >= 8):
             # En esta fase el dardo no llega tan arriba (ya se vio
             # una oscilación completa): disparar cerca de su punto
             # más alto y aprender de ahí, sin esperar 45 s.
@@ -11738,7 +13840,7 @@ try {
         max_reciente = max(v for _, v in self._angulos_recientes)
         if (objetivo_ef > max_reciente + 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
-                and len(self._angulos_recientes) >= 15):
+                and len(self._angulos_recientes) >= 8):
             # diag-4fd8: objetivo -14.56° con el dardo llegando
             # solo a ~-17.6° en partida: esperaba para siempre.
             # Disparar cerca del punto más bajo alcanzado y aprender.
@@ -11764,19 +13866,48 @@ try {
         if sin_clic_s > 6.0:
             tol_fire *= 1.8
         prev_err = getattr(self, "_prev_pred_err_dardos", None)
+        prev_err_t = getattr(self, "_prev_pred_err_dardos_t", None)
         self._prev_pred_err_dardos = pred_err
-        cruza = (prev_err is not None and prev_err * pred_err <= 0
-                 and abs(prev_err) <= 120 and abs(pred_err) <= 120)
-        # Al cruzar cero entre frames, este frame puede ser el mas
-        # cercano aunque quede fuera de tol_fire (salto por frame
-        # ~40px): disparar aqui es el mejor tiro disponible.
+        self._prev_pred_err_dardos_t = ahora_ang
+        # Mejor prediccion vista desde el ultimo tiro: si el
+        # cruce perfecto no llega (fps bajo, salto entre frames
+        # mayor que la tolerancia), se tira en el mejor momento
+        # disponible en vez de esperar oscilaciones enteras.
+        mejor = getattr(self, "_mejor_pred_dardos", None)
+        if mejor is None or abs(pred_err) < mejor[0]:
+            mejor = self._mejor_pred_dardos = (
+                abs(pred_err), ahora_ang)
+        cruza = (prev_err is not None and prev_err * pred_err <= 0)
+        # Anticipado: si entre este frame y el siguiente el error
+        # cruza cero, el mejor clic es AHORA (la latencia ya va
+        # en pred_err); esperar al frame siguiente es llegar
+        # tarde con el error ya pasado de largo.
+        pendiente = None
+        if prev_err is not None and prev_err_t and ahora_ang > prev_err_t:
+            pendiente = (pred_err - prev_err) / (ahora_ang - prev_err_t)
+        dt_frame = (ahora_ang - prev_err_t
+                    if prev_err_t else 1.0 / 30.0)
+        cruza_antes = bool(
+            pendiente and pred_err * (pred_err + pendiente * dt_frame) <= 0
+            and abs(pred_err) <= 90.0 * dist / 514.0)
         fire = bool(direccion != "quieto" and (
             abs(pred_err) <= tol_fire * 0.6
             or (cruza and abs(pred_err) <= tol_fire)
             or (cruza and abs(pred_err) <= abs(prev_err)
-                and abs(pred_err) <= 45.0 * dist / 514.0)))
-        if not fire and sin_clic_s > 6.0 and abs(pred_err) <= tol_fire:
-            fire = True  # sin clic: mejor tiro disponible que loop
+                and abs(pred_err) <= 45.0 * dist / 514.0)
+            or cruza_antes))
+        # Fallback por tiempo: >4 s sin tirar y estamos cerca
+        # del mejor momento visto en esta oscilacion (o >8 s
+        # con prediccion razonable): tirar ya y aprender del
+        # resultado, aunque falle. Esperar mas no mejora.
+        if not fire and direccion != "quieto":
+            if sin_clic_s > 4.0 and abs(pred_err) <= max(
+                    tol_fire, mejor[0] * 1.25 + 6.0):
+                fire = True
+            elif sin_clic_s > 8.0 and abs(pred_err) <= 70.0 * dist / 514.0:
+                fire = True
+        if fire:
+            self._mejor_pred_dardos = None
         # objetivo inalcanzable topado: disparar en el extremo
         if (not fire and objetivo_ef != objetivo_modelo
                 and abs(pred_deg - objetivo_ef) <= 1.2 + extra
@@ -11799,20 +13930,47 @@ try {
                "latencia_total_ms": round(lat_total_ms, 1),
                "objetivo_modelo_deg": round(objetivo_modelo, 2),
                "modelo_confianza": conf_m,
-               "tolerancia": round(tol_ef, 1), "viento_mph": cfg["wind_mph"],
-               "viento_dir": cfg["wind_dir"], "viento_px": round(wind, 1),
+               "tolerancia": round(tol_ef, 1),
+               "dist_px": round(dist, 1),
+               "viento_mph": viento_mph,
+               "viento_dir": viento_dir,
+               "viento_dir_x": getattr(self, "_viento_dir_x",
+                                       None),
+               "viento_angulo_deg": getattr(
+                   self, "_viento_angulo_deg", None),
+               "bust_activo": getattr(self,
+                                      "_darts_bust_activo",
+                                      None),
+               "life_activo": getattr(self,
+                                      "_darts_life_activo",
+                                      None),
+               "vidas_est": getattr(self, "_darts_vidas_est",
+                                    None),
+               "viento_px": round(wind, 1),
                "caida_px": round(drop_ef, 1), "latencia_ms": cfg["latency_ms"],
                "inicio_dardos": bool(getattr(self, "_inicio_dardos", False)),
+               "rojo_cache_edad_s": rojo_cache_edad,
+               "rojo_fuente": rojo_fuente,
+               "deteccion_cruda": det_info,
                "tablero_y": [round(bbox[1]), round(bbox[3])] if bbox else None}
         if not fire:
             det["razon_no_clic"] = "angulo_aun_no_llega_al_objetivo"
         return (f"Dardos: ángulo {angulo_deg:+.1f}° {direccion} "
                 f"omega {omega_deg:+.0f}°/s  objetivo modelo "
-                f"{objetivo_ef:+.1f}°  error predicho {pred_err:+.0f}px "
+                f"{objetivo_ef:+.1f}°  error predicho "
+                f"{_error_visible(pred_err, 250.0 * dist / 514.0)} "
                 f"(confianza {conf_m['nivel']}, {conf_m['tiros']} tiros)",
                 fire, det)
 
     def _step_hoops(self, frame, origin, esc, full, sct, mon):
+        t0_fase = time.perf_counter()
+        try:
+            return self._step_hoops_real(
+                frame, origin, esc, full, sct, mon)
+        finally:
+            self._recop_fase("step_canastas", t0_fase)
+
+    def _step_hoops_real(self, frame, origin, esc, full, sct, mon):
         cfg = self.cfg
         W, H = full
         if frame is not None:  # búsqueda amplia: frame reducido completo
@@ -11826,6 +13984,40 @@ try {
             f_rim, o_rim = self._grab_roi(sct, mon, rim_c[0] - 230, 0,
                                           rim_c[0] + 230, H)
             rim = detect_rim(f_rim, cfg.get("hoops_rim"), o_rim, 1.0, full)
+        ahora_h = time.time()
+        salto = None
+        for nombre, det_ in (("plataforma", plat), ("aro", rim)):
+            if det_ is None:
+                continue
+            clave = "_ultima_" + nombre
+            previa = getattr(self, clave, None)
+            if previa and ahora_h - previa[0] <= 0.5:
+                dt_ = max(ahora_h - previa[0], 0.01)
+                dy_salto = det_["cy"] - previa[2]
+                dx_salto = det_["cx"] - previa[1]
+                if (abs(dy_salto) > max(60.0, 320.0 * dt_)
+                        or abs(dx_salto) > 80.0):
+                    salto = {"pieza": nombre,
+                             "desde": [round(previa[1]),
+                                       round(previa[2])],
+                             "hasta": [round(det_["cx"]),
+                                       round(det_["cy"])],
+                             "dt_s": round(dt_, 3)}
+                    if nombre == "plataforma":
+                        plat = None
+                    else:
+                        rim = None
+                    continue
+            setattr(self, clave,
+                    (ahora_h, det_["cx"], det_["cy"]))
+        if salto:
+            log("HOOPS_DETECCION_SALTO_IMPOSIBLE", **salto,
+                nota="caja detectada lejos de la pieza real "
+                     "(abajo de la plataforma en diag-63da): "
+                     "se descarta este frame, no se dispara "
+                     "con dif falsa")
+            self._recop_registrar(
+                "hoops_deteccion_salto_imposible", salto)
         if plat is not None:
             self._last_seen["platform"] = [plat["cx"], plat["cy"]]
         if rim is not None:
@@ -11834,7 +14026,10 @@ try {
             return (f"Canastas: plataforma={'sí' if plat else 'NO'} aro={'sí' if rim else 'NO'}. "
                     "Re-busco solo.", False,
                     {"platform": plat is not None, "rim": rim is not None,
-                     "razon_no_clic": "sin_deteccion"})
+                     "salto_imposible": salto,
+                     "razon_no_clic": ("deteccion_salto_imposible"
+                                       if salto else
+                                       "sin_deteccion")})
         dy = plat["y"] - rim["y"]
         vel = self._velocity(dy, "hoops")
         pred = dy + vel * (cfg["latency_ms"] / 1000.0 + 0.07)
@@ -11873,6 +14068,22 @@ try {
             vel_max = 280.0
         if fire and abs(vel) > vel_max:
             fire = False
+        anticipado_h = False
+        if not fire and prev_err_h is not None:
+            pendiente_h = pred_err_h - prev_err_h
+            if (pendiente_h and pred_err_h * pendiente_h < 0
+                    and abs(pred_err_h) <= 60.0
+                    and abs(pred_err_h + pendiente_h)
+                    <= abs(pred_err_h)
+                    and abs(vel) <= vel_max):
+                fire = True
+                anticipado_h = True
+        sin_tirar_h = time.time() - getattr(self, "last_click", 0)
+        if (not fire and sin_tirar_h > 6.0
+                and abs(pred_err_h) <= 45.0
+                and abs(vel) <= vel_max * 1.4):
+            fire = True
+            anticipado_h = True
         det = {"platform": True, "rim": True,
                "plataforma": [plat["x"], plat["y"], plat["w"], plat["h"]],
                "aro": [rim["x"], rim["y"], rim["w"], rim["h"]],
@@ -11885,6 +14096,10 @@ try {
                "latencia_total_ms": round(
                    cfg["latency_ms"] + 70.0, 1),
                "tolerancia": tol_h,
+               "tiro_anticipado": anticipado_h,
+               "sin_tirar_s": round(sin_tirar_h, 1),
+               "objetivo_rango_aciertos":
+                   self._hoops_aciertos_rango(),
                "latencia_ms": cfg["latency_ms"]}
         if not fire:
             det["razon_no_clic"] = (
@@ -11894,7 +14109,8 @@ try {
         det["vel_max_disparo"] = vel_max
         return (f"Canastas: diferencia {dy:+.0f}px vel {vel:+.0f}px/s "
                 f"objetivo {objetivo_h:+.0f}  error predicho "
-                f"{pred_err_h:+.0f}px (confianza {conf_h['nivel']}, "
+                f"{_error_visible(pred_err_h, 200.0)} "
+                f"(confianza {conf_h['nivel']}, "
                 f"{conf_h['tiros']} tiros)", fire, det)
 
 if __name__ == "__main__":

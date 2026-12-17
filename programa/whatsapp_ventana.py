@@ -149,16 +149,73 @@ class _Vista:
                 n += 1
         return n
 
-    def borrador(self):
-        """Texto sin enviar en la caja de mensaje (protegido)."""
+    def region_caja_y0(self):
+        """Borde superior de la caja de mensaje (franja inferior).
+
+        diag-63da: la caja estaba VACÍA (sin placeholder, caja=
+        False en OCR) y borrador() contaba los últimos mensajes
+        del chat (centro > 0.82*alto) como «mensaje sin enviar»:
+        dos envíos abortados con la caja vacía en la captura.
+        La caja real es la franja pegada al borde inferior
+        (~60 px en ventana de 1040); los mensajes quedan arriba
+        de esa franja. Placeholder ausente NO basta: hace falta
+        texto OCR dentro de esta región."""
+        return self.alto - max(72.0, self.alto * 0.075)
+
+    def lineas_region_caja(self):
+        y0 = self.region_caja_y0()
+        fuera = []
         for linea in self.lineas:
             cx, cy = _centro(linea)
             t = _norm(linea.get("texto"))
-            if cy > self.alto * 0.82 and cx > self.panel_izq and t \
-                    and "escribe un mensaje" not in t \
-                    and "type a message" not in t:
-                return linea.get("texto")
-        return None
+            if cy < y0 or cx <= self.panel_izq + 20 or not t:
+                continue
+            if "escribe un mensaje" in t or "type a message" in t:
+                continue
+            if re.match(r"^\d{1,2} \d{2}( [ap] m)?$", t):
+                continue  # hora de un mensaje, no borrador
+            if "mensaje no leido" in t or "mensajes no leidos" in t:
+                continue
+            fuera.append(linea)
+        return fuera
+
+    def borrador(self):
+        """Texto sin enviar DENTRO de la caja (protegido).
+
+        Si el placeholder se ve, la caja está vacía seguro. Si no
+        se ve (foco sin placeholder, diag-63da), solo cuenta
+        texto OCR en la franja de la caja; los mensajes del
+        historial arriba de la caja nunca son borrador."""
+        if self.caja_mensaje:
+            return None
+        lineas = self.lineas_region_caja()
+        if not lineas:
+            return None
+        return " ".join(str(l.get("texto") or "") for l in lineas)
+
+    def evidencia_caja(self):
+        """Resumen de la caja SIN contenido privado: presencia y
+        largos, nunca el texto del borrador ni del chat."""
+        b = self.borrador()
+        return {
+            "placeholder": bool(self.caja_mensaje),
+            "borrador_presente": bool(b),
+            "borrador_caracteres_ocr": len(b) if b else 0,
+            "lineas_en_region_caja": len(self.lineas_region_caja()),
+            "region_caja_y0": round(self.region_caja_y0()),
+            "alto": self.alto, "ancho": self.ancho,
+            "panel_izq": round(self.panel_izq),
+            "buscador": bool(self.buscador),
+            "lineas_ocr": len(self.lineas)}
+
+    def centro_caja(self):
+        """Centro de la caja: placeholder si se ve; si no, la
+        franja inferior del panel derecho (diag-63da: caja sin
+        placeholder sigue estando ahí)."""
+        if self.caja_mensaje:
+            return _centro(self.caja_mensaje)
+        return (self.panel_izq + (self.ancho - self.panel_izq) * 0.5,
+                self.alto - max(34.0, self.alto * 0.04))
 
     def contiene(self, fragmento, solo_derecha=True):
         frag = _norm(fragmento)
@@ -182,15 +239,56 @@ class _Vista:
             y_min=self.alto * 0.55)
 
 
+def _evidencia(pantalla, hwnd, registro, paso, fase, vista=None):
+    """Captura/OCR antes-después de cada paso del envío
+    (recopilación pedida por Jose): resumen OCR de la caja sin
+    contenido privado, captura del paso si la pantalla sabe
+    guardarla y portapapeles solo tipo/tamaño. Nunca rompe el
+    envío: la evidencia es para el diagnóstico."""
+    try:
+        if vista is None:
+            try:
+                vista = pantalla.vista(hwnd)
+            except Exception:
+                vista = None
+        datos = {"paso": paso, "fase": fase}
+        if vista is not None and hasattr(vista, "evidencia_caja"):
+            datos.update(vista.evidencia_caja())
+        captura = None
+        fn = getattr(pantalla, "captura_paso", None)
+        if fn is not None:
+            try:
+                captura = fn(hwnd, paso, fase)
+            except Exception:
+                captura = None
+        if captura:
+            datos["captura"] = captura
+        fn = getattr(pantalla, "portapapeles_info", None)
+        if fn is not None:
+            try:
+                datos["portapapeles"] = fn()
+            except Exception:
+                pass
+        registro("paso_evidencia",
+                 " ".join("%s=%s" % kv for kv in datos.items()))
+        return datos
+    except Exception:
+        return {}
+
+
 def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     """Deja abierto el chat exacto o devuelve (resultado, detalle)
     de fallo. (None, vista) si quedó abierto y confirmado."""
     vista = pantalla.vista(hwnd)
+    _evidencia(pantalla, hwnd, registro, "abrir_chat", "antes",
+               vista=vista)
     if vista.es_qr:
         return ("qr", "tu WhatsApp Web abierto pide escanear el "
                       "QR; la sesión no está iniciada ahí"), vista
     if vista.chat_confirmado(nombre_chat):
         registro("ventana_chat_ya_abierto", nombre_chat)
+        _evidencia(pantalla, hwnd, registro, "abrir_chat",
+                   "despues", vista=vista)
         return None, vista
     if not vista.buscador:
         # Panel único (ventana angosta) con otro chat abierto:
@@ -263,15 +361,25 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
     a la caja de mensaje, menú Documento/Fotos y diálogo de
     archivo escribiendo la ruta completa."""
     vista = pantalla.vista(hwnd)
-    if not vista.caja_mensaje:
-        return None
-    caja = vista.caja_mensaje
-    unidad = max(0.7, min(1.6, caja["h"] / 20.0))
-    _, cy = _centro(caja)
+    _evidencia(pantalla, hwnd, registro, "boton_adjuntar",
+               "antes", vista=vista)
+    if vista.caja_mensaje:
+        caja = vista.caja_mensaje
+        unidad = max(0.7, min(1.6, caja["h"] / 20.0))
+        _, cy = _centro(caja)
+    else:
+        # Sin placeholder (diag-63da) la caja sigue en la franja
+        # inferior: geometría estimada desde el panel derecho,
+        # el menú OCR confirma si el clic dio en el botón +.
+        esc = max(0.7, min(1.6, vista.ancho / 1400.0))
+        caja = {"x": vista.panel_izq + 120 * esc,
+                "y": vista.alto - 55 * esc, "w": 200, "h": 20}
+        unidad = esc
+        cy = vista.alto - max(34.0, vista.alto * 0.04)
     opciones = (["fotos y videos", "photos videos", "fotos",
                  "photos"] if es_imagen else
                 ["documento", "document"])
-    for desplazamiento in (66, 86, 46, 30):
+    for desplazamiento in (66, 86, 46, 30, 110, 20):
         pantalla.clic(hwnd, caja["x"] - desplazamiento * unidad, cy)
         pantalla.dormir(0.9)
         vista = pantalla.vista(hwnd)
@@ -280,9 +388,8 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
             # Sin Esc (cierra el chat): clic en la caja de
             # mensaje para cerrar cualquier menú y reenfocar.
             vista2 = pantalla.vista(hwnd)
-            if vista2.caja_mensaje:
-                bx, by = _centro(vista2.caja_mensaje)
-                pantalla.clic(hwnd, bx, by)
+            bx, by = vista2.centro_caja()
+            pantalla.clic(hwnd, bx, by)
             pantalla.dormir(0.4)
             continue
         registro("ventana_menu_adjuntar", opcion["texto"])
@@ -324,25 +431,30 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
     return None
 
 
-def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
-                    registro):
-    """Adjunta (pegar, o botón adjuntar), pone el texto, envía y
-    verifica que apareció en el chat. (ok, detalle)."""
-    vista = pantalla.vista(hwnd)
-    pantalla._base_conteo_envio = {
-        f: vista.contar(f) for f in (
-            _norm(mensaje)[:60], "diagnostico idleon",
-            os.path.splitext(os.path.basename(ruta))[0]) if f}
-    borrador = vista.borrador() if hasattr(vista, "borrador") else None
-    if borrador:
-        return False, ("paso borrador: tienes un mensaje sin enviar "
-                       "en el chat; no lo toco ni mando nada")
-    if vista.caja_mensaje:
-        cx, cy = _centro(vista.caja_mensaje)
-        pantalla.clic(hwnd, cx, cy)
-        pantalla.dormir(0.4)
+def _adjuntar(pantalla, hwnd, ruta, es_imagen, registro,
+              preferir_boton=False):
+    """Abre la vista previa del adjunto: pegar (Ctrl+V) o botón
+    adjuntar. Con borrador real se prefiere el botón clip para
+    no tocar la caja. Devuelve la vista previa o None."""
     previa = None
+    if preferir_boton:
+        registro("paso_boton_adjuntar_borrador",
+                 os.path.basename(ruta))
+        previa = _adjuntar_por_boton(pantalla, hwnd, ruta,
+                                     es_imagen, registro)
+        if previa is not None:
+            return previa
+        registro("paso_boton_adjuntar_sin_previa",
+                 "con borrador el clip no abrió previa; "
+                 "sigo con cortar-guardar-restaurar")
+        return None
+    vista = pantalla.vista(hwnd)
+    cx, cy = vista.centro_caja()
+    pantalla.clic(hwnd, cx, cy)
+    pantalla.dormir(0.4)
     registro("paso_pegar", os.path.basename(ruta))
+    _evidencia(pantalla, hwnd, registro, "pegar", "antes",
+               vista=vista)
     for intento_pegar in range(2):
         if pantalla.pegar_archivo(hwnd, ruta):
             previa = _vista_previa(pantalla, hwnd, ruta,
@@ -350,6 +462,8 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
             if previa is not None:
                 registro("ventana_pegar_archivo",
                          os.path.basename(ruta))
+                _evidencia(pantalla, hwnd, registro, "pegar",
+                           "despues", vista=previa)
                 break
         registro("paso_pegar_sin_vista_previa",
                  "intento %d%s" % (intento_pegar + 1,
@@ -357,97 +471,213 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                      if getattr(pantalla, "ultimo_error_pegar",
                                 None) else ""))
         vista = pantalla.vista(hwnd)
-        if vista.caja_mensaje:
-            cx, cy = _centro(vista.caja_mensaje)
-            pantalla.clic(hwnd, cx, cy)
-            pantalla.dormir(0.4)
+        cx, cy = vista.centro_caja()
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.4)
     if previa is None:
         registro("paso_boton_adjuntar", os.path.basename(ruta))
-        # diag-a156: aquí había un Esc «para limpiar» y en
-        # WhatsApp Web Esc CIERRA la conversación: el botón
-        # adjuntar ya no encontraba caja de mensaje y la
-        # captura de fallo salió sin chat abierto. Reenfocar
-        # la caja con clic, nunca Esc.
+        # diag-a156: nunca Esc (cierra la conversación).
         vista = pantalla.vista(hwnd)
-        if vista.caja_mensaje:
-            cx, cy = _centro(vista.caja_mensaje)
-            pantalla.clic(hwnd, cx, cy)
-            pantalla.dormir(0.4)
+        cx, cy = vista.centro_caja()
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.4)
         previa = _adjuntar_por_boton(pantalla, hwnd, ruta,
                                      es_imagen, registro)
+    return previa
+
+
+def _cortar_borrador(pantalla, hwnd, vista, borrador_ocr, registro):
+    """Cortar-guardar: selecciona la caja y corta el borrador,
+    guardándolo para restaurarlo tras enviar. El texto guardado
+    sale del portapapeles (exacto) si se puede leer; si no, del
+    OCR de la región caja (parcial, se registra así). Nunca se
+    registra el contenido, solo su largo."""
+    cx, cy = vista.centro_caja()
+    pantalla.clic(hwnd, cx, cy)
+    pantalla.dormir(0.3)
+    pantalla.tecla(hwnd, "ctrl+a")
+    pantalla.dormir(0.2)
+    pantalla.tecla(hwnd, "ctrl+x")
+    pantalla.dormir(0.4)
+    guardado = None
+    fuente = "ocr_region_caja"
+    fn = getattr(pantalla, "leer_portapapeles_texto", None)
+    if fn is not None:
+        try:
+            texto = fn()
+        except Exception:
+            texto = None
+        if texto:
+            guardado, fuente = texto, "portapapeles"
+    if not guardado:
+        guardado = borrador_ocr
+    registro("paso_borrador_cortado_guardado",
+             "caracteres=%d fuente=%s" % (len(guardado or ""),
+                                          fuente))
+    _evidencia(pantalla, hwnd, registro, "borrador_cortar",
+               "despues")
+    return guardado
+
+
+def _restaurar_borrador(pantalla, hwnd, guardado, registro):
+    """Deja el borrador de vuelta en la caja, sin enviarlo."""
+    if not guardado:
+        return
+    try:
+        vista = pantalla.vista(hwnd)
+        cx, cy = vista.centro_caja()
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.3)
+        pantalla.escribir(hwnd, guardado)
+        pantalla.dormir(0.3)
+        registro("paso_borrador_restaurado",
+                 "caracteres=%d" % len(guardado))
+        _evidencia(pantalla, hwnd, registro,
+                   "borrador_restaurar", "despues")
+    except Exception as e:
+        registro("paso_borrador_restaurar_fallo",
+                 "%s: %s" % (type(e).__name__, e))
+
+
+def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
+                    registro):
+    """Adjunta, pone el texto, envía y verifica que apareció un
+    mensaje NUEVO en el chat. (ok, detalle).
+
+    diag-63da: un borrador (real o falso positivo) ya nunca
+    aborta el envío. Borrador solo si hay texto real en la
+    región de la caja; si lo hay, primero botón clip sin
+    tocarlo y, si eso no abre la previa, cortar-guardar y
+    restaurar el borrador al terminar (salga o no el envío)."""
+    vista = pantalla.vista(hwnd)
+    pantalla._base_conteo_envio = {
+        f: vista.contar(f) for f in (
+            _norm(mensaje)[:60], "diagnostico idleon",
+            os.path.splitext(os.path.basename(ruta))[0]) if f}
+    _evidencia(pantalla, hwnd, registro, "enviar_archivo",
+               "antes", vista=vista)
+    registro("paso_conteo_base",
+             " ".join("%s=%d" % kv for kv in
+                      pantalla._base_conteo_envio.items()))
+    borrador = vista.borrador() if hasattr(vista, "borrador") else None
+    guardado = None
+    previa = None
+    try:
+        if borrador:
+            registro("paso_borrador_real",
+                     "caracteres_ocr=%d nota=hay texto real en "
+                     "la caja; adjunto sin tocarlo o lo corto y "
+                     "lo restauro, nunca aborto por esto"
+                     % len(borrador))
+            previa = _adjuntar(pantalla, hwnd, ruta, es_imagen,
+                               registro, preferir_boton=True)
+            if previa is None:
+                vista = pantalla.vista(hwnd)
+                guardado = _cortar_borrador(
+                    pantalla, hwnd, vista, borrador, registro)
+                previa = _adjuntar(pantalla, hwnd, ruta,
+                                   es_imagen, registro)
+        else:
+            registro("paso_sin_borrador",
+                     "placeholder=%s lineas_region_caja=%d"
+                     % (bool(vista.caja_mensaje),
+                        len(vista.lineas_region_caja())
+                        if hasattr(vista, "lineas_region_caja")
+                        else -1))
+            previa = _adjuntar(pantalla, hwnd, ruta, es_imagen,
+                               registro)
         if previa is None:
             return False, ("paso adjuntar: no pude adjuntar %s "
                            "en tu WhatsApp abierto (ni pegar ni "
                            "botón adjuntar abrieron la vista "
                            "previa)" % os.path.basename(ruta))
-    registro("paso_vista_previa_ok", os.path.basename(ruta))
-    caption = previa.caption()
-    if caption is not None:
-        cx, cy = _centro(caption)
-        pantalla.clic(hwnd, cx, cy)
-        pantalla.dormir(0.3)
-        registro("paso_caption", caption.get("texto", ""))
-    else:
-        # Vista previa sin caption leído: clic en la zona baja
-        # central donde va el texto, antes de escribir.
-        pantalla.clic(hwnd, previa.ancho * 0.55,
-                      previa.alto * 0.92)
-        pantalla.dormir(0.3)
-        registro("paso_caption_sin_ocr", "clic zona baja central")
-    if mensaje:
-        pantalla.escribir(hwnd, mensaje)
-        pantalla.dormir(0.3)
-    registro("paso_enter", os.path.basename(ruta))
-    pantalla.tecla(hwnd, "enter")
-    # Verificar que salio en el chat. Foto de Jose 05:15: adjunto
-    # bien pero la verificacion fallo y se contaba como no
-    # mandado (y el reintento duplicaria el zip). Fragmentos
-    # cortos (el OCR parte el caption en lineas) y, si la vista
-    # previa se cerro y volvio la caja de mensaje, eso tambien
-    # confirma: sin Esc de por medio, la previa solo se cierra
-    # enviando.
-    fragmentos = [f for f in (
-        _norm(mensaje)[:60], "diagnostico idleon",
-        os.path.splitext(os.path.basename(ruta))[0]) if f]
-    base_conteo = getattr(pantalla, "_base_conteo_envio", None) or {}
-    limite = time.time() + 30
-    intentos_enviar = 0
-    previa_cerrada = 0
-    while time.time() < limite:
-        pantalla.dormir(1.6)
-        vista = pantalla.vista(hwnd)
-        for frag in fragmentos:
-            if frag and vista.contar(frag) > base_conteo.get(frag, 0):
-                registro("paso_verificado", frag)
-                return True, frag
-        if vista.caption() is None and vista.caja_mensaje:
-            previa_cerrada += 1
-            if previa_cerrada >= 2:
-                registro("paso_verificado_previa_cerrada",
-                         "vista previa cerrada y caja de mensaje "
-                         "de vuelta tras Enter")
-                return True, "vista previa cerrada tras enviar"
+        registro("paso_vista_previa_ok", os.path.basename(ruta))
+        _evidencia(pantalla, hwnd, registro, "vista_previa",
+                   "despues", vista=previa)
+        caption = previa.caption()
+        if caption is not None:
+            cx, cy = _centro(caption)
+            pantalla.clic(hwnd, cx, cy)
+            pantalla.dormir(0.3)
+            registro("paso_caption", caption.get("texto", ""))
         else:
-            previa_cerrada = 0
-        # Si la vista previa sigue abierta, Enter no envio:
-        # reintentar Enter y el boton enviar (abajo a la derecha)
-        # en varias posiciones, no una sola.
-        if vista.caption() and intentos_enviar < 4:
-            intentos_enviar += 1
-            registro("paso_boton_enviar",
-                     "la vista previa seguia abierta tras Enter, "
-                     "intento %d" % intentos_enviar)
-            if intentos_enviar % 2:
-                pantalla.tecla(hwnd, "enter")
+            pantalla.clic(hwnd, previa.ancho * 0.55,
+                          previa.alto * 0.92)
+            pantalla.dormir(0.3)
+            registro("paso_caption_sin_ocr",
+                     "clic zona baja central")
+        if mensaje:
+            pantalla.escribir(hwnd, mensaje)
+            pantalla.dormir(0.3)
+        _evidencia(pantalla, hwnd, registro, "enter", "antes")
+        registro("paso_enter", os.path.basename(ruta))
+        pantalla.tecla(hwnd, "enter")
+        # Verificar mensaje NUEVO: conteo del fragmento mayor
+        # que la base de antes de adjuntar (un mensaje viejo no
+        # verifica), o previa cerrada con la caja de vuelta.
+        fragmentos = [f for f in (
+            _norm(mensaje)[:60], "diagnostico idleon",
+            os.path.splitext(os.path.basename(ruta))[0]) if f]
+        base_conteo = getattr(pantalla, "_base_conteo_envio",
+                              None) or {}
+        limite = time.time() + 30
+        intentos_enviar = 0
+        previa_cerrada = 0
+        chequeos = 0
+        while time.time() < limite:
+            pantalla.dormir(1.6)
+            vista = pantalla.vista(hwnd)
+            chequeos += 1
+            conteos = {f: vista.contar(f) for f in fragmentos}
+            registro("paso_verificacion_chequeo",
+                     "chequeo=%d %s base=%s" % (
+                         chequeos,
+                         " ".join("%s=%d" % kv
+                                  for kv in conteos.items()),
+                         " ".join("%s=%d" % kv for kv in
+                                  base_conteo.items())))
+            for frag in fragmentos:
+                if frag and conteos.get(frag, 0) > \
+                        base_conteo.get(frag, 0):
+                    registro("paso_verificado", frag)
+                    _evidencia(pantalla, hwnd, registro,
+                               "verificacion", "despues",
+                               vista=vista)
+                    return True, frag
+            if vista.caption() is None and vista.caja_mensaje:
+                previa_cerrada += 1
+                if previa_cerrada >= 2:
+                    registro("paso_verificado_previa_cerrada",
+                             "vista previa cerrada y caja de "
+                             "mensaje de vuelta tras Enter")
+                    _evidencia(pantalla, hwnd, registro,
+                               "verificacion", "despues",
+                               vista=vista)
+                    return True, "vista previa cerrada tras enviar"
             else:
-                fx, fy = ((0.96, 0.94), (0.95, 0.92),
-                          (0.97, 0.95))[intentos_enviar // 2 - 1]
-                pantalla.clic(hwnd, vista.ancho * fx,
-                              vista.alto * fy)
-            pantalla.dormir(1.0)
-    return False, ("paso verificación: adjunté %s pero no "
-                   "confirmé que saliera en el chat"
-                   % os.path.basename(ruta))
+                previa_cerrada = 0
+            if vista.caption() and intentos_enviar < 4:
+                intentos_enviar += 1
+                registro("paso_boton_enviar",
+                         "la vista previa seguia abierta tras "
+                         "Enter, intento %d" % intentos_enviar)
+                if intentos_enviar % 2:
+                    pantalla.tecla(hwnd, "enter")
+                else:
+                    fx, fy = ((0.96, 0.94), (0.95, 0.92),
+                              (0.97, 0.95))[intentos_enviar // 2 - 1]
+                    pantalla.clic(hwnd, vista.ancho * fx,
+                                  vista.alto * fy)
+                pantalla.dormir(1.0)
+        _evidencia(pantalla, hwnd, registro, "verificacion",
+                   "fallo", vista=vista)
+        return False, ("paso verificación: adjunté %s pero no "
+                       "confirmé que saliera en el chat"
+                       % os.path.basename(ruta))
+    finally:
+        if guardado:
+            _restaurar_borrador(pantalla, hwnd, guardado,
+                                registro)
 
 
 def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
@@ -477,10 +707,15 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
             continue
         vista = pantalla.vista(hwnd)
         _reg("paso_ventana_chrome",
-             "titulo=%s buscador=%s caja=%s qr=%s lineas_ocr=%d"
+             "titulo=%s buscador=%s caja=%s qr=%s lineas_ocr=%d "
+             "borrador=%s lineas_region_caja=%d"
              % (ventana.get("titulo", "")[:60],
                 bool(vista.buscador), bool(vista.caja_mensaje),
-                vista.es_qr, len(vista.lineas)))
+                vista.es_qr, len(vista.lineas),
+                bool(vista.borrador()),
+                len(vista.lineas_region_caja())))
+        _evidencia(pantalla, hwnd, _reg, "ventana_chrome",
+                   "despues", vista=vista)
         if vista.es_whatsapp:
             hwnd_wa = hwnd
             break
@@ -703,6 +938,12 @@ class PantallaWindows:
         self._portapapeles_texto = None
         self._portapapeles_archivos = None
         self._portapapeles_guardado = False
+        # Recopilación del envío: carpeta de capturas por paso
+        # (la pone whatsapp_envio junto a la captura de fallo,
+        # para que entren al siguiente diagnóstico).
+        self.evidencia_dir = None
+        self._paso_capturas = 0
+        self._paso_capturas_descartadas = 0
 
     # -- ventanas -------------------------------------------------
     def _proceso_es_chrome(self, hwnd):
@@ -918,6 +1159,97 @@ class PantallaWindows:
         lienzo.paste(img, (0, alto))
         lienzo.save(ruta, quality=92)
 
+    def captura_paso(self, hwnd, paso, fase):
+        """Captura de un paso del envío (antes/después), lista
+        de chats difuminada, máx 1280 de ancho y 30 por envío;
+        el resto se cuenta como descartado. Devuelve el nombre
+        del archivo o None."""
+        if not self.evidencia_dir:
+            return None
+        if self._paso_capturas >= 30:
+            self._paso_capturas_descartadas += 1
+            return None
+        from PIL import Image, ImageFilter
+        rect = self._rect(hwnd)
+        img, _ = self._capturar(rect)
+        img = img.convert("RGB")
+        w, h = img.size
+        x1, y0 = int(w * 0.42), min(90, int(h * 0.12))
+        if x1 > 40 and h - y0 > 40:
+            zona = img.crop((0, y0, x1, h)).filter(
+                ImageFilter.GaussianBlur(18))
+            img.paste(zona, (0, y0))
+        if w > 1280:
+            img = img.resize((1280, int(h * 1280 / w)))
+        self._paso_capturas += 1
+        nombre = "whatsapp-paso-%s-%02d-%s-%s.jpg" % (
+            datetime.datetime.now().strftime("%Y%m%d-%H%M%S"),
+            self._paso_capturas,
+            re.sub(r"[^a-z0-9]+", "-", str(paso).lower()),
+            re.sub(r"[^a-z0-9]+", "-", str(fase).lower()))
+        os.makedirs(self.evidencia_dir, exist_ok=True)
+        img.save(os.path.join(self.evidencia_dir, nombre),
+                 quality=80)
+        return nombre
+
+    def portapapeles_info(self):
+        """Portapapeles solo tipo/tamaño, sin contenido privado:
+        formatos presentes, caracteres de texto y n.º de
+        archivos (nunca el texto ni las rutas)."""
+        formatos = []
+        info = {}
+        try:
+            for fmt, nombre in ((13, "texto_unicode"),
+                                (1, "texto"), (15, "archivos"),
+                                (8, "imagen_dib")):
+                if self.user32.IsClipboardFormatAvailable(fmt):
+                    formatos.append(nombre)
+            info["formatos"] = formatos
+            texto = self.leer_portapapeles_texto()
+            if texto is not None:
+                info["texto_caracteres"] = len(texto)
+            if "archivos" in formatos and \
+                    self.user32.OpenClipboard(None):
+                try:
+                    handle = self.user32.GetClipboardData(15)
+                    ptr = self.kernel32.GlobalLock(handle) \
+                        if handle else None
+                    if ptr:
+                        crudo = self.ctypes.string_at(ptr, 65536)
+                        rutas = crudo[20:].decode(
+                            "utf-16-le", "ignore")
+                        info["archivos"] = len(
+                            [r for r in rutas.split("\x00") if r])
+                        self.kernel32.GlobalUnlock(handle)
+                finally:
+                    self.user32.CloseClipboard()
+        except Exception:
+            pass
+        return info
+
+    def leer_portapapeles_texto(self):
+        """Texto del portapapeles (para guardar/restaurar el
+        borrador cortado). No se registra su contenido."""
+        try:
+            if not self.user32.IsClipboardFormatAvailable(13):
+                return None
+            if not self.user32.OpenClipboard(None):
+                return None
+            try:
+                handle = self.user32.GetClipboardData(13)
+                if not handle:
+                    return None
+                ptr = self.kernel32.GlobalLock(handle)
+                if not ptr:
+                    return None
+                texto = self.ctypes.wstring_at(ptr)
+                self.kernel32.GlobalUnlock(handle)
+                return texto
+            finally:
+                self.user32.CloseClipboard()
+        except Exception:
+            return None
+
     # -- mouse y teclado ------------------------------------------
     def clic_abs(self, x, y):
         self.user32.SetCursorPos(int(x), int(y))
@@ -937,7 +1269,8 @@ class PantallaWindows:
     def tecla(self, hwnd, combo):
         vks = {"ctrl": 0x11, "shift": 0x10, "tab": 0x09, "esc": 0x1B,
                "backspace": 0x08,
-               "enter": 0x0D, "a": 0x41, "v": 0x56}
+               "enter": 0x0D, "a": 0x41, "v": 0x56,
+               "x": 0x58, "c": 0x43}
         partes = combo.lower().split("+")
         for parte in partes:
             self._tecla_vk(vks[parte])

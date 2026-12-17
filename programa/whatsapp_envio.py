@@ -56,6 +56,9 @@ SEL_CAPTION = ["div[contenteditable='true'][data-tab='10']",
                "div[aria-label='Add a caption']",
                "div[aria-label='Añade un comentario']",
                "div[role='textbox'][aria-placeholder*='caption']"]
+SEL_CAJA = ["footer div[contenteditable='true']",
+            "div[aria-label='Type a message']",
+            "div[aria-label='Escribe un mensaje']"]
 SEL_ENVIAR = ["span[data-icon='send']", "div[aria-label='Send']",
               "div[aria-label='Enviar']", "button[aria-label='Send']",
               "button[aria-label='Enviar']"]
@@ -192,6 +195,7 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
         return False, "no pude adjuntar el archivo"
     page.wait_for_timeout(1500)
     caption = _primero(page, SEL_CAPTION, timeout_ms=5000)
+    previo_guardado = ""
     if caption is not None and mensaje:
         try:
             previo = ""
@@ -200,8 +204,11 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
             except Exception:
                 pass
             if previo and previo != mensaje:
-                _captura_fallo(page, captura_ruta, "paso caption: borrador protegido")
-                return False, "hay un borrador sin enviar; no lo toco"
+                # diag-63da: nunca abortar solo por borrador.
+                # Se guarda, se manda el archivo con su mensaje
+                # y el borrador se restaura en la caja al final
+                # (no se envía como caption ni se pierde).
+                previo_guardado = previo
             caption.click()
             caption.fill(mensaje)
         except Exception:
@@ -215,10 +222,18 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     limite = time.time() + 30
     while time.time() < limite:
         try:
-            if mensaje and _conteo(mensaje) > base_mensaje:
-                return True, mensaje
-            if _conteo(nombre_archivo) > base_archivo:
-                return True, nombre_archivo
+            if (mensaje and _conteo(mensaje) > base_mensaje) or \
+                    _conteo(nombre_archivo) > base_archivo:
+                if previo_guardado:
+                    try:
+                        caja = _primero(page, SEL_CAJA,
+                                        timeout_ms=3000)
+                        if caja is not None:
+                            caja.click()
+                            caja.fill(previo_guardado)
+                    except Exception:
+                        pass
+                return True, mensaje or nombre_archivo
         except Exception:
             pass
         page.wait_for_timeout(1000)
@@ -418,10 +433,22 @@ def _intentar_ventana_abierta(nombre_chat, ruta_zip, mensaje,
     pantalla = None
     try:
         pantalla = _ventana.PantallaWindows()
-        return _ventana.enviar_en_ventana_abierta(
+        # Capturas antes/después de cada paso junto a la de
+        # fallo: entran al siguiente diagnóstico (recopilación).
+        if captura_ruta:
+            pantalla.evidencia_dir = os.path.dirname(
+                os.path.abspath(captura_ruta))
+        res = _ventana.enviar_en_ventana_abierta(
             pantalla, nombre_chat, ruta_zip, mensaje,
             ruta_imagen=ruta_imagen, mensaje_imagen=mensaje_imagen,
             registro=registro, captura_ruta=captura_ruta)
+        if registro:
+            registro("paso_evidencia_resumen",
+                     "capturas_paso=%d descartadas_tope=%d" % (
+                         getattr(pantalla, "_paso_capturas", 0),
+                         getattr(pantalla,
+                                 "_paso_capturas_descartadas", 0)))
+        return res
     except Exception as e:
         return "fallo", ("usando tu ventana de Chrome ya abierta "
                          "falló: %s" % e)

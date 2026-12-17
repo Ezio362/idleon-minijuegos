@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-22",
- "fecha": "2026-12-17T13:04:08",
- "notas": "Auditoria de metodo (Jose: revisar si todo es correcto): dardos modelo completo angulo+direccion+velocidad angular+latencia predicen el impacto, disparo al cruzar error predicho cero en ambas direcciones, reajuste con cada tiro, historial guardado, confianza honesta en ventana, capturas prediccion vs impacto real; canastas modelo dy+velocidad+latencia; cooldown/mineria/envio/actualizacion metodo revisado y correcto (banner autoridad, Ctrl por golpes/s, WhatsApp Web chat exacto solo zip, hashes+rollback+health-check); nunca UAC; sin romper auditoria -21",
+ "version": "2026.12.17-23",
+ "fecha": "2026-12-17T13:30:52",
+ "notas": "Diag 63da + videos Jose tiro por tiro: WhatsApp borrador falso corregido (caja vacia sin placeholder ya no aborta; borrador real se protege), ventana sin tapar juego, datos honestos sin score inventado, dardos cluster +16.5 ignorado/segundo pico/cache tablero/tiro anticipado, viento leido de pantalla (None/mph+flecha) y posicion mano/plataforma en modelo, Bust=miss y +1 Life, canastas objetivo anclado a aciertos/Score leido confirma acierto/error imposible no aprende, cooldown inconsistente mantiene cuenta sin reintentar item, recopilacion ampliada buffer circular frames/detecciones/modelo/whatsapp/cooldown/series/manifiesto descartes; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "302336e14ad329f1b4c951d6cbae638b7bfe75335da7e6bfa4aada6be7f9afb2"
+   "sha256": "fc95d6d09f5c7b94e2fa0568d9a9886ace61a4c8f791e38f2404600454afe5fb"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -231,12 +231,12 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "8e05e7066a40eb92dc5d9c8eb35504c52ec9d14600dd0b71a131acd1c9d003e4"
+   "sha256": "75e5e7de79d38fd090a0c02c32ce5da841e93a7bc4afaf3a2979597161859c72"
   },
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "ee2cff8c168f00332a1cd5fb0ba7e14c4018161c7591771cba9fb058ee3d58e3"
+   "sha256": "34393e9285cddd68726f7022c3c1a69141b7a3ca3fb5ccc253084769c5be601c"
   }
  ]
 }
