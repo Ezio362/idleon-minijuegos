@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-17",
- "fecha": "2026-12-17 12:17",
- "notas": "diag-0b30: KeyError det_arm tumbaba el bucle en dardos (contador det_dardo); tras enviar o fallar el envio vuelve IdleOn al frente y sigue solo minando (salvo QR); ventana media pantalla izquierda alto completo sin barra de tareas; verificacion WhatsApp robusta (fragmentos cortos, previa cerrada confirma, reintentos de enviar); lista de chats difuminada tambien en captura de pantalla completa de parada.",
+ "version": "2026.12.17-18",
+ "fecha": "2026-12-17T12:20:34",
+ "notas": "Revision automatica: confirma por API cada 120 s si raw cacheado no da mayor (el boton ya lo hacia), primera revision al abrir, Salida muestra GitHub vs propia y proximo reintento.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "100455c30359ec93d8b61093f04d22cbc1b1e96d26d608cbb7ebe1562bcc6ce6"
+   "sha256": "e1cdda8af761fdfaf871f0cdccb6e253521d535f5d109f407ceecefe3f793b2a"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

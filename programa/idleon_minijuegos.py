@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-17"
+PROGRAMA_VERSION = "2026.12.17-18"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -4254,11 +4254,14 @@ class App:
         """Ciclo modo desarrollo, cada 30 s. Sin modo desarrollo
         no manda nada ni se actualiza: solo diagnóstico local."""
         while True:
-            time.sleep(30)
+            # Primera revision al abrir, no a los 30 s; y sigue
+            # aunque el programa este parado (la revision va
+            # antes del chequeo de running en _dev_paso).
             try:
                 self._dev_paso()
             except Exception:
                 log_error("hilo desarrollo")
+            time.sleep(30)
 
     def _dev_paso(self):
         if _desarrollo is None:
@@ -4271,24 +4274,35 @@ class App:
         # cualquier momento del modo desarrollo). Si la última
         # verificación falló, no reintentar cada 30 s en silencio.
         if time.time() >= getattr(self, "_dev_proxima_revision", 0):
-            # Confirmar por API solo cada ~10 min (límite sin
-            # token); raw ya va sin caché en cada revisión.
+            # raw puede servir cache vieja aun con anti-cache
+            # (verificado: alterna copias). El boton Actualizar
+            # confirma por API siempre y por eso si actualizo;
+            # la automatica confirmaba cada 600 s y raw le
+            # devolvia su propia version: no disparaba. Ahora
+            # confirma por API cada 120 s (30/h, bajo el limite
+            # sin token) si raw no da una mayor.
             confirmar = time.time() >= getattr(
                 self, "_dev_proxima_api", 0)
             if confirmar:
-                self._dev_proxima_api = time.time() + 600
+                self._dev_proxima_api = time.time() + 120
             rev = _desarrollo.revisar_version(
                 cliente, PROGRAMA_VERSION,
                 confirmar_api=confirmar)
-            vista = rev["version_github"] or ("error: " +
-                                              rev["error"])
-            if vista != getattr(self, "_dev_version_vista", None):
-                self._dev_version_vista = vista
-                log("DESARROLLO_REVISION_VERSION",
-                    version_github=rev["version_github"],
-                    version_propia=PROGRAMA_VERSION,
-                    via=rev["via"] or "-",
-                    error=rev["error"] or "-")
+            # Salida en cada revision: GitHub vs propia y
+            # cuando reintenta, aunque no cambie nada.
+            log("DESARROLLO_REVISION_VERSION",
+                version_github=rev["version_github"] or "-",
+                version_propia=PROGRAMA_VERSION,
+                via=rev["via"] or "-",
+                confirmada_api="si" if confirmar else "no",
+                proxima_revision_s=30,
+                error=rev["error"] or "-")
+            self._dev_estado = (
+                "Modo desarrollo: GitHub %s, yo %s; reviso "
+                "de nuevo en 30 s." % (
+                    rev["version_github"] or "sin leer",
+                    PROGRAMA_VERSION))
+            self._dev_reflejar()
             if rev["nueva"]:
                 self._dev_actualizar(cliente, rev["nueva"])
                 return
