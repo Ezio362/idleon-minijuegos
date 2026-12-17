@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-27",
- "fecha": "2026-12-17T17:57:22",
- "notas": "Diag f601629d (v-25): envio por parada OK verificado en WhatsApp, solo minar 46 drops oro, F9+boton; sin tiros (ITEMS zona, ya -26). XP glifos 0/9 cosechados (23830/24285/25922 de 33876 exactos), avisos por template-match (+1 GOLD ORE exacto, antes +??L???E), OCR vacio no es no-disponible, sin drops no es error, items mas escalas ventana partida, ventana honesta estado/vidas/score/criterio en pausa; nunca UAC, solo zip",
+ "version": "2026.12.17-28",
+ "fecha": "2026-12-17T18:15:22",
+ "notas": "Diag 1e716141 fallos inventados eliminados, diag 9be10998 sin tiros, diag 4bf55d26 aviso dardos x4 sin banner y loop al cambiar (2 avisos no vistos seguidos cambian a la otra actividad con gracia anti-loop): modo desarrollo autoarranca al abrir sin F8 con Minar/Dardos/Canastas (pausa en corrida se respeta hasta reabrir), tras enviar desmarca dardos/canastas y sigue solo mineria; dardos/canastas HUD anclado Score/vidas/viento con bandas, cruce fiable, aprendizaje solo de acierto/fallo confirmados (no_observable/ambiguo no cuenta ni ensena), resolucion/escala normalizada con recalibracion al cambiar ventana, latencia real por clic; tras zip WhatsApp escribe diagnostico v2026.12.17-28; mineria velocidad Ctrl por impactos visuales del pico/s y recogida drops cada 10s sin pausar Ctrl; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "b696c6c92ce897097c13a80be942e628ca8037234d8b2892ddcd153916227818"
+   "sha256": "5431e899e1e5646514b3cad24a5099e905fb5ab7323df8bd7d2273dc92b9b4ba"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "5719498e62976e75e6d91cbd61bd9d0b6661782c3f9df2a83adca95467c4bf64"
+   "sha256": "1d5195e8c627500c5d2c39531ab1f2fc04ed32c62087edaa70a671c0ad3c1317"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -31,12 +31,12 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "ea40bf639f62b86b8447c5cba319695d92bb1456e47e7a1b412dcd313af1ed74"
+   "sha256": "4f3d5ce836e5950bb8dd9454142f701b8ad53e45ac4af4b506033acfb5ab6a97"
   },
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "34393e9285cddd68726f7022c3c1a69141b7a3ca3fb5ccc253084769c5be601c"
+   "sha256": "ca2eb6e65c35fc8904b3c1841a08f4969482722cb2e905b215bc945da6f522ef"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",

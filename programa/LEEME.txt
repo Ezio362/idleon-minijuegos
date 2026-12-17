@@ -377,3 +377,28 @@ VERSIÓN 2026.12.17-27 (diagnóstico f601629d)
 - OCR sin texto en el recorte ya no se marca no disponible;
   sin drops visibles ya no sale en Errores; búsqueda de items
   con más escalas para la ventana partida.
+
+VERSIÓN 2026.12.17-28 (diagnósticos 1e716141, 9be10998 y 4bf55d26)
+- Modo desarrollo marcado al abrir: autoarranca solo sin F8 con
+  Minar, Dardos y Canastas marcados, aunque hubiera pausa de
+  una corrida anterior; la pausa que pongas ya corriendo se
+  respeta hasta que cierres y reabras. Tras mandar el
+  diagnóstico desmarca Dardos y Canastas y sigue solo minando
+  en todos los estados.
+- Dardos y canastas más robustos: HUD anclado (Score, vidas y
+  viento con bandas), cruce fiable, y aprendizaje solo de
+  acierto/fallo confirmados: un tiro no_observable o ambiguo
+  ya no cuenta ni enseña (los fallos inventados del
+  diagnóstico 1e716141 quedan eliminados). Resolución y
+  escala normalizadas, con recalibración al cambiar el tamaño
+  de la ventana, y latencia real medida por clic.
+- Tras mandar el zip por WhatsApp escribe «diagnóstico
+  v2026.12.17-28» en el mismo chat.
+- Minería: la velocidad de Ctrl se calibra por impactos
+  visuales del pico por segundo (ya no por ores/XP) y recoge
+  los drops cada 10 s sin pausar el Ctrl.
+- Diagnóstico 4bf55d26: presión larga al item de dardos 4
+  veces sin aviso ni banner y el loop mató la corrida justo
+  al cambiar a canastas. Ahora tras 2 avisos no vistos
+  seguidos en una actividad cambia a la otra marcada, con
+  gracia anti-loop para que el intento nuevo se complete.

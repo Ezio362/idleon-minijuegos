@@ -217,6 +217,22 @@ class _Vista:
         return (self.panel_izq + (self.ancho - self.panel_izq) * 0.5,
                 self.alto - max(34.0, self.alto * 0.04))
 
+    def contar_fuera_de_caja(self, fragmento):
+        """Como contar(), pero sin la franja de la caja de
+        mensaje: el texto recién tecleado en la caja NO verifica
+        su propio envío; solo cuenta ya como burbuja del chat."""
+        frag = _norm(fragmento)
+        y_caja = self.alto - max(58.0, self.alto * 0.062)
+        n = 0
+        for linea in self.lineas:
+            if not frag or frag not in _norm(linea.get("texto")):
+                continue
+            cx, cy = _centro(linea)
+            if cx < self.panel_izq - 60 or cy >= y_caja:
+                continue
+            n += 1
+        return n
+
     def contiene(self, fragmento, solo_derecha=True):
         frag = _norm(fragmento)
         if not frag:
@@ -680,10 +696,167 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                                 registro)
 
 
+def _restaurar_borrador_si_chat(pantalla, hwnd, nombre_chat,
+                                guardado, registro):
+    """Restaura el borrador solo si el chat exacto sigue abierto
+    y la caja está vacía: nunca dejar el borrador de Jose en la
+    caja de otro chat ni pegado a otro texto."""
+    if not guardado:
+        return
+    try:
+        vista = pantalla.vista(hwnd)
+        if not vista.chat_confirmado(nombre_chat):
+            registro("paso_borrador_no_restaurado",
+                     "caracteres=%d motivo=chat exacto no "
+                     "confirmado al restaurar" % len(guardado))
+            return
+        if vista.borrador():
+            registro("paso_borrador_no_restaurado",
+                     "caracteres=%d motivo=la caja no quedó "
+                     "vacía" % len(guardado))
+            return
+    except Exception as e:
+        registro("paso_borrador_no_restaurado",
+                 "caracteres=%d motivo=%s: %s"
+                 % (len(guardado), type(e).__name__, e))
+        return
+    _restaurar_borrador(pantalla, hwnd, guardado, registro)
+
+
+def _enviar_texto(pantalla, hwnd, nombre_chat, texto, registro):
+    """Escribe un mensaje de texto en el chat exacto ya abierto
+    y verifica que apareció como burbuja nueva. (ok, detalle).
+
+    Jose 2026-12-17: tras mandar el diagnóstico, escribir el
+    número de versión en el mismo chat. Solo con el encabezado
+    exacto confirmado antes de teclear y antes de Enter (jamás
+    a otro chat). Si hay borrador de Jose en la caja se aparta
+    (cortar-guardar) y se restaura al final, salga o no el
+    texto; si no se puede apartar, no se escribe nada para no
+    mandar su borrador. Antes de Enter se comprueba por OCR
+    que en la caja está SOLO este texto."""
+    guardado = None
+    apartado = False
+    try:
+        vista = pantalla.vista(hwnd)
+        _evidencia(pantalla, hwnd, registro, "version_texto",
+                   "antes", vista=vista)
+        if not vista.chat_confirmado(nombre_chat):
+            registro("paso_version_texto_fallo",
+                     "encabezado exacto «%s» no confirmado; "
+                     "no escribí nada" % nombre_chat)
+            return False, ("no confirmé el encabezado exacto "
+                           "«%s»; no escribí la versión en "
+                           "ningún chat" % nombre_chat)
+        base = vista.contar_fuera_de_caja(texto)
+        registro("paso_version_texto_inicio",
+                 "texto=«%s» base_en_chat=%d" % (texto, base))
+        borrador = vista.borrador()
+        if borrador:
+            registro("paso_version_texto_borrador",
+                     "caracteres_ocr=%d nota=aparto el borrador "
+                     "de Jose y lo restauro al terminar"
+                     % len(borrador))
+            guardado = _cortar_borrador(
+                pantalla, hwnd, vista, borrador, registro)
+            apartado = True
+            vista = pantalla.vista(hwnd)
+            if vista.borrador():
+                # No se apartó: su borrador sigue en la caja.
+                # No teclear encima ni Enter: se quedaría
+                # mezclado y podría mandarse el suyo.
+                apartado = False
+                registro("paso_version_texto_fallo",
+                         "el borrador no se pudo apartar; no "
+                         "escribí la versión para no mandar "
+                         "el borrador de Jose")
+                return False, ("tu borrador sigue en la caja y "
+                               "no lo pude apartar; no escribí "
+                               "la versión para no mandarlo")
+        cx, cy = vista.centro_caja()
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.3)
+        pantalla.escribir(hwnd, texto)
+        pantalla.dormir(0.3)
+        vista = pantalla.vista(hwnd)
+        region = " ".join(
+            _norm(l.get("texto"))
+            for l in vista.lineas_region_caja())
+        if not vista.chat_confirmado(nombre_chat) or \
+                _norm(texto) not in region or \
+                len(region) > len(_norm(texto)) + 14:
+            # En la caja no está solo este texto (o el chat ya
+            # no es el exacto): no dar Enter. Limpiar solo si
+            # la caja contiene exactamente lo tecleado.
+            if region == _norm(texto):
+                pantalla.tecla(hwnd, "ctrl+a")
+                pantalla.tecla(hwnd, "backspace")
+                pantalla.dormir(0.3)
+            registro("paso_version_texto_fallo",
+                     "antes de Enter no confirmé solo «%s» en "
+                     "la caja del chat exacto; no di Enter"
+                     % texto)
+            _evidencia(pantalla, hwnd, registro,
+                       "version_texto", "fallo")
+            return False, ("escribí «%s» pero no confirmé que "
+                           "estuviera solo en la caja del chat "
+                           "exacto; no di Enter" % texto)
+        registro("paso_version_texto_enter", texto)
+        pantalla.tecla(hwnd, "enter")
+        for chequeo in range(14):
+            pantalla.dormir(1.4)
+            vista = pantalla.vista(hwnd)
+            conteo = vista.contar_fuera_de_caja(texto)
+            registro("paso_version_texto_chequeo",
+                     "chequeo=%d en_chat=%d base=%d"
+                     % (chequeo + 1, conteo, base))
+            if conteo > base:
+                registro("paso_version_texto_ok", texto)
+                _evidencia(pantalla, hwnd, registro,
+                           "version_texto", "despues",
+                           vista=vista)
+                return True, texto
+            region = " ".join(
+                _norm(l.get("texto"))
+                for l in vista.lineas_region_caja())
+            if chequeo in (3, 7) and region == _norm(texto) \
+                    and vista.chat_confirmado(nombre_chat):
+                # Sigue en la caja del chat exacto: Enter otra
+                # vez (si ya hubiera salido, la caja estaría
+                # vacía y no se repite).
+                registro("paso_version_texto_reenter",
+                         "seguía en la caja, chequeo=%d"
+                         % (chequeo + 1))
+                pantalla.tecla(hwnd, "enter")
+        # No verificado: si el texto sigue solo en la caja, se
+        # limpia para que no salga duplicado si Jose da Enter.
+        vista = pantalla.vista(hwnd)
+        region = " ".join(
+            _norm(l.get("texto"))
+            for l in vista.lineas_region_caja())
+        if region == _norm(texto) and \
+                vista.chat_confirmado(nombre_chat):
+            pantalla.tecla(hwnd, "ctrl+a")
+            pantalla.tecla(hwnd, "backspace")
+            pantalla.dormir(0.3)
+        registro("paso_version_texto_fallo",
+                 "no confirmé que «%s» apareciera en el chat"
+                 % texto)
+        _evidencia(pantalla, hwnd, registro, "version_texto",
+                   "fallo", vista=vista)
+        return False, ("no confirmé que «%s» apareciera en "
+                       "el chat" % texto)
+    finally:
+        if apartado and guardado:
+            _restaurar_borrador_si_chat(
+                pantalla, hwnd, nombre_chat, guardado, registro)
+
+
 def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
                               mensaje, ruta_imagen=None,
                               mensaje_imagen=None, registro=None,
-                              captura_ruta=None):
+                              captura_ruta=None,
+                              mensaje_version=None):
     """Usa la ventana de Chrome ya abierta con WhatsApp Web.
     Devuelve (resultado, detalle) como el resto del envío:
     ok / qr / chat_no_encontrado / fallo."""
@@ -761,7 +934,8 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
     try:
         return _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat,
                                         ruta_zip, mensaje, ruta_imagen,
-                                        mensaje_imagen, _reg, captura_ruta)
+                                        mensaje_imagen, _reg, captura_ruta,
+                                        mensaje_version)
     finally:
         pasos = getattr(pantalla, "_pasos_tab_restaurar", 0)
         if pasos:
@@ -777,7 +951,7 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
 
 def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
                              mensaje, ruta_imagen, mensaje_imagen,
-                             _reg, captura_ruta):
+                             _reg, captura_ruta, mensaje_version=None):
     fallo, _vista = _abrir_chat_exacto(pantalla, hwnd_wa,
                                        nombre_chat, _reg)
     if fallo is not None:
@@ -800,6 +974,24 @@ def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
             except Exception:
                 pass
         return "fallo", detalle
+    # Jose 2026-12-17: zip ya verificado en el chat -> escribir
+    # el número de versión como mensaje de texto en el mismo
+    # chat exacto. Si el texto falla se registra, pero el zip
+    # ya mandado sigue contando como mandado (nunca «fallo»).
+    if mensaje_version:
+        try:
+            ok_txt, det_txt = _enviar_texto(
+                pantalla, hwnd_wa, nombre_chat,
+                mensaje_version, _reg)
+        except Exception as e:
+            ok_txt, det_txt = False, "%s: %s" % (
+                type(e).__name__, e)
+            _reg("paso_version_texto_fallo", det_txt)
+        if ok_txt:
+            detalle += " + versión escrita «%s»" % mensaje_version
+        else:
+            detalle += (" (el zip sí salió; no pude escribir "
+                        "la versión: %s)" % det_txt)
     if ruta_imagen and os.path.exists(ruta_imagen):
         try:
             ok_img, det_img = _enviar_archivo(

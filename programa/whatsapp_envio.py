@@ -241,9 +241,125 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     return False, "no confirmé que el mensaje salió"
 
 
+def _enviar_texto_en_pagina(page, nombre_chat, texto,
+                            captura_ruta=None):
+    """Escribe un mensaje de texto en el chat exacto ya abierto
+    y verifica que apareció. (ok, detalle).
+
+    Jose 2026-12-17: tras mandar el diagnóstico, escribir el
+    número de versión en el mismo chat. Solo con el encabezado
+    exacto confirmado antes de teclear y antes de Enter (jamás
+    a otro chat). Un borrador de Jose en la caja se guarda y se
+    restaura al final, salga o no el texto; nunca se manda."""
+    def _conteo(t):
+        try:
+            loc = page.locator("text=%s" % t)
+            n = loc.count()
+            if n:
+                return n
+            return 1 if loc.first.is_visible() else 0
+        except Exception:
+            return 0
+
+    def _encabezado_exacto():
+        sel = "header span[title='%s']" % nombre_chat.replace(
+            "'", "\\'")
+        try:
+            loc = page.locator(sel).first
+            loc.wait_for(state="visible", timeout=3000)
+            titulo = loc.get_attribute("title")
+            return titulo is None or titulo == nombre_chat
+        except Exception:
+            return False
+
+    caja = None
+    guardado = ""
+    apartado = False
+    try:
+        if not _encabezado_exacto():
+            return False, ("no confirmé el encabezado exacto "
+                           "«%s»; no escribí la versión en "
+                           "ningún chat" % nombre_chat)
+        caja = _primero(page, SEL_CAJA, timeout_ms=4000)
+        if caja is None:
+            return False, "no vi la caja de mensaje"
+        previo = ""
+        try:
+            previo = (caja.inner_text() or "").strip()
+        except Exception:
+            previo = ""
+        # La base no cuenta lo que haya en la caja (borrador):
+        # solo burbujas ya en el chat.
+        base = _conteo(texto) - (1 if previo == texto else 0)
+        if previo:
+            guardado = previo
+            apartado = True
+        caja.click()
+        caja.fill(texto)
+        page.wait_for_timeout(400)
+        en_caja = ""
+        try:
+            en_caja = (caja.inner_text() or "").strip()
+        except Exception:
+            en_caja = ""
+        if en_caja != texto or not _encabezado_exacto():
+            return False, ("no confirmé solo «%s» en la caja "
+                           "del chat exacto; no di Enter"
+                           % texto)
+        try:
+            caja.press("Enter")
+        except Exception:
+            page.keyboard.press("Enter")
+        for chequeo in range(14):
+            page.wait_for_timeout(1400)
+            en_caja = ""
+            try:
+                en_caja = (caja.inner_text() or "").strip()
+            except Exception:
+                en_caja = ""
+            # Verificado solo si apareció una burbuja nueva Y
+            # la caja ya no contiene el texto (si no salió,
+            # el conteo incluye la propia caja).
+            if _conteo(texto) > base and en_caja != texto:
+                return True, texto
+            if chequeo in (3, 7) and en_caja == texto and \
+                    _encabezado_exacto():
+                try:
+                    caja.press("Enter")
+                except Exception:
+                    page.keyboard.press("Enter")
+        _captura_fallo(page, captura_ruta,
+                       "paso versión texto: no confirmé que "
+                       "«%s» apareciera" % texto)
+        return False, ("no confirmé que «%s» apareciera en "
+                       "el chat" % texto)
+    finally:
+        # Restaurar el borrador (o limpiar nuestro texto si
+        # quedó en la caja) solo en el chat exacto.
+        if caja is not None and _encabezado_exacto():
+            try:
+                en_caja = (caja.inner_text() or "").strip()
+            except Exception:
+                en_caja = ""
+            if apartado:
+                if en_caja in ("", texto):
+                    try:
+                        caja.click()
+                        caja.fill(guardado)
+                    except Exception:
+                        pass
+            elif en_caja == texto:
+                try:
+                    caja.click()
+                    caja.fill("")
+                except Exception:
+                    pass
+
+
 def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
                      espera_sesion_s=120, captura_ruta=None,
-                     ruta_imagen=None, mensaje_imagen=None):
+                     ruta_imagen=None, mensaje_imagen=None,
+                     mensaje_version=None):
     """Con la página de WhatsApp Web ya abierta: espera sesión
     (QR), busca el chat por nombre exacto, adjunta el zip con el
     mensaje y verifica que salió en el chat. Jose 2026-12-17:
@@ -289,6 +405,22 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         page, ruta_zip, mensaje, captura_ruta)
     if not ok:
         return "fallo", detalle
+    # Jose 2026-12-17: zip ya verificado en el chat -> escribir
+    # el número de versión como mensaje de texto en el mismo
+    # chat exacto. Si el texto falla queda en el detalle, pero
+    # el zip ya mandado sigue contando como mandado.
+    if mensaje_version:
+        try:
+            ok_txt, det_txt = _enviar_texto_en_pagina(
+                page, nombre_chat, mensaje_version, captura_ruta)
+        except Exception as e:
+            ok_txt, det_txt = False, "%s: %s" % (
+                type(e).__name__, e)
+        if ok_txt:
+            detalle += " + versión escrita «%s»" % mensaje_version
+        else:
+            detalle += (" (el zip sí salió; no pude escribir "
+                        "la versión: %s)" % det_txt)
     if ruta_imagen and os.path.exists(ruta_imagen):
         try:
             ok_img, det_img = _adjuntar_y_enviar(
@@ -346,7 +478,8 @@ def _cdp_es_chrome(puerto):
 
 
 def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta=None,
-                  ruta_imagen=None, mensaje_imagen=None):
+                  ruta_imagen=None, mensaje_imagen=None,
+                  mensaje_version=None):
     """Chrome/Edge ya abierto con depuración: usar esa sesión."""
     for puerto in PUERTOS_CDP:
         if not _cdp_es_chrome(puerto):
@@ -380,7 +513,8 @@ def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta=None,
                 page, nombre_chat, ruta_zip, mensaje,
                 espera_sesion_s=25, captura_ruta=captura_ruta,
                 ruta_imagen=ruta_imagen,
-                mensaje_imagen=mensaje_imagen)
+                mensaje_imagen=mensaje_imagen,
+                mensaje_version=mensaje_version)
             return res, "tu WhatsApp ya abierto en Chrome: " + det
         except Exception:
             continue
@@ -389,7 +523,8 @@ def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta=None,
 
 def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
                      mensaje, espera_sesion_s, captura_ruta=None,
-                     ruta_imagen=None, mensaje_imagen=None):
+                     ruta_imagen=None, mensaje_imagen=None,
+                     mensaje_version=None):
     contexto = None
     ultimo_error = None
     for channel in channels:
@@ -411,7 +546,8 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
         page.goto(URL, wait_until="domcontentloaded", timeout=60000)
         return enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
                                 espera_sesion_s, captura_ruta,
-                                ruta_imagen, mensaje_imagen)
+                                ruta_imagen, mensaje_imagen,
+                                mensaje_version)
     except Exception as e:
         return "fallo", str(e)
     finally:
@@ -423,7 +559,8 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
 
 def _intentar_ventana_abierta(nombre_chat, ruta_zip, mensaje,
                               captura_ruta=None, ruta_imagen=None,
-                              mensaje_imagen=None, registro=None):
+                              mensaje_imagen=None, registro=None,
+                              mensaje_version=None):
     """Chrome abierto sin CDP: usar la ventana ya abierta por
     pantalla (whatsapp_ventana), sin pedir cerrarla."""
     try:
@@ -442,7 +579,8 @@ def _intentar_ventana_abierta(nombre_chat, ruta_zip, mensaje,
         res = _ventana.enviar_en_ventana_abierta(
             pantalla, nombre_chat, ruta_zip, mensaje,
             ruta_imagen=ruta_imagen, mensaje_imagen=mensaje_imagen,
-            registro=registro, captura_ruta=captura_ruta)
+            registro=registro, captura_ruta=captura_ruta,
+            mensaje_version=mensaje_version)
         if registro:
             registro("paso_evidencia_resumen",
                      "capturas_paso=%d descartadas_tope=%d" % (
@@ -464,7 +602,8 @@ def _intentar_ventana_abierta(nombre_chat, ruta_zip, mensaje,
 def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                                 ruta_zip, mensaje,
                                 espera_sesion_s=180, registro=None, captura_ruta=None,
-                                ruta_imagen=None, mensaje_imagen=None):
+                                ruta_imagen=None, mensaje_imagen=None,
+                                mensaje_version=None):
     """Manda el zip por el WhatsApp Web de Jose, usando primero
     su sesión ya iniciada. Devuelve (resultado, detalle)."""
     def _reg(via, detalle=""):
@@ -479,13 +618,14 @@ def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
         return _enviar_diagnostico_locked(
             carpeta_programa, nombre_chat, ruta_zip, mensaje,
             espera_sesion_s, _reg, captura_ruta, ruta_imagen,
-            mensaje_imagen)
+            mensaje_imagen, mensaje_version)
     finally:
         _LOCK_ENVIO.release()
 
 def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                                mensaje, espera_sesion_s, _reg,
-                               captura_ruta, ruta_imagen, mensaje_imagen):
+                               captura_ruta, ruta_imagen, mensaje_imagen,
+                               mensaje_version=None):
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -494,7 +634,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
         with sync_playwright() as pw:
             # 1) WhatsApp ya abierto en Chrome con CDP: esa pestaña
             intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta,
-                                    ruta_imagen, mensaje_imagen)
+                                    ruta_imagen, mensaje_imagen,
+                                    mensaje_version)
             if intento is not None:
                 _reg("chrome_ya_abierto", intento[1])
                 if intento[0] in ("ok", "chat_no_encontrado"):
@@ -504,7 +645,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
             if chrome_corriendo():
                 res, det = _intentar_ventana_abierta(
                     nombre_chat, ruta_zip, mensaje, captura_ruta,
-                    ruta_imagen, mensaje_imagen, registro=_reg)
+                    ruta_imagen, mensaje_imagen, registro=_reg,
+                    mensaje_version=mensaje_version)
                 _reg("ventana_chrome_abierta", det)
                 return res, det
             # 3) perfil real de Chrome (sesión ya iniciada)
@@ -513,7 +655,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                     pw, perfil, ("chrome",), nombre_chat, ruta_zip,
                     mensaje, espera_sesion_s=25, captura_ruta=captura_ruta,
                     ruta_imagen=ruta_imagen,
-                    mensaje_imagen=mensaje_imagen)
+                    mensaje_imagen=mensaje_imagen,
+                    mensaje_version=mensaje_version)
                 _reg("perfil_real_chrome", det)
                 if res == "ok":
                     return res, "tu sesión de Chrome: " + det
@@ -526,7 +669,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                 pw, perfil, ("chrome",), nombre_chat,
                 ruta_zip, mensaje, espera_sesion_s,
                 ruta_imagen=ruta_imagen,
-                mensaje_imagen=mensaje_imagen)
+                mensaje_imagen=mensaje_imagen,
+                mensaje_version=mensaje_version)
             _reg("perfil_propio_chrome", det)
             if res == "qr":
                 det = ("no pude usar tu sesión ya iniciada (tu "
@@ -538,7 +682,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
     if chrome_corriendo():
         res, det = _intentar_ventana_abierta(
             nombre_chat, ruta_zip, mensaje, captura_ruta,
-            ruta_imagen, mensaje_imagen, registro=_reg)
+            ruta_imagen, mensaje_imagen, registro=_reg,
+            mensaje_version=mensaje_version)
         _reg("ventana_chrome_abierta", det)
         return res, det
     return "fallo", ("falta Playwright: cierra y abre "
