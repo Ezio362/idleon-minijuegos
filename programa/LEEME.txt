@@ -204,11 +204,13 @@ MODO DESARROLLO (envío solo + actualización sola)
 Si marcas «Modo desarrollo» en la ventana:
 1. Escribe el nombre del chat de WhatsApp tal como aparece en tu
    WhatsApp (el chat de Natalia).
-2. Usa tu WhatsApp Web con la sesión que ya tienes iniciada:
-   primero intenta tu navegador ya abierto o tu perfil de
-   Chrome/Edge. Solo si tu navegador está abierto y bloquea su
-   perfil, abre una ventana propia y ahí escaneas el QR una vez
-   en tu PC, en la carpeta whatsapp-perfil junto al programa.
+2. Usa tu WhatsApp Web en Chrome (nunca Explorer/Edge) con la
+   sesión que ya tienes iniciada: si la ventana de WhatsApp Web
+   ya está abierta en Chrome, usa esa misma y no abre una nueva.
+   Si Chrome está cerrado, lo abre con tu perfil de siempre.
+   Si Chrome está abierto y no puede entrar a esa ventana, la
+   ventana del programa te lo dice: ciérralo una vez y él lo
+   abre en Chrome con tu sesión.
 3. Cuando el diagnóstico tenga datos suficientes (aprendió cosas
    nuevas, midió la velocidad de Ctrl o se atascó), el programa
    lo manda solo por WhatsApp Web a ese chat. Ya no necesitas

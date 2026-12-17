@@ -1,12 +1,17 @@
 {
- "version": "2026.12.17-2",
- "fecha": "2026-12-17 11:02",
- "notas": "Dardos ya no se queda parado (objetivo inalcanzable corregido), corre con el juego ya iniciado en cualquier punto, y WhatsApp Web usa la sesión ya iniciada de Jose.",
+ "version": "2026.12.17-3",
+ "fecha": "2026-12-17 11:10",
+ "notas": "Ventana completa sin cortarse (se dimensiona al contenido, recuerda el tamaño), WhatsApp Web solo en Chrome reutilizando la ventana ya abierta, y velocidad de Ctrl elegida 0.3 s por EXP/s medido.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "8c79138c1a936d7c8d7fb581f39fe9557e1a887e2a2c5b0c46a4d333dd9d3016"
+   "sha256": "3e7ce1f3f1cf42685f9d6126a56966a4487bdcd00fcc27b41b6f433427c3ba60"
+  },
+  {
+   "ruta_repo": "programa/calibracion.json",
+   "destino": "calibracion.json",
+   "sha256": "513f76f1282e51f2447ede0746f6acfb422528600b248af549051563038bb9c3"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,22 +21,12 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "e0ac9acf8fc9df7c2d56d3818a712569f2e081a8f63890537be135a67d5ee36c"
+   "sha256": "c7b21bd5db9fd3dd825d8cee2e3a96a67732483b704ac8359946661da5268013"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "76193ba48fb7de70dde4de028b5d5ffa6f3754f0cd26caf9fad3e33eac07817b"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "e0104ef6be13aa93c39ae1d2d65cd9af90e5e091ff29665e1e080d0ed537c96b"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -212,6 +207,16 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "1bbd36862cb8a31c439bca4faf525a24dc3f98f5cba772bbe37b1264dbee92c2"
   }
  ]
 }

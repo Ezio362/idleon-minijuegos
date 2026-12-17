@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-2"
+PROGRAMA_VERSION = "2026.12.17-3"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -246,6 +246,20 @@ def _mineria_cal_elegir(tabla):
                             "; sin intervalo menor que falle, el "
                             "cooldown podría ser aún menor")}
     mejor = max(filas, key=lambda f: f["golpes_s"])
+    # Métrica v3 por EXP de avisos (diag-371e): la fracción por
+    # pulsación sale baja en todos, pero un intervalo rindió
+    # 1.16 golpes/s contra 0.66 del siguiente (EXP/s 25 vs 15).
+    # Si el mejor golpes/s supera claro al segundo, ese es el
+    # eficiente aunque su fracción no llegue a 0.7.
+    ordenados = sorted(filas, key=lambda f: -f["golpes_s"])
+    if len(ordenados) >= 2 and mejor["golpes_s"] >= 0.8 \
+            and mejor["golpes_s"] >= 1.4 * ordenados[1]["golpes_s"]:
+        return {"elegido": mejor["intervalo"], "confianza": "media",
+                "cooldown_estimado_s": None,
+                "razon": "el de más EXP por segundo con diferencia "
+                         "clara: %.2f golpes/s contra %.2f del "
+                         "siguiente" % (mejor["golpes_s"],
+                                        ordenados[1]["golpes_s"])}
     if mejor["fraccion"] >= 0.7:
         return {"elegido": mejor["intervalo"], "confianza": "media",
                 "cooldown_estimado_s": None,
@@ -719,6 +733,25 @@ DEFAULTS = {
                    "autoarranque": False,
                    "chat_whatsapp": ""},
 }
+
+def _tamano_ventana(req_w, req_h, pantalla_w, pantalla_h, guardado=None):
+    """Tamaño inicial de la ventana: todo el contenido visible,
+    sin pasarse de la pantalla (Jose 2026-12-17: salía cortada y
+    la tuvo que hacer más grande). Si Jose dejó un tamaño mayor,
+    se respeta; si dejó uno menor que el contenido, manda el
+    contenido para que nada quede cortado. Si ni así cabe en la
+    pantalla, se topa al 96% y el scroll muestra el resto."""
+    cap_w = max(320, int(pantalla_w * 0.96))
+    cap_h = max(320, int(pantalla_h * 0.96))
+    w, h = int(req_w), int(req_h)
+    if isinstance(guardado, dict):
+        try:
+            w = max(w, int(guardado.get("ancho") or 0))
+            h = max(h, int(guardado.get("alto") or 0))
+        except Exception:
+            pass
+    return min(w, cap_w), min(h, cap_h)
+
 
 def load_cfg():
     cfg = dict(DEFAULTS)
@@ -2279,7 +2312,7 @@ class App:
         self._sin_clic_avisos = 0
         threading.Thread(target=self._capture_worker, daemon=True).start()
         root.title("IdleOn minijuegos — Dardos y Canastas")
-        root.geometry("560x450")
+        root.resizable(True, True)
         self._build_ui()
         self._hotkeys()
         self.mode.trace_add("write", lambda *_: log("MODO", modo=self.mode.get()))
@@ -2390,10 +2423,41 @@ class App:
 
     def _build_ui(self):
         # Interfaz mínima: Jose no ajusta nada. Solo estado y diagnóstico.
-        f = ttk.Frame(self.root, padding=14); f.pack(fill="both", expand=True)
+        # Todo el contenido dentro de un lienzo con scroll: al abrir
+        # la ventana se dimensiona para mostrarlo TODO sin cortarse
+        # (Jose 2026-12-17) y si la pantalla es chica o el contenido
+        # crece, el scroll deja ver el resto.
+        lienzo = tk.Canvas(self.root, highlightthickness=0)
+        barra = ttk.Scrollbar(self.root, orient="vertical",
+                              command=lienzo.yview)
+        lienzo.configure(yscrollcommand=barra.set)
+        barra.pack(side="right", fill="y")
+        lienzo.pack(side="left", fill="both", expand=True)
+        f = ttk.Frame(lienzo, padding=14)
+        ventana_id = lienzo.create_window((0, 0), window=f, anchor="nw")
+        def _al_redimensionar(evento):
+            lienzo.itemconfigure(ventana_id, width=evento.width)
+            lienzo.configure(scrollregion=lienzo.bbox("all"))
+            ancho_texto = max(300, evento.width - 50)
+            for etiqueta in getattr(self, "_etiquetas_wrap", []):
+                try:
+                    etiqueta.configure(wraplength=ancho_texto)
+                except Exception:
+                    pass
+        lienzo.bind("<Configure>", _al_redimensionar)
+        f.bind("<Configure>", lambda e: lienzo.configure(
+            scrollregion=lienzo.bbox("all")))
+        def _rueda(evento):
+            lienzo.yview_scroll(
+                -1 if evento.delta > 0 else 1, "units")
+        self.root.bind_all("<MouseWheel>", _rueda)
+        self._lienzo = lienzo
+        self._etiquetas_wrap = []
         ttk.Label(f, text="IdleOn minijuegos", font=("", 15, "bold")).pack(anchor="w")
-        ttk.Label(f, text="Pulsa F8 y el programa hace todo solo. F9 lo detiene.",
-                  wraplength=470).pack(anchor="w", pady=(2, 10))
+        self._etiquetas_wrap.append(ttk.Label(
+            f, text="Pulsa F8 y el programa hace todo solo. F9 lo detiene.",
+            wraplength=640))
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 10))
         ttk.Label(f, text="Qué quieres que haga:", font=("", 11, "bold")).pack(
             anchor="w", pady=(2, 2))
         modos_f = ttk.Frame(f); modos_f.pack(anchor="w", pady=(0, 6))
@@ -2411,10 +2475,14 @@ class App:
         ttk.Entry(dev_f, textvariable=self.chat_whatsapp,
                   width=18).pack(side="left")
         self.dev_label = tk.StringVar(value="")
-        ttk.Label(f, textvariable=self.dev_label, wraplength=510,
-                  font=("", 10)).pack(anchor="w", pady=(0, 4))
-        ttk.Label(f, textvariable=self.status, wraplength=510,
-                  foreground="#0a5", font=("", 11)).pack(anchor="w", pady=6)
+        self._etiquetas_wrap.append(ttk.Label(
+            f, textvariable=self.dev_label, wraplength=640,
+            font=("", 10)))
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=(0, 4))
+        self._etiquetas_wrap.append(ttk.Label(
+            f, textvariable=self.status, wraplength=640,
+            foreground="#0a5", font=("", 11)))
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=6)
         # Cooldown de cada una + velocidad de minado calculada +
         # estadísticas (ores/XP total y por hora), cada segundo.
         # Jose 03:49: datos de mineria faciles de leer de un
@@ -2448,13 +2516,14 @@ class App:
                       font=("", 9)).pack(anchor="w")
             ttk.Label(celda, textvariable=var,
                       font=("", 17, "bold")).pack(anchor="w")
-        ttk.Label(min_f, textvariable=self.stats_label,
-                  font=("", 10)).grid(row=1, column=0,
-                                      columnspan=5, sticky="w",
-                                      pady=(4, 0))
-        ttk.Label(min_f, textvariable=self.ctrl_label,
-                  font=("", 11)).grid(row=2, column=0,
-                                      columnspan=5, sticky="w")
+        et_stats = ttk.Label(min_f, textvariable=self.stats_label,
+                             font=("", 10), wraplength=640)
+        et_stats.grid(row=1, column=0, columnspan=5, sticky="w",
+                      pady=(4, 0))
+        et_ctrl = ttk.Label(min_f, textvariable=self.ctrl_label,
+                            font=("", 11), wraplength=640)
+        et_ctrl.grid(row=2, column=0, columnspan=5, sticky="w")
+        self._etiquetas_wrap += [et_stats, et_ctrl]
         btns = ttk.Frame(f); btns.pack(anchor="w", pady=12)
         ttk.Button(btns, text="▶ Iniciar / Pausar (F8)", command=self.toggle).pack(side="left", padx=2)
         ttk.Button(btns, text="⛔ Detener (F9)", command=self.stop).pack(side="left", padx=2)
@@ -2473,6 +2542,48 @@ class App:
                                    pady=(10, 0))
         self._actualizar_check_diagnostico()
         self.root.after(1000, self._revisar_check_diagnostico)
+        # Tamaño inicial: todo el contenido, sin pasarse de la
+        # pantalla; el tamaño que Jose deje se guarda y se reusa.
+        self.root.update_idletasks()
+        req_w = f.winfo_reqwidth() + barra.winfo_reqwidth() + 8
+        req_h = f.winfo_reqheight() + 8
+        w, h = _tamano_ventana(
+            req_w, req_h, self.root.winfo_screenwidth(),
+            self.root.winfo_screenheight(),
+            self.cfg.get("ventana"))
+        self.root.minsize(min(420, w), min(340, h))
+        self.root.geometry("%dx%d" % (w, h))
+        self._ventana_guardada = (w, h)
+        self._ventana_guardar_despues = None
+        self.root.bind("<Configure>", self._al_cambiar_tamano)
+        log("VENTANA", contenido="%dx%d" % (req_w, req_h),
+            abierta="%dx%d" % (w, h),
+            pantalla="%dx%d" % (self.root.winfo_screenwidth(),
+                                self.root.winfo_screenheight()))
+
+    def _al_cambiar_tamano(self, evento):
+        if evento.widget is not self.root:
+            return
+        w, h = evento.width, evento.height
+        if (w, h) == getattr(self, "_ventana_guardada", None):
+            return
+        self._ventana_guardada = (w, h)
+        if self._ventana_guardar_despues:
+            try:
+                self.root.after_cancel(self._ventana_guardar_despues)
+            except Exception:
+                pass
+        self._ventana_guardar_despues = self.root.after(
+            800, self._guardar_tamano_ventana)
+
+    def _guardar_tamano_ventana(self):
+        w, h = getattr(self, "_ventana_guardada", (0, 0))
+        if w > 200 and h > 200:
+            self.cfg["ventana"] = {"ancho": int(w), "alto": int(h)}
+            try:
+                save_cfg(self.cfg)
+            except Exception:
+                pass
 
     def _actualizar_check_diagnostico(self):
         ruta = os.path.join(EXE_DIR, DIAGNOSTICO_NOMBRE)
@@ -3450,10 +3561,15 @@ class App:
                 "Mandando el diagnóstico por tu WhatsApp Web "
                 "(uso tu sesión ya iniciada).")
             self._dev_reflejar()
+            log("DESARROLLO_ENVIO_INICIO", chat=nombre_chat,
+                motivo=motivo)
             resultado, detalle = \
                 _whatsapp.enviar_diagnostico_whatsapp(
                     EXE_DIR, nombre_chat, ruta,
-                    "diagnóstico IdleOn v" + PROGRAMA_VERSION)
+                    "diagnóstico IdleOn v" + PROGRAMA_VERSION,
+                    registro=lambda via, det="": log(
+                        "DESARROLLO_WHATSAPP_VIA", via=via,
+                        detalle=det))
             log("DESARROLLO_ENVIO_WHATSAPP",
                 resultado=resultado, detalle=detalle,
                 motivo=motivo)
@@ -3470,6 +3586,13 @@ class App:
                     "solo mino mientras Natalia sube la "
                     "versión nueva.")
                 self._dev_solo_minar()
+            elif resultado == "chrome_abierto":
+                self._dev_estado = (
+                    "Tu Chrome ya está abierto con WhatsApp y "
+                    "no abro otra ventana encima. Ciérralo una "
+                    "vez y yo lo abro en Chrome con tu sesión "
+                    "ya iniciada. Sigo minando.")
+                self._dev_proximo_intento = time.time() + 300
             elif resultado == "qr":
                 self._dev_estado = (
                     "No pude usar tu sesión ya iniciada: "
@@ -4862,7 +4985,18 @@ class App:
     def _mineria_cal_cfg(self):
         cfg = getattr(self, "cfg", None) or {}
         cal = cfg.get("mineria_ctrl_calibracion")
-        return cal if isinstance(cal, dict) else {}
+        if not isinstance(cal, dict):
+            return {}
+        # Tabla completa guardada sin elegido (regla vieja la
+        # descartó, diag-371e): re-elegir con la regla actual
+        # sin tener que recalibrar.
+        if cal.get("completa") and not cal.get("elegido") \
+                and cal.get("tabla"):
+            eleccion = _mineria_cal_elegir(cal["tabla"])
+            if eleccion.get("elegido"):
+                cal = dict(cal, **eleccion)
+                cfg["mineria_ctrl_calibracion"] = cal
+        return cal
 
     def _mineria_intervalo_base(self):
         """Intervalo eficiente guardado si la calibración fue
