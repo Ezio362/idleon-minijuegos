@@ -1,10 +1,16 @@
 """Envío del diagnóstico por WhatsApp Web desde la PC de Jose.
 
 Jose 2026-12-17: «usaras el whatsapp web de mi pc por medio del
-programa». Navegador con perfil persistente propio junto al
-programa (carpeta whatsapp-perfil): la primera vez Jose escanea
-el QR una vez en esa ventana y la sesión queda guardada ahí.
-Ese perfil nunca va en el diagnóstico ni se sube a ningún lado.
+programa» y «mi whatsapp web ya tiene la sesion iniciada». Por
+eso se intenta en este orden:
+  1. Conectar al Chrome/Edge ya abierto si expone depuración
+     (CDP en 9222/9223/9333): usa su sesión tal cual.
+  2. Abrir con el perfil REAL de su Chrome/Edge (User Data),
+     donde ya tiene la sesión iniciada. Si ese navegador está
+     abierto el perfil está bloqueado y se pasa al siguiente.
+  3. Solo si nada de eso se puede: perfil propio junto al
+     programa (whatsapp-perfil) y Jose escanea el QR una vez.
+Ningún perfil/sesión va en el diagnóstico ni se sube a ningún lado.
 
 Usa Playwright con el Chrome/Edge ya instalado (channel), sin
 descargar navegador pesado. Si Playwright no está, iniciar.bat
@@ -151,48 +157,120 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
     return "fallo", "no confirmé que el mensaje salió"
 
 
+def perfiles_reales(env=None):
+    """Carpetas User Data reales de Chrome/Edge en Windows, en
+    orden. Ahí vive la sesión de WhatsApp Web ya iniciada."""
+    env = os.environ if env is None else env
+    base = env.get("LOCALAPPDATA") or ""
+    if not base:
+        return []
+    candidatos = [
+        ("chrome", os.path.join(base, "Google", "Chrome", "User Data")),
+        ("msedge", os.path.join(base, "Microsoft", "Edge", "User Data")),
+    ]
+    return [(c, r) for c, r in candidatos if os.path.isdir(r)]
+
+
+PUERTOS_CDP = (9222, 9223, 9333)
+
+
+def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje):
+    """Chrome/Edge ya abierto con depuración: usar esa sesión."""
+    for puerto in PUERTOS_CDP:
+        try:
+            navegador = pw.chromium.connect_over_cdp(
+                "http://127.0.0.1:%d" % puerto, timeout=3000)
+        except Exception:
+            continue
+        try:
+            contexto = (navegador.contexts[0]
+                        if navegador.contexts else None)
+            if contexto is None:
+                continue
+            page = None
+            for pg in contexto.pages:
+                if "web.whatsapp.com" in (pg.url or ""):
+                    page = pg
+                    break
+            if page is None:
+                page = contexto.new_page()
+                page.goto(URL, wait_until="domcontentloaded",
+                          timeout=60000)
+            page.bring_to_front()
+            res, det = enviar_en_pagina(
+                page, nombre_chat, ruta_zip, mensaje,
+                espera_sesion_s=25)
+            return res, "tu navegador ya abierto: " + det
+        except Exception:
+            continue
+    return None
+
+
+def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
+                     mensaje, espera_sesion_s):
+    contexto = None
+    ultimo_error = None
+    for channel in channels:
+        try:
+            kwargs = {"headless": False, "args": ["--no-first-run"]}
+            if channel:
+                kwargs["channel"] = channel
+            contexto = pw.chromium.launch_persistent_context(
+                perfil, **kwargs)
+            break
+        except Exception as e:
+            ultimo_error = e
+            contexto = None
+    if contexto is None:
+        return "fallo", str(ultimo_error)
+    try:
+        page = contexto.pages[0] if contexto.pages \
+            else contexto.new_page()
+        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        return enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
+                                espera_sesion_s)
+    except Exception as e:
+        return "fallo", str(e)
+    finally:
+        try:
+            contexto.close()
+        except Exception:
+            pass
+
+
 def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                                 ruta_zip, mensaje,
                                 espera_sesion_s=180):
-    """Abre WhatsApp Web con el perfil persistente y manda el zip.
-    La ventana queda visible para que Jose escanee el QR la
-    primera vez. Devuelve (resultado, detalle)."""
+    """Manda el zip por el WhatsApp Web de Jose, usando primero
+    su sesión ya iniciada. Devuelve (resultado, detalle)."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
         return "fallo", ("falta Playwright: cierra y abre "
                          "iniciar.bat, se instala solo")
-    perfil = os.path.join(carpeta_programa, PERFIL_NOMBRE)
-    os.makedirs(perfil, exist_ok=True)
     with sync_playwright() as pw:
-        contexto = None
-        ultimo_error = None
-        for channel in ("chrome", "msedge", None):
-            try:
-                kwargs = {"headless": False,
-                          "args": ["--no-first-run"]}
-                if channel:
-                    kwargs["channel"] = channel
-                contexto = pw.chromium.launch_persistent_context(
-                    perfil, **kwargs)
-                break
-            except Exception as e:
-                ultimo_error = e
-                contexto = None
-        if contexto is None:
-            return "fallo", ("no pude abrir Chrome/Edge: %s"
-                             % ultimo_error)
-        try:
-            page = contexto.pages[0] if contexto.pages \
-                else contexto.new_page()
-            page.goto(URL, wait_until="domcontentloaded",
-                      timeout=60000)
-            return enviar_en_pagina(page, nombre_chat, ruta_zip,
-                                    mensaje, espera_sesion_s)
-        except Exception as e:
-            return "fallo", str(e)
-        finally:
-            try:
-                contexto.close()
-            except Exception:
-                pass
+        # 1) navegador ya abierto (su sesión tal cual)
+        intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje)
+        if intento is not None and intento[0] == "ok":
+            return intento
+        # 2) perfil real de Chrome/Edge (sesión ya iniciada)
+        for channel, perfil in perfiles_reales():
+            res, det = _intentar_perfil(
+                pw, perfil, (channel,), nombre_chat, ruta_zip,
+                mensaje, espera_sesion_s=25)
+            if res == "ok":
+                return res, "tu sesión de %s: %s" % (channel, det)
+            if res == "chat_no_encontrado":
+                return res, det  # sesión sí había; el nombre no
+        # 3) perfil propio: QR una vez, solo si lo demás no se pudo
+        perfil = os.path.join(carpeta_programa, PERFIL_NOMBRE)
+        os.makedirs(perfil, exist_ok=True)
+        res, det = _intentar_perfil(
+            pw, perfil, ("chrome", "msedge", None), nombre_chat,
+            ruta_zip, mensaje, espera_sesion_s)
+        if res == "qr":
+            det = ("no pude usar tu sesión ya iniciada (tu "
+                   "navegador estaba abierto y bloquea su perfil): "
+                   "escanea el QR de esta ventana una vez y queda "
+                   "guardada")
+        return res, det

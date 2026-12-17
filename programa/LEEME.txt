@@ -204,8 +204,10 @@ MODO DESARROLLO (envío solo + actualización sola)
 Si marcas «Modo desarrollo» en la ventana:
 1. Escribe el nombre del chat de WhatsApp tal como aparece en tu
    WhatsApp (el chat de Natalia).
-2. La primera vez se abre WhatsApp Web en una ventana: escanea
-   el QR con tu teléfono una sola vez. La sesión queda guardada
+2. Usa tu WhatsApp Web con la sesión que ya tienes iniciada:
+   primero intenta tu navegador ya abierto o tu perfil de
+   Chrome/Edge. Solo si tu navegador está abierto y bloquea su
+   perfil, abre una ventana propia y ahí escaneas el QR una vez
    en tu PC, en la carpeta whatsapp-perfil junto al programa.
 3. Cuando el diagnóstico tenga datos suficientes (aprendió cosas
    nuevas, midió la velocidad de Ctrl o se atascó), el programa
@@ -218,7 +220,12 @@ Si marcas «Modo desarrollo» en la ventana:
    que sea íntegra, se actualiza solo sin perder tu calibración
    ni tu sesión de WhatsApp, se reinicia, trae IdleOn al frente
    y sigue recopilando. Así se repite el ciclo.
-Si la sesión de WhatsApp expira, la ventana te dice «Escanea el
-QR de WhatsApp Web» y sigue minando, sin atorarse.
+Si no puede usar tu sesión ya iniciada, la ventana te lo dice
+en simple y sigue minando, sin atorarse.
 Sin modo desarrollo no abre WhatsApp ni manda nada: solo genera
 y actualiza diagnostico-natalia.zip en esta carpeta, como siempre.
+
+El programa corre con el juego ya iniciado en cualquier punto:
+mapa, inventario abierto, minijuego empezado o en curso, diálogo
+de canastas, partida terminada o cooldown visible. Al dar F8
+detecta dónde está y sigue desde ahí.

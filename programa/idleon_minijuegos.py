@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-1"
+PROGRAMA_VERSION = "2026.12.17-2"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -2062,8 +2062,15 @@ def y_en_tablero(observaciones, x_tablero):
     pts = [(float(o["x"]), float(o["y"])) for o in observaciones
            if o.get("x") is not None]
     pts = sorted(set(pts))
-    if not pts:
+    # diag-4fd8: dos puntos del dardo CLAVADO (859,201)->(846,273),
+    # x retrocediendo, extrapolaron un cruce a -184 (error -509) y
+    # el aprendizaje mandó el objetivo a -14.56°, inalcanzable en
+    # partida: 60 s parado sin disparar. Una trayectoria válida
+    # avanza en x de verdad.
+    if len(pts) < 2 or pts[-1][0] - pts[0][0] < 60:
         return None
+    if x_tablero - pts[-1][0] > 280:
+        return None  # extrapolar demasiado lejos no es evidencia
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
         if x0 <= x_tablero <= x1 and x1 > x0:
             return y0 + (y1 - y0) * (x_tablero - x0) / (x1 - x0)
@@ -2078,7 +2085,10 @@ def y_en_tablero(observaciones, x_tablero):
             pass
     if len(pts) >= 2 and pts[-1][0] > pts[-2][0]:
         (x0, y0), (x1, y1) = pts[-2], pts[-1]
-        return y1 + (y1 - y0) / (x1 - x0) * (x_tablero - x1)
+        pendiente = (y1 - y0) / (x1 - x0)
+        if abs(pendiente) > 1.2:
+            return None  # caída imposible: no era el dardo en vuelo
+        return y1 + pendiente * (x_tablero - x1)
     return None
 
 # ---------- app ----------
@@ -3437,8 +3447,8 @@ class App:
             if not ruta or not os.path.exists(ruta):
                 raise RuntimeError("sin diagnóstico que mandar")
             self._dev_estado = (
-                "Mandando el diagnóstico por WhatsApp Web… "
-                "si sale un QR, escanéalo con tu teléfono.")
+                "Mandando el diagnóstico por tu WhatsApp Web "
+                "(uso tu sesión ya iniciada).")
             self._dev_reflejar()
             resultado, detalle = \
                 _whatsapp.enviar_diagnostico_whatsapp(
@@ -3462,9 +3472,10 @@ class App:
                 self._dev_solo_minar()
             elif resultado == "qr":
                 self._dev_estado = (
-                    "Escanea el QR de WhatsApp Web en la "
-                    "ventana que se abrió. Sigo minando y "
-                    "reintento en unos minutos.")
+                    "No pude usar tu sesión ya iniciada: "
+                    "escanea el QR de la ventana que se abrió "
+                    "una vez. Sigo minando y reintento en "
+                    "unos minutos.")
                 self._dev_proximo_intento = time.time() + 300
             elif resultado == "chat_no_encontrado":
                 self._dev_estado = (
@@ -7175,7 +7186,7 @@ try {
         # El disparo sale pasado el objetivo (brazo subiendo +
         # latencia): conservar ese desfase o queda error sistemático.
         despues = despues + (antes - control)
-        despues = max(-28.0, min(0.0, despues))
+        despues = max(-28.0, min(-16.0, despues))  # en partida el brazo no pasa de ~-17°
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
         self._objetivo_sesion["darts"] = round(despues, 2)
@@ -7342,6 +7353,14 @@ try {
         mano = det.get("mano") or [0, 0]
         dist = max((x_tab or 0) - mano[0], 1.0)
         y_cruce = y_en_tablero(obs, x_tab) if x_tab else None
+        if (y_cruce is not None and y_rojo is not None
+                and abs(y_cruce - y_rojo) > 450):
+            # Cruce imposible (fuera de la pantalla): observación
+            # contaminada, no se aprende de ella (diag-4fd8).
+            log("CRUCE_DARDOS_RECHAZADO", y_cruce=round(y_cruce, 1),
+                y_rojo=y_rojo, observaciones=obs,
+                nota="error imposible: no ajusto el objetivo")
+            y_cruce = None
         if y_cruce is None or y_rojo is None:
             if inicio:
                 self._inicio_sin_disparo = \
@@ -7623,6 +7642,17 @@ try {
                     modo_visto, det = self._clasificar(half, full)
                     if modo_visto and not self._actividad_permitida(
                             modo_visto) and not det.get("game_over"):
+                        if self._hacer().get("minar") and not self.test_mode.get():
+                            # Juego ya iniciado dentro de un minijuego
+                            # no marcado y Minar marcado: salir con
+                            # EXIT y minar, sin esperar a Jose.
+                            if time.time() - getattr(self, "_salir_no_marcado_t", 0) > 5:
+                                self._salir_no_marcado_t = time.time()
+                                log("SALIR_MINIJUEGO_NO_MARCADO",
+                                    actividad=modo_visto,
+                                    nota="clic en EXIT y sigo a minar")
+                                self._click([full[0] * 0.965, full[1] * 0.95])
+                            time.sleep(0.5); continue
                         self._set_status(
                             f"Veo {NOMBRES_ACTIVIDAD.get(modo_visto, modo_visto)} "
                             "pero no está marcado. Sal del minijuego "
@@ -7689,10 +7719,27 @@ try {
                     # la entrada, aunque un banner de la otra actividad
                     # siga visible arriba (diag-0218).
                     dialogo = detect_dialogo_si_no(frame)
-                    if dialogo and self._actividad_permitida(
-                            self.actividad) and self._atender_dialogo(
-                                frame, dialogo):
-                        time.sleep(0.2); continue
+                    if dialogo:
+                        # Juego ya iniciado con el diálogo en pantalla
+                        # (F8 o reinicio tras actualización): el diálogo
+                        # sí/no es de canastas, no hace falta haber
+                        # presionado el balón en esta corrida.
+                        if self.actividad is None:
+                            self.actividad = "hoops"
+                        if self._actividad_permitida("hoops"):
+                            self.actividad = "hoops"
+                            if self._atender_dialogo(frame, dialogo):
+                                time.sleep(0.2); continue
+                        elif self._hacer().get("minar"):
+                            # Canastas no marcado y quiero minar: salir
+                            # del diálogo con la opción roja si se ve.
+                            rojo = dialogo.get("rojo") or []
+                            if len(rojo) == 4 and not self.test_mode.get():
+                                log("DIALOGO_SALIR_NO_MARCADO",
+                                    nota="canastas no marcado: clic en la "
+                                         "opción roja y sigo a minar")
+                                self._click((rojo[0] + rojo[2] / 2, rojo[1] + rojo[3] / 2))
+                                time.sleep(0.5); continue
                     banner = self._detectar_banner(frame)
                     if banner:
                         segundos, act_banner = banner
@@ -7702,6 +7749,21 @@ try {
                         # de actividad no confirma la nueva: se ignora
                         # y se sigue al intento real de la nueva.
                         modo_cd = self._banner_confirma(act_banner, segundos)
+                        if not modo_cd and act_banner and segundos:
+                            # Banner que NOMBRA la actividad (título
+                            # Darts/Basketball) ya visible al arrancar
+                            # con el juego iniciado: su cooldown es de
+                            # esa actividad, se registra y se muestra
+                            # sin tener que presionarla para saberlo.
+                            self._cd_visto_en_banner(act_banner, segundos)
+                            if (estado in ("aprendiendo", "buscando_item")
+                                    and self._actividad_disponible() is None):
+                                self._entrar_cooldown(
+                                    act_banner, segundos,
+                                    "banner visible al arrancar",
+                                    confirmado=True,
+                                    tiempo_confirmado=True)
+                                continue
                         if modo_cd:
                             self._registrar_banner_cooldown(modo_cd, segundos)
                             continue
@@ -8130,7 +8192,7 @@ try {
             return
         self._sin_clic_avisos += 1
         if mode == "darts" and not self._inicio_dardos:
-            self._tol_extra_dardos = min(3.0, self._tol_extra_dardos * 1.5)
+            self._tol_extra_dardos = min(6.0, self._tol_extra_dardos * 1.5)
         log("SIN_CLIC_JUGANDO", actividad=mode, aviso=self._sin_clic_avisos,
             segundos=round(now - self._sin_clic_desde, 1),
             inicio_dardos=self._inicio_dardos,
@@ -8264,11 +8326,33 @@ try {
                     objetivo_efectivo=round(objetivo_ef, 2),
                     nota="el brazo no llega al objetivo: disparo cerca "
                          "de su punto más alto y aprendo del vuelo")
+        max_reciente = max(v for _, v in self._angulos_recientes)
+        if (objetivo > max_reciente + 0.5
+                and ahora_ang - self._angulo_fase_desde > 2.8
+                and len(self._angulos_recientes) >= 15):
+            # diag-4fd8: objetivo -14.56° con el brazo llegando
+            # solo a ~-17.6° en partida: esperaba para siempre.
+            # Disparar cerca del punto más bajo alcanzado y aprender.
+            objetivo_ef = max_reciente - 0.3
+            if getattr(self, "_objetivo_ef_prev", None) != round(objetivo_ef, 1):
+                self._objetivo_ef_prev = round(objetivo_ef, 1)
+                log("OBJETIVO_ANGULO_NO_ALCANZABLE", objetivo=objetivo,
+                    angulo_max_obs=round(max_reciente, 2), fase=fase,
+                    objetivo_efectivo=round(objetivo_ef, 2),
+                    nota="el brazo no baja hasta el objetivo: disparo "
+                         "cerca de su punto más bajo y aprendo")
         prev_pred = getattr(self, "_prev_pred_deg_dardos", None)
         self._prev_pred_deg_dardos = pred_deg
         fire = (prev_pred is not None
                 and prev_pred > objetivo_ef + 0.5
                 and objetivo_ef - 3.5 <= pred_deg <= objetivo_ef + 0.5)
+        if (not fire and getattr(self, "_sin_clic_desde", 0)
+                and ahora_ang - self._sin_clic_desde > 6.0
+                and abs(pred_deg - objetivo_ef) <= 3.0
+                and math.degrees(omega) < 25.0):
+            # Recuperación: 6 s sin clicar, la ventana se ensancha
+            # antes que quedarse parado esperando el cruce exacto.
+            fire = True
         if not fire and math.degrees(omega) < -8.0:
             # Ya está en la ventana del objetivo subiendo: no
             # esperar otra oscilación completa por un cruce que

@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-1",
- "fecha": "2026-12-17 10:58",
- "notas": "Modo desarrollo: manda el diagnóstico por WhatsApp Web, pasa a solo minar y se actualiza solo desde GitHub.",
+ "version": "2026.12.17-2",
+ "fecha": "2026-12-17 11:02",
+ "notas": "Dardos ya no se queda parado (objetivo inalcanzable corregido), corre con el juego ya iniciado en cualquier punto, y WhatsApp Web usa la sesión ya iniciada de Jose.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "e2c8804a2ddde5b4dec9521216c550b4d881e4d908f552681d929e7439929554"
+   "sha256": "8c79138c1a936d7c8d7fb581f39fe9557e1a887e2a2c5b0c46a4d333dd9d3016"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "96ce50bd322ff523e2e9402fe13266b71e4be8e641de34f6c4b773d60be6d54c"
+   "sha256": "e0ac9acf8fc9df7c2d56d3818a712569f2e081a8f63890537be135a67d5ee36c"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -31,7 +31,7 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "bf6dc18b3050ea797d0f705dbb1c72b0ff76ff93784b2313b4908d5702fb6a08"
+   "sha256": "e0104ef6be13aa93c39ae1d2d65cd9af90e5e091ff29665e1e080d0ed537c96b"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
