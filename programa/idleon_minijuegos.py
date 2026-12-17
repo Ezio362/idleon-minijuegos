@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-12"
+PROGRAMA_VERSION = "2026.12.17-13"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1101,32 +1101,63 @@ def detect_texto_inicio(frame, origin=(0, 0), esc=1.0, full=None):
 
 
 def detect_game_over(frame, origin=(0, 0), esc=1.0, full=None):
-    """Texto blanco «Game over! / Exit to claim your points...» centro-
-    arriba de canastas (captura real diag-0236 960x573: ~1167 px
-    blancos y 54 componentes en x 25-72%, y 8-23%; en partida viva
-    esa zona da ~24 px y el texto de inicio «Make a shot...» ~450).
-    Sin esto la pantalla de fin se clasifica canastas y el programa
-    sigue clicando una partida terminada (60 clics, Score 1)."""
+    """«Game over! / Exit to claim your points... come back soon!»:
+    DOS filas de texto blanco centradas, pegadas (centros a ~0.035H).
+    Canastas (diag-0236): filas y 43-53 y 63-74 de 573. Dardos
+    (diag-769d, Score 5): filas y 104-114 y 128-139, mas abajo por
+    el HUD; la zona vieja (y 8-23%, umbral 800 px) cortaba la
+    segunda fila de dardos (762 px) y nunca lo detectaba: la
+    pantalla estatica se rechazaba como falso positivo y el flujo
+    alternaba buscando_item <-> aprendiendo hasta el loop.
+    Las pantallas iniciales tienen UNA fila («Hit the board...» /
+    «Make a shot...»): en dardos la otra fila blanca es el HUD
+    (Wind), a 0.073H de distancia, no cuenta como par. Exigir el
+    par de filas pegadas distingue fin de inicio en ambas."""
     h, w = frame.shape[:2]
     W, H = full or (int(w / esc), int(h / esc))
     ox, oy = origin
     x0 = max(0, int((W * 0.25 - ox) * esc)); x1 = min(w, int((W * 0.72 - ox) * esc))
-    y0 = max(0, int((H * 0.08 - oy) * esc)); y1 = min(h, int((H * 0.23 - oy) * esc))
+    y0 = max(0, int((H * 0.05 - oy) * esc)); y1 = min(h, int((H * 0.27 - oy) * esc))
     if x1 - x0 < 40 or y1 - y0 < 10:
         return None
     zona = frame[y0:y1, x0:x1]
     hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
-    # A media escala el antialias baja el brillo: V>=200 y umbral
-    # menor (captura real: game over ~696 px norm, inicio ~300,
-    # partida viva ~36).
     blanco = cv2.inRange(hsv, np.array([0, 0, 200]), np.array([180, 45, 255]))
     escala_area = (960.0 * 573.0) / max(float(W * H), 1.0)
-    px = float((blanco > 0).sum()) / max(esc ** 2, 1e-6) * escala_area
-    comps = [c for c in _components(blanco) if c["area"] >= 2]
-    if px >= (550 if esc < 1.0 else 800) and len(comps) >= 25:
-        return {"px_blancos_norm": round(px), "componentes": len(comps)}
+    norm = escala_area / max(esc ** 2, 1e-6)
+    # filas de texto: corridas de renglones con blanco, uniendo
+    # huecos de 1-2 renglones (descendentes/puntos)
+    por_renglon = (blanco > 0).sum(axis=1)
+    minimo = max(2.0, 5.0 * esc)
+    filas = []
+    y = 0
+    while y < len(por_renglon):
+        if por_renglon[y] < minimo:
+            y += 1
+            continue
+        ini_f = y
+        hueco = 0
+        while y < len(por_renglon) and hueco <= max(1, int(3 * esc)):
+            hueco = hueco + 1 if por_renglon[y] < minimo else 0
+            y += 1
+        fin_f = y - hueco
+        sub = blanco[ini_f:fin_f]
+        px = float((sub > 0).sum()) * norm
+        alto = (fin_f - ini_f) / max(esc, 1e-6) / H
+        cols = np.where((sub > 0).any(axis=0))[0]
+        if len(cols) and px >= 170 and 0.008 <= alto <= 0.05:
+            cx = (x0 + (cols[0] + cols[-1]) / 2.0) / max(esc, 1e-6) / W
+            ancho = (cols[-1] - cols[0]) / max(esc, 1e-6) / W
+            if 0.36 <= cx <= 0.64 and ancho <= 0.40:
+                filas.append({
+                    "cy": round((oy + (y0 + (ini_f + fin_f) / 2.0)
+                                 / max(esc, 1e-6)) / H, 3),
+                    "px": round(px), "cx": round(cx, 3)})
+    for a, b in zip(filas, filas[1:]):
+        if 0.022 <= b["cy"] - a["cy"] <= 0.055:
+            return {"px_blancos_norm": a["px"] + b["px"],
+                    "componentes": len(filas), "filas": [a, b]}
     return None
-
 
 def detect_dialogo_si_no(frame):
     """Diálogo «Wanna shoot some hoops?» (foto real de Jose 2026-12-17
@@ -4921,7 +4952,7 @@ class App:
             return None, {}
 
     def _salir_partida_terminada(self, frame, modo, det, origen):
-        """Pantalla «Game over» (canastas): la partida terminó, no se
+        """Pantalla «Game over» (canastas y dardos): la partida terminó, no se
         retoma ni se sigue clicando. Clic en EXIT (rojo abajo a la
         derecha, verificado en la captura) para reclamar puntos y
         volver al flujo inventario/cooldown. Bloqueo breve para no
@@ -4933,6 +4964,14 @@ class App:
         reg = self.intentos.setdefault(
             modo, {"clics": 0, "aciertos": 0, "fallos": 0})
         reg["fallos"] = 0
+        # Resultado registrado: partida terminada; su cooldown aun
+        # no se leyo (sale el banner al reintentar entrar). Mientras
+        # tanto la otra actividad marcada va primero y, si ambas
+        # estan asi/en cooldown, se mina segun checkboxes.
+        term = getattr(self, "_terminada_sin_cd", None)
+        if term is None:
+            term = self._terminada_sin_cd = {}
+        term[modo] = time.time()
         self._game_over_bloqueo_hasta = time.time() + 15
         log("PARTIDA_TERMINADA", actividad=modo, origen=origen,
             game_over=det.get("game_over"), intentos=reg,
@@ -4972,7 +5011,12 @@ class App:
             # clicqué EXIT y sigue ahí, esperar el bloqueo sin ciclar.
             if time.time() < getattr(self, "_game_over_bloqueo_hasta", 0) \
                     and origen != "jugando":
-                return False
+                # EXIT ya clicado y la pantalla sigue: esperar el
+                # bloqueo aqui, nunca caer a buscar ITEMS dentro
+                # del minijuego (loop diag-769d).
+                self._set_status("Partida terminada: espero a que "
+                                 "salga con EXIT y sigo solo.")
+                return True
             return self._salir_partida_terminada(frame, modo, det, origen)
         if (origen == "esperando"
                 and time.time() < getattr(self, "_espera_hasta", 0)):
@@ -5017,8 +5061,6 @@ class App:
         self._persistir()
         self._marcar_avance(f"minijuego visible, retomo partida ({modo})",
                             forzar=True)
-        if det.get("game_over"):
-            return "game_over"
         if modo == "darts" and det.get("texto_inicio"):
             self._preparar_inicio_dardos(det, origen)
         else:
@@ -5120,6 +5162,7 @@ class App:
                                           tiempo_confirmado, razon)
             return
         self.cooldown_hasta[modo] = hasta
+        getattr(self, "_terminada_sin_cd", {}).pop(modo, None)
         self._cd_estado[modo] = {
             "tipo": "cooldown", "hasta": hasta,
             "confirmado": bool(tiempo_confirmado)}
@@ -7360,14 +7403,19 @@ try {
             # lo decide _aprender observando si el brazo se mueve.
             arm = self._detectar_brazo(frame_half, full)
             texto = detect_texto_inicio(frame_half, (0, 0), 0.5, full)
+            go = detect_game_over(frame_half, (0, 0), 0.5, full)
             return "darts", {"red": tablero["red"], "arm": arm,
                              "tablero": tablero, "texto_inicio": texto,
-                             "pantalla_inicial_probable": texto is not None}
+                             "game_over": go,
+                             "pantalla_inicial_probable":
+                                 texto is not None and not go}
         if red is not None and red["cx"] >= W * 0.70 \
                 and H * 0.15 <= red["cy"] <= H * 0.85 and red["h"] >= H * 0.03:
             arm = self._detectar_brazo(frame_half, full)
             if arm is not None:
-                return "darts", {"red": red, "arm": arm}
+                return "darts", {"red": red, "arm": arm,
+                                 "game_over": detect_game_over(
+                                     frame_half, (0, 0), 0.5, full)}
             return None, {"platform": plat, "rim": rim, "red": red,
                           "rechazo_geometria": "darts_sin_brazo"}
         return None, {"platform": plat, "rim": rim, "red": red}
@@ -7469,6 +7517,11 @@ try {
         plataforma de canastas oscila en vertical y el brazo de dardos
         cambia de ángulo. Estático varios segundos = falso positivo
         rechazado (devuelve "rechazado") y se pasa al inventario."""
+        if det.get("game_over"):
+            # Partida terminada (dardos diag-769d / canastas): no es
+            # falso positivo estatico ni pantalla inicial (el texto
+            # de inicio tambien dispara con las dos filas del fin).
+            return "game_over"
         if modo == "darts" and det.get("texto_inicio"):
             # El brazo oscila también en pantalla inicial: eso NO es
             # partida empezada. Mientras el texto esté, no se aprende
@@ -7569,6 +7622,12 @@ try {
                              "hoops" if preferida == "darts" else "darts")
                  if m in permitidas]
         def rango(modo):
+            if getattr(self, "_terminada_sin_cd", {}).get(modo):
+                # Recien terminada: su cooldown existe pero no se
+                # leyo. La otra marcada libre va primero; si es la
+                # unica opcion se intenta igual para leer el banner
+                # (o minar si la otra tambien esta en cooldown).
+                return 2
             if not self._cd_bloquea(modo, ahora):
                 # libre del todo antes que con cooldown sin confirmar
                 return 0 if self.cooldown_hasta.get(modo, 0) <= ahora else 1
@@ -8471,6 +8530,11 @@ try {
                         if self._prioridad_minijuego_visible(
                                 frame, "buscando_item"):
                             continue
+                    if estado == "aviso" and modo_visto and \
+                            det.get("game_over"):
+                        self._salir_partida_terminada(
+                            frame, modo_visto, det, "aviso")
+                        time.sleep(0.3); continue
                     if estado == "aviso" and modo_visto:
                         # No siempre sale diálogo: puede entrar directo
                         # a la pantalla inicial del minijuego (dardos
@@ -8752,10 +8816,13 @@ try {
                     img = np.array(sct.grab(reg))[:, :, :3][:, :, ::-1]
                     self._last_full = np.ascontiguousarray(img)
                     frame = cv2.resize(self._last_full, (full[0] // 2, full[1] // 2))
-                    if mode == "hoops" and chequeo_texto:
+                    if chequeo_texto:
                         self._ultimo_chequeo_texto = t_frame
                         go = detect_game_over(frame, (0, 0), 0.5, full)
                         if go:
+                            # diag-769d: en dardos nadie revisaba el
+                            # fin en partida; siguio "jugando" una
+                            # pantalla muerta 45 s y luego ciclo.
                             self._salir_partida_terminada(
                                 self._last_full, mode,
                                 {"game_over": go}, "jugando")

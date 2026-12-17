@@ -262,3 +262,5 @@ cierras la ventana, no manda nada: eso no es un error. Al
 arrancar, tras actualizar y tras mandar el archivo, trae la
 ventana de IdleOn al frente y verifica que quedó enfocada; si
 no puede, lo dice en la Salida y manda el diagnóstico.
+
+Si una partida termina («Game over!» en dardos o canastas), el programa sale solo con EXIT para reclamar los puntos, sigue con la otra actividad marcada o mina mientras pasa el cooldown, sin quedarse parado en esa pantalla.

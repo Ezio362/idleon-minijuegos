@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-12",
- "fecha": "2026-12-17 11:49",
- "notas": "Usa la ventana de Chrome/WhatsApp Web ya abierta por pantalla (OCR, chat exacto, pegar adjunto o boton adjuntar, verificar envio), sin pedir cerrar Chrome.",
+ "version": "2026.12.17-13",
+ "fecha": "2026-12-17 04:52",
+ "notas": "Game over de dardos detectado (dos filas de texto): sale con EXIT, registra la partida terminada y sigue con la otra actividad o mineria segun checkboxes, sin buscar ITEMS dentro del minijuego ni loop.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "82cbe2f9297f993548e155c887e45a649b228c548b09ef9b6e1645bced300c4e"
+   "sha256": "b24874168ace9ca7e056359fafd719bef0c95896a92cf76c2058d6612adf3d53"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "a4f0471a1fbf72661010696246d8e375705be0916dc58f017d97627df0bda4f3"
+   "sha256": "38032ac90ce16ccae9b66eb065615e0042f83be3cef7031c862d133c497f55bb"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
