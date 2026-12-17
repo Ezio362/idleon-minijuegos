@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-16",
- "fecha": "2026-12-17 12:13",
- "notas": "Capturas de fallo bien sacadas: ventana completa a resolucion real con banda motivo/hora/estado en loop/atasco/parada, tiro fallado (antes/clic/resultado), cooldown ilegible, IdleOn no al frente y fallo de envio WhatsApp (lista difuminada, chat destino visible); nunca se descartan por parecerse; captura de envio a 1600 con motivo.",
+ "version": "2026.12.17-17",
+ "fecha": "2026-12-17 12:17",
+ "notas": "diag-0b30: KeyError det_arm tumbaba el bucle en dardos (contador det_dardo); tras enviar o fallar el envio vuelve IdleOn al frente y sigue solo minando (salvo QR); ventana media pantalla izquierda alto completo sin barra de tareas; verificacion WhatsApp robusta (fragmentos cortos, previa cerrada confirma, reintentos de enviar); lista de chats difuminada tambien en captura de pantalla completa de parada.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "2b14de99e85bb31cccccb0c11b80a361891a64fb250d96d210c03755de5dcbb1"
+   "sha256": "100455c30359ec93d8b61093f04d22cbc1b1e96d26d608cbb7ebe1562bcc6ce6"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -216,7 +216,7 @@
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "9a71b21fe4252efeb92e3b8f47eca52ba7d51704a1f2c27ce17b49afe940b990"
+   "sha256": "92200dec621619ddb8ed33377d1eec2956060cebb6f337b910a6af5f902927c3"
   }
  ]
 }

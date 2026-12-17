@@ -345,11 +345,20 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
         pantalla.dormir(0.3)
     registro("paso_enter", os.path.basename(ruta))
     pantalla.tecla(hwnd, "enter")
-    # Verificar: el mensaje o el nombre del archivo, en el chat.
-    fragmentos = [mensaje, "diagnostico idleon",
-                  os.path.splitext(os.path.basename(ruta))[0]]
+    # Verificar que salio en el chat. Foto de Jose 05:15: adjunto
+    # bien pero la verificacion fallo y se contaba como no
+    # mandado (y el reintento duplicaria el zip). Fragmentos
+    # cortos (el OCR parte el caption en lineas) y, si la vista
+    # previa se cerro y volvio la caja de mensaje, eso tambien
+    # confirma: sin Esc de por medio, la previa solo se cierra
+    # enviando.
+    fragmentos = ["diagnostico idleon", "diagnostico natalia",
+                  "captura de pantalla de mi pc",
+                  os.path.splitext(os.path.basename(ruta))[0],
+                  "diagnostico"]
     limite = time.time() + 30
-    clic_enviar_hecho = False
+    intentos_enviar = 0
+    previa_cerrada = 0
     while time.time() < limite:
         pantalla.dormir(1.6)
         vista = pantalla.vista(hwnd)
@@ -357,17 +366,30 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
             if frag and vista.contiene(frag):
                 registro("paso_verificado", frag)
                 return True, frag
-        # Si la vista previa sigue abierta, Enter no envió:
-        # clic en el botón enviar (abajo a la derecha).
-        if not clic_enviar_hecho and (vista.caption() or
-                                      vista.contiene(
-                                          fragmentos[-1],
-                                          solo_derecha=False)):
-            clic_enviar_hecho = True
+        if vista.caption() is None and vista.caja_mensaje:
+            previa_cerrada += 1
+            if previa_cerrada >= 2:
+                registro("paso_verificado_previa_cerrada",
+                         "vista previa cerrada y caja de mensaje "
+                         "de vuelta tras Enter")
+                return True, "vista previa cerrada tras enviar"
+        else:
+            previa_cerrada = 0
+        # Si la vista previa sigue abierta, Enter no envio:
+        # reintentar Enter y el boton enviar (abajo a la derecha)
+        # en varias posiciones, no una sola.
+        if vista.caption() and intentos_enviar < 4:
+            intentos_enviar += 1
             registro("paso_boton_enviar",
-                     "la vista previa seguía abierta tras Enter")
-            pantalla.clic(hwnd, vista.ancho * 0.96,
-                          vista.alto * 0.94)
+                     "la vista previa seguia abierta tras Enter, "
+                     "intento %d" % intentos_enviar)
+            if intentos_enviar % 2:
+                pantalla.tecla(hwnd, "enter")
+            else:
+                fx, fy = ((0.96, 0.94), (0.95, 0.92),
+                          (0.97, 0.95))[intentos_enviar // 2 - 1]
+                pantalla.clic(hwnd, vista.ancho * fx,
+                              vista.alto * fy)
             pantalla.dormir(1.0)
     return False, ("paso verificación: adjunté %s pero no "
                    "confirmé que saliera en el chat"

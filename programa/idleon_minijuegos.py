@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-16"
+PROGRAMA_VERSION = "2026.12.17-17"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -614,6 +614,50 @@ def _fuente_captura(ancho, grande=False):
     return ImageFont.load_default()
 
 
+def _difuminar_lista_whatsapp(img, rects=None):
+    """diag-0b30: la captura de pantalla completa de una parada
+    mostraba la lista de chats de WhatsApp sin difuminar (nombres
+    y numeros). Si hay ventana de WhatsApp, difumina solo su
+    lista (izquierda, bajo la barra superior); el resto de la
+    pantalla (juego, programa, chat destino) se lee igual."""
+    try:
+        if rects is None:
+            rects = []
+            if os.name == "nt":
+                import ctypes
+                from ctypes import wintypes
+                user32 = ctypes.windll.user32
+                def _cb(hwnd, _):
+                    if user32.IsWindowVisible(hwnd):
+                        buf = ctypes.create_unicode_buffer(256)
+                        user32.GetWindowTextW(hwnd, buf, 256)
+                        if "whatsapp" in buf.value.lower():
+                            r = wintypes.RECT()
+                            if user32.GetWindowRect(hwnd, ctypes.byref(r)):
+                                rects.append((r.left, r.top, r.right, r.bottom))
+                    return True
+                tipo_cb = ctypes.WINFUNCTYPE(
+                    ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+                user32.EnumWindows(tipo_cb(_cb), 0)
+        if not rects:
+            return img
+        import cv2 as _cv2
+        out = img.copy()
+        alto, ancho = out.shape[:2]
+        for (x0, y0, x1, y1) in rects:
+            lx1 = int(x0 + (x1 - x0) * 0.34)
+            ly0 = int(y0 + min(90, (y1 - y0) * 0.12))
+            ax0, ay0 = max(0, x0), max(0, ly0)
+            ax1, ay1 = min(ancho, lx1), min(alto, y1)
+            if ax1 - ax0 > 40 and ay1 - ay0 > 40:
+                zona = out[ay0:ay1, ax0:ax1]
+                out[ay0:ay1, ax0:ax1] = _cv2.GaussianBlur(
+                    zona, (0, 0), 18)
+        return out
+    except Exception:
+        return img
+
+
 def _banda_captura(imagen, titulo, detalle=""):
     """Banda legible arriba de la captura: motivo + hora/estado.
     No tapa la ventana: se agrega alto, no se pinta encima."""
@@ -892,6 +936,32 @@ def _tamano_ventana(req_w, req_h, pantalla_w, pantalla_h, guardado=None):
         except Exception:
             pass
     return min(w, cap_w), min(h, cap_h)
+
+
+def _area_trabajo(pantalla_w, pantalla_h):
+    """Area util sin barra de tareas (Windows SPI_GETWORKAREA);
+    fuera de Windows, la pantalla completa."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(
+                    0x0030, 0, ctypes.byref(r), 0):
+                return (r.left, r.top, r.right - r.left,
+                        r.bottom - r.top)
+        except Exception:
+            pass
+    return (0, 0, int(pantalla_w), int(pantalla_h))
+
+
+def _geometria_media_pantalla(pantalla_w, pantalla_h):
+    """Jose 2026-12-17 (foto): al iniciar, ventana en la mitad
+    izquierda, alto completo del area de trabajo sin tapar la
+    barra de tareas, todo visible sin scroll. El tamano guardado
+    viejo no la desacomoda."""
+    x, y, w, h = _area_trabajo(pantalla_w, pantalla_h)
+    return (max(320, w // 2), max(320, h), x, y)
 
 
 def load_cfg():
@@ -2835,12 +2905,15 @@ class App:
         req_h = f.winfo_reqheight() + 8
         self._contenido_ventana = f
         self._lienzo_id = ventana_id
-        w, h = _tamano_ventana(
-            req_w, req_h, self.root.winfo_screenwidth(),
-            self.root.winfo_screenheight(),
-            self.cfg.get("ventana"))
+        # Jose (foto): media pantalla izquierda, alto completo
+        # sin barra de tareas, sin scroll; el tamano guardado
+        # viejo no manda al abrir.
+        w, h, gx, gy = _geometria_media_pantalla(
+            self.root.winfo_screenwidth(),
+            self.root.winfo_screenheight())
+        lienzo.itemconfigure(ventana_id, width=max(320, w - 8))
         self.root.minsize(min(420, w), min(340, h))
-        self.root.geometry("%dx%d" % (w, h))
+        self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
         self._ventana_guardada = (w, h)
         self._ventana_guardar_despues = None
         self.root.bind("<Configure>", self._al_cambiar_tamano)
@@ -2881,12 +2954,15 @@ class App:
             if req_h <= h + 4 and req_w <= w + 4:
                 self._ajustar_barra_ventana()
                 return
-            nw, nh = _tamano_ventana(
-                req_w, req_h, self.root.winfo_screenwidth(),
-                self.root.winfo_screenheight(), None)
+            mw, mh, gx, gy = _geometria_media_pantalla(
+                self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight())
+            nw, nh = min(req_w, mw), min(req_h, mh)
+            nw, nh = max(nw, min(w, mw)), max(nh, min(h, mh))
             if (nw, nh) != (w, h):
                 self._ventana_guardada = (nw, nh)
-                self.root.geometry("%dx%d" % (nw, nh))
+                self.root.geometry(
+                    "%dx%d+%d+%d" % (nw, nh, gx, gy))
                 log("VENTANA", nota="creció para mostrar todo",
                     abierta="%dx%d" % (nw, nh),
                     contenido="%dx%d" % (req_w, req_h))
@@ -3339,6 +3415,7 @@ class App:
             with getattr(mss, "MSS", mss.mss)() as sct:
                 mon = sct.monitors[1]
                 img = np.array(sct.grab(mon))[:, :, :3][:, :, ::-1]
+            img = _difuminar_lista_whatsapp(img)
             return self._save_annotated(
                 np.ascontiguousarray(img), "pantalla", tipo,
                 {"motivo_captura": motivo or tipo,
@@ -3921,7 +3998,7 @@ class App:
         dev["chat_whatsapp"] = self.chat_whatsapp.get().strip()
         self._persistir()
 
-    def _dev_solo_minar(self):
+    def _dev_solo_minar(self, arrancar=False):
         """Tras mandar el diagnóstico: solo minar, dardos y
         canastas desactivados (checkboxes reflejándolo). Guarda
         lo que había marcado para restaurarlo tras actualizar."""
@@ -3951,6 +4028,25 @@ class App:
             self._terminar_mineria("IdleOn no llegó al frente")
             self._set_estado(
                 "pausa", "IdleOn no llegó al frente: me detuve")
+            return False
+        # Jose: despues de enviar, volver al juego y seguir solo
+        # minando. Si la parada lo habia detenido, arrancar de
+        # nuevo ya con solo Minar marcado (aplicar va antes en
+        # la cola de la ventana).
+        if arrancar and not self.running:
+            def _arrancar():
+                if not self.running:
+                    self.toggle("tras_envio_solo_minar")
+                    log("DESARROLLO_SOLO_MINAR_ARRANQUE",
+                        hacer=self._hacer(),
+                        nota="IdleOn al frente verificado; sigo "
+                             "solo minando mientras Natalia "
+                             "actualiza")
+            try:
+                self.root.after(0, _arrancar)
+            except Exception:
+                _arrancar()
+        return True
 
     def _dev_autoarrancar(self):
         dev = self._dev_cfg()
@@ -4324,7 +4420,7 @@ class App:
         captura por la MISMA vía WhatsApp (ventana Chrome ya
         abierta), con verificación; el paso del fallo queda en
         Salida. No espera recopilación ni datos nuevos y no
-        cambia checkboxes ni pasa a solo-minar."""
+        pasa a solo-minar con IdleOn al frente (Jose)."""
         if getattr(self, "_dev_enviando", False):
             self._set_status("Ya hay un envío en curso; espera a "
                              "que termine.")
@@ -4362,6 +4458,7 @@ class App:
             return
         self._dev_enviando = True
         self._dev_enviando_desde = time.time()
+        resultado_envio = None
         try:
             # Captura primero: queda dentro del diagnóstico y
             # sale como imagen junto al archivo. Si falla, el
@@ -4399,6 +4496,7 @@ class App:
                         "captura de pantalla de mi PC al mandar "
                         "el diagnóstico IdleOn v"
                         + PROGRAMA_VERSION))
+            resultado_envio = resultado
             # Jose: si no logra mandarlo por WhatsApp, el detalle
             # va agregándose al diagnóstico en cada intento.
             intentos = dev.setdefault("envio_intentos", [])
@@ -4440,9 +4538,6 @@ class App:
                     "Prueba de envío OK: el diagnóstico y la "
                     "captura llegaron al chat «%s»." % nombre_chat)
                 self._dev_fallos = 0
-                if self.running:
-                    self._traer_idleon_al_frente(
-                        "tras la prueba de envío")
             elif resultado == "ok":
                 if parada:
                     self._parada_enviada_id = parada["id"]
@@ -4454,20 +4549,15 @@ class App:
                 self._persistir()
                 self._dev_fallos = 0
                 if parada:
-                    # Parada: ya mandé el motivo; no paso a minar
-                    # (estoy detenido). Traigo IdleOn al frente
-                    # para que Jose lo vea, sin re-disparar envío.
                     self._dev_estado = (
                         "Diagnóstico de la parada mandado por "
-                        "WhatsApp: %s" % parada["detalle"])
-                    self._traer_idleon_al_frente(
-                        "tras mandar el diagnóstico de la parada")
+                        "WhatsApp: %s. Vuelvo al juego y sigo "
+                        "solo minando." % parada["detalle"])
                 else:
                     self._dev_estado = (
                         "Diagnóstico mandado por WhatsApp. Ahora "
                         "solo mino mientras Natalia sube la "
                         "versión nueva.")
-                    self._dev_solo_minar()
             elif prueba:
                 self._dev_estado = (
                     "Prueba de envío FALLÓ (%s): %s — el paso "
@@ -4510,6 +4600,26 @@ class App:
             log("DESARROLLO_ENVIO_FALLO", error=str(e))
         finally:
             self._dev_enviando = False
+            # Jose: despues de enviar el diagnostico (o si el
+            # envio falla) volver a la pantalla del juego y
+            # seguir solo minando, no quedarse en WhatsApp.
+            # Solo el QR se queda al frente porque necesita que
+            # Jose lo escanee. Si IdleOn no llega al frente,
+            # _asegurar_idleon_al_frente deja el error en Salida
+            # y se detiene.
+            if dev.get("activo") and resultado_envio != "qr":
+                parada_guardada = parada if (
+                    parada and resultado_envio != "ok") else None
+                self._dev_solo_minar(arrancar=True)
+                if parada_guardada is not None:
+                    # toggle limpia _parada_info; restaurarla para
+                    # que el ciclo reintente el envio al vencer.
+                    def _restaurar_parada(info=parada_guardada):
+                        self._parada_info = info
+                    try:
+                        self.root.after(50, _restaurar_parada)
+                    except Exception:
+                        _restaurar_parada()
             self._dev_reflejar()
             # Una parada registrada DURANTE este envío (p. ej.
             # IdleOn no llegó al frente tras mandar) no pudo
@@ -9460,9 +9570,17 @@ try {
                 s["frames_" + mode] += 1
                 completo = det.get("razon_no_clic") not in (
                     "sin_rojo", "sin_dardo", "sin_deteccion")
-                for clave in ("red", "arm", "platform", "rim"):
+                # diag-0b30: det trae "arm" (el dardo) pero el
+                # contador se llama det_dardo; s["det_arm"] tronaba
+                # cada frame en dardos y nunca llegaba al clic.
+                # Mapa explicito y conteo seguro: una estadistica
+                # jamas debe tumbar el bucle.
+                for clave, contador in (("red", "det_red"),
+                                        ("arm", "det_dardo"),
+                                        ("platform", "det_platform"),
+                                        ("rim", "det_rim")):
                     if det.get(clave):
-                        s["det_" + clave] += 1
+                        s[contador] = s.get(contador, 0) + 1
                 self._lost_frames = 0 if completo else self._lost_frames + 1
                 now = time.time()
                 if completo:
