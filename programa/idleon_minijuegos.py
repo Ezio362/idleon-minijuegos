@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-14"
+PROGRAMA_VERSION = "2026.12.17-15"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1263,6 +1263,20 @@ def detect_dialogo_si_no(frame):
     for v in verdes:
         for r in rojos:
             if v["cx"] >= r["cx"]:
+                continue
+            # diag-a156: en el mapa de minería el aura/nombre
+            # verde del personaje (x=0,w=128,y=283,h=19) y la
+            # barra de HP roja (x=115,w=429,y=240,h=53) pasaban
+            # como diálogo y clicaba al personaje en loop. El
+            # diálogo real: dos textos en la MISMA fila, alturas
+            # parecidas, sin solaparse y sin tocar el borde.
+            if v["x"] < W * 0.02 or r["w"] > W * 0.30:
+                continue
+            if r["x"] < v["x"] + v["w"] + W * 0.02:
+                continue
+            if abs(v["y"] - r["y"]) > max(6.0, H * 0.02):
+                continue
+            if max(v["h"], r["h"]) > 1.7 * min(v["h"], r["h"]):
                 continue
             if abs(v["cy"] - r["cy"]) > max(18.0, H * 0.045):
                 continue

@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-14",
- "fecha": "2026-12-17 12:04",
- "notas": "Loop para y manda ya sin esperar datos nuevos; objetivo de canastas inalcanzable corregido; angulo del dardo; boton Probar envio a Natalia; ventana completa sin scroll; diagnostico con eventos/tiros/pasos de envio.",
+ "version": "2026.12.17-15",
+ "fecha": "2026-12-17 12:10",
+ "notas": "Envio WhatsApp: portapapeles CF_HDROP con prototipos 64 bits y error exacto; nunca Esc (cerraba el chat antes de adjuntar); falso dialogo hoops en mapa de mineria corregido (diag-a156).",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "db0eb1a14c10536eaa273b82470f100a4f0f6e0ad8f87654570e0e9187789578"
+   "sha256": "5aca19271f3438e6536c8369296942822c0006dcb06d6f792e288ed60ecd15e4"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "d475fa3177333ed563b7af62258af9539baafd194058e0463954be6fb5a306df"
+   "sha256": "b9022d274e3122ec0a71b91fa72cfda38c6045690898952fa7450c4699d5d90c"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -216,7 +216,7 @@
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "ed36d5d9cc8c744cc6bb9dfce132f90e618d558cd8b59c4498977a664617c923"
+   "sha256": "ab15069f524b49562aabcc9c2670489b23fbef923623605e4041ea0f30620120"
   }
  ]
 }

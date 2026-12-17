@@ -265,6 +265,16 @@ no puede, lo dice en la Salida y manda el diagnóstico.
 
 Si una partida termina («Game over!» en dardos o canastas), el programa sale solo con EXIT para reclamar los puntos, sigue con la otra actividad marcada o mina mientras pasa el cooldown, sin quedarse parado en esa pantalla.
 
+VERSIÓN 2026.12.17-15
+- Envío WhatsApp: pegar el archivo ya no falla en silencio
+  (portapapeles de Windows corregido) y nunca se manda Esc,
+  que cerraba tu chat antes de adjuntar. El botón «Probar
+  envío a Natalia» debe mandar diagnóstico + captura; si
+  algo falla, la Salida y el diagnóstico traen el paso y el
+  error exacto de Windows.
+- Canastas: el mapa de minería (aura verde + barra de HP) ya
+  no se confunde con el diálogo «Wanna shoot some hoops?».
+
 VERSIÓN 2026.12.17-14
 - Botón «Probar envío a Natalia»: manda el diagnóstico + captura
   por tu WhatsApp Web ya abierto, sin esperar nada. Si falla, la

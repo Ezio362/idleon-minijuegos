@@ -179,7 +179,12 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     vista = pantalla.vista(hwnd)
     resultado = vista.resultado_chat(nombre_chat)
     if resultado is None:
-        pantalla.tecla(hwnd, "esc")
+        # Nunca Esc: en WhatsApp Web cierra la conversación
+        # (diag-a156: la captura de fallo salió en la pantalla
+        # de bienvenida, sin chat abierto). Se limpia la
+        # búsqueda con Ctrl+A + Backspace.
+        pantalla.tecla(hwnd, "ctrl+a")
+        pantalla.tecla(hwnd, "backspace")
         return ("chat_no_encontrado", nombre_chat), vista
     cx, cy = _centro(resultado)
     pantalla.clic(hwnd, cx, cy)
@@ -202,8 +207,7 @@ def _vista_previa(pantalla, hwnd, ruta, espera_s=6.0):
     limite = time.time() + espera_s
     while True:
         vista = pantalla.vista(hwnd)
-        if vista.caption() or vista.contiene(nombre,
-                                             solo_derecha=False):
+        if vista.caption() or vista.contiene(nombre):
             return vista
         if time.time() >= limite:
             return None
@@ -229,7 +233,12 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
         vista = pantalla.vista(hwnd)
         opcion = _buscar_linea(vista.lineas, opciones)
         if opcion is None:
-            pantalla.tecla(hwnd, "esc")
+            # Sin Esc (cierra el chat): clic en la caja de
+            # mensaje para cerrar cualquier menú y reenfocar.
+            vista2 = pantalla.vista(hwnd)
+            if vista2.caja_mensaje:
+                bx, by = _centro(vista2.caja_mensaje)
+                pantalla.clic(hwnd, bx, by)
             pantalla.dormir(0.4)
             continue
         registro("ventana_menu_adjuntar", opcion["texto"])
@@ -264,7 +273,6 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
                                        espera_s=6.0)
         if previa is not None:
             return previa
-        pantalla.tecla(hwnd, "esc")
         return None
     return None
 
@@ -289,7 +297,10 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                          os.path.basename(ruta))
                 break
         registro("paso_pegar_sin_vista_previa",
-                 "intento %d" % (intento_pegar + 1))
+                 "intento %d%s" % (intento_pegar + 1,
+                     (" error=" + pantalla.ultimo_error_pegar)
+                     if getattr(pantalla, "ultimo_error_pegar",
+                                None) else ""))
         vista = pantalla.vista(hwnd)
         if vista.caja_mensaje:
             cx, cy = _centro(vista.caja_mensaje)
@@ -297,8 +308,16 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
             pantalla.dormir(0.4)
     if previa is None:
         registro("paso_boton_adjuntar", os.path.basename(ruta))
-        pantalla.tecla(hwnd, "esc")
-        pantalla.dormir(0.4)
+        # diag-a156: aquí había un Esc «para limpiar» y en
+        # WhatsApp Web Esc CIERRA la conversación: el botón
+        # adjuntar ya no encontraba caja de mensaje y la
+        # captura de fallo salió sin chat abierto. Reenfocar
+        # la caja con clic, nunca Esc.
+        vista = pantalla.vista(hwnd)
+        if vista.caja_mensaje:
+            cx, cy = _centro(vista.caja_mensaje)
+            pantalla.clic(hwnd, cx, cy)
+            pantalla.dormir(0.4)
         previa = _adjuntar_por_boton(pantalla, hwnd, ruta,
                                      es_imagen, registro)
         if previa is None:
@@ -502,14 +521,73 @@ try {
 """
 
 
+def _declarar_prototipos(user32, kernel32, ctypes):
+    """Prototipos Win32 con handles/punteros de 64 bits.
+
+    diag-a156: pegar_archivo devolvía False en 0.08 s, dos
+    veces, sin llegar a Ctrl+V. Sin argtypes/restype, ctypes
+    trata los retornos como int de 32 bits: el handle de
+    GlobalAlloc/GlobalLock quedaba truncado y SetClipboardData
+    rechazaba el CF_HDROP. Lo mismo truncaba hwnd y handles
+    en el resto de la pantalla. Declarar todo lo que se usa.
+    """
+    from ctypes import wintypes
+    H = wintypes.HANDLE
+    P = ctypes.c_void_p
+    B = wintypes.BOOL
+    U = wintypes.UINT
+    D = wintypes.DWORD
+    def decl(dll, nombre, resto, args):
+        fn = getattr(dll, nombre)
+        fn.restype = resto
+        fn.argtypes = args
+    decl(user32, "OpenClipboard", B, [wintypes.HWND])
+    decl(user32, "CloseClipboard", B, [])
+    decl(user32, "EmptyClipboard", B, [])
+    decl(user32, "SetClipboardData", H, [U, H])
+    decl(user32, "GetClipboardData", H, [U])
+    decl(user32, "IsClipboardFormatAvailable", B, [U])
+    decl(kernel32, "GlobalAlloc", H, [U, ctypes.c_size_t])
+    decl(kernel32, "GlobalLock", P, [H])
+    decl(kernel32, "GlobalUnlock", B, [H])
+    decl(kernel32, "GlobalFree", H, [H])
+    decl(kernel32, "GetLastError", D, [])
+    decl(kernel32, "OpenProcess", H, [D, B, D])
+    decl(kernel32, "CloseHandle", B, [H])
+    decl(user32, "GetWindowThreadProcessId", D,
+         [wintypes.HWND, ctypes.POINTER(D)])
+    decl(user32, "IsWindowVisible", B, [wintypes.HWND])
+    decl(user32, "GetClassNameW", ctypes.c_int,
+         [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int])
+    decl(user32, "GetWindowTextW", ctypes.c_int,
+         [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int])
+    decl(user32, "GetWindowRect", B,
+         [wintypes.HWND, ctypes.POINTER(wintypes.RECT)])
+    decl(user32, "SetCursorPos", B,
+         [ctypes.c_int, ctypes.c_int])
+    decl(user32, "mouse_event", None,
+         [D, D, D, D, ctypes.c_size_t])
+    decl(user32, "keybd_event", None,
+         [wintypes.BYTE, wintypes.BYTE, D, ctypes.c_size_t])
+    decl(user32, "SendInput", U, [U, P, ctypes.c_int])
+    decl(user32, "GetForegroundWindow", wintypes.HWND, [])
+    decl(user32, "SetForegroundWindow", B, [wintypes.HWND])
+    decl(user32, "ShowWindow", B, [wintypes.HWND, ctypes.c_int])
+    decl(user32, "BringWindowToTop", B, [wintypes.HWND])
+    decl(user32, "IsIconic", B, [wintypes.HWND])
+
+
 class PantallaWindows:
     """Ventana de Chrome ya abierta, automatizada por pantalla."""
 
     def __init__(self):
         import ctypes
         self.ctypes = ctypes
-        self.user32 = ctypes.windll.user32
-        self.kernel32 = ctypes.windll.kernel32
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.kernel32 = ctypes.WinDLL("kernel32",
+                                      use_last_error=True)
+        _declarar_prototipos(self.user32, self.kernel32, ctypes)
+        self.ultimo_error_pegar = None
         self._rects = {}
         self._portapapeles_texto = None
         self._portapapeles_guardado = False
@@ -717,6 +795,7 @@ class PantallaWindows:
 
     def tecla(self, hwnd, combo):
         vks = {"ctrl": 0x11, "tab": 0x09, "esc": 0x1B,
+               "backspace": 0x08,
                "enter": 0x0D, "a": 0x41, "v": 0x56}
         partes = combo.lower().split("+")
         for parte in partes:
@@ -810,32 +889,66 @@ class PantallaWindows:
     def pegar_archivo(self, hwnd, ruta):
         """Archivo al portapapeles (CF_HDROP, como copiar en el
         Explorador) y Ctrl+V en el chat: WhatsApp Web abre la
-        vista previa del adjunto."""
+        vista previa del adjunto. Si algo falla, el paso y el
+        código de Windows quedan en ultimo_error_pegar para el
+        diagnóstico (diag-a156: fallaba en silencio)."""
+        self.ultimo_error_pegar = None
         self._guardar_portapapeles()
         try:
             ruta_abs = os.path.abspath(ruta)
+            if not os.path.exists(ruta_abs):
+                self.ultimo_error_pegar = "no existe %s" % ruta_abs
+                return False
             # DROPFILES: pFiles=20, pt, fNC, fWide=1 + ruta UTF-16
             cabecera = (20).to_bytes(4, "little") + b"\x00" * 8 \
                 + (0).to_bytes(4, "little") \
                 + (1).to_bytes(4, "little")
             datos = cabecera + ruta_abs.encode("utf-16-le") \
                 + b"\x00\x00\x00\x00"
-            if not self.user32.OpenClipboard(None):
+            abierto = False
+            for _ in range(10):  # portapapeles ocupado: reintentar
+                if self.user32.OpenClipboard(None):
+                    abierto = True
+                    break
+                time.sleep(0.15)
+            if not abierto:
+                self.ultimo_error_pegar = (
+                    "OpenClipboard error %d"
+                    % self.kernel32.GetLastError())
                 return False
             try:
                 self.user32.EmptyClipboard()
                 handle = self.kernel32.GlobalAlloc(0x0042,
                                                    len(datos))
                 if not handle:
+                    self.ultimo_error_pegar = (
+                        "GlobalAlloc error %d"
+                        % self.kernel32.GetLastError())
                     return False
                 ptr = self.kernel32.GlobalLock(handle)
+                if not ptr:
+                    self.ultimo_error_pegar = (
+                        "GlobalLock error %d"
+                        % self.kernel32.GetLastError())
+                    self.kernel32.GlobalFree(handle)
+                    return False
                 self.ctypes.memmove(ptr, datos, len(datos))
                 self.kernel32.GlobalUnlock(handle)
                 if not self.user32.SetClipboardData(15, handle):
+                    self.ultimo_error_pegar = (
+                        "SetClipboardData(CF_HDROP) error %d"
+                        % self.kernel32.GetLastError())
+                    self.kernel32.GlobalFree(handle)
+                    return False
+                if not self.user32.IsClipboardFormatAvailable(15):
+                    self.ultimo_error_pegar = (
+                        "CF_HDROP no quedó en el portapapeles")
                     return False
             finally:
                 self.user32.CloseClipboard()
             self.tecla(hwnd, "ctrl+v")
             return True
-        except Exception:
+        except Exception as e:
+            self.ultimo_error_pegar = "%s: %s" % (
+                type(e).__name__, e)
             return False
