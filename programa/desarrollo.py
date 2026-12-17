@@ -28,13 +28,38 @@ APRENDIZAJE_MINIMO = 8
 TIEMPO_RECOPILANDO_S = 300.0
 TIEMPO_MINIMO_S = 600.0
 APRENDIZAJE_CON_TIEMPO = 3
+# Jose 2026-12-17: antes de enviar el archivo juntar 3 min de
+# dardos, 3 min de canastas y 3 min de minería. Es condición
+# necesaria del envío normal (la parada por atasco fuera de
+# minijuego sigue mandando ya; atascado dentro, solo EXIT).
+RECOPILACION_POR_ACTIVIDAD_S = 180.0
+ACTIVIDADES_RECOPILACION = ("darts", "hoops", "mineria")
+
+
+def faltan_recopilacion(tiempos_actividad):
+    """{actividad: segundos que faltan} para 3 min cada una."""
+    tiempos = tiempos_actividad or {}
+    return {m: max(0.0, RECOPILACION_POR_ACTIVIDAD_S
+                   - float(tiempos.get(m) or 0))
+            for m in ACTIVIDADES_RECOPILACION}
 
 
 def datos_suficientes(aprendizaje_nuevo, segundos_corriendo,
-                      ctrl_recien_medida=False, atasco=False):
-    """(suficiente, motivo) con evidencia, sin inventar."""
+                      ctrl_recien_medida=False, atasco=False,
+                      tiempos_actividad=None):
+    """(suficiente, motivo) con evidencia, sin inventar.
+
+    Jose 2026-12-17: envío normal solo tras juntar 3 min de
+    dardos + 3 min de canastas + 3 min de minería en esta
+    recopilación. Cumplido eso, se manda (esos 9 min son los
+    datos pedidos); antes, nunca, aunque haya aprendizaje."""
     if atasco:
         return True, "atasco"
+    if tiempos_actividad is not None:
+        faltan = faltan_recopilacion(tiempos_actividad)
+        if any(v > 0 for v in faltan.values()):
+            return False, "recopilando_3min_cada_actividad"
+        return True, "recopilacion_3min_dardos_canastas_mineria"
     if segundos_corriendo < TIEMPO_RECOPILANDO_S:
         return False, "recopilando"
     if ctrl_recien_medida and aprendizaje_nuevo >= 3:

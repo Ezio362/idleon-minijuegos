@@ -468,3 +468,18 @@ lectura; prioridad canastas, dardos, minería)
   sitios distintos no se recogen seguidos, el programa
   sospecha inventario lleno, pausa la recogida 5 minutos
   sin insistir clicando drops y sigue minando con Ctrl.
+
+v2026.12.17-31 (diag-5401f7c6, -29)
+- WhatsApp: nunca clic en «Obtener WhatsApp para Windows»:
+  se cierra con su X o se ignora; buscador solo línea corta
+  exacta, chat exacto verificado antes de mandar.
+- Banner cooldown con bandas negras (mitad de pantalla):
+  se busca en 42% superior derecho por geometría del
+  componente; el banner Darts 437 s ya no se pierde ni
+  reintenta el item en loop. Sin aviso x2 bloquea esa
+  actividad 120 s (otra actividad o minería).
+- Canastas: aro teletransportado sí confirma acierto y
+  aprende; corregidos log() duplicado y KeyError captura.
+- Envío: antes de mandar el archivo junta 3 min dardos,
+  3 min canastas y 3 min minería. Atascado en minijuego:
+  solo EXIT y sigue recopilando.

@@ -37,6 +37,18 @@ def _norm(texto):
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _es_banner_obtener_whatsapp(texto):
+    """diag-5401f7c6 / Jose 2026-12-17: el programa dio clic en
+    «Obtener WhatsApp para Windows». Esa tarjeta del panel
+    izquierdo NUNCA es buscador, chat ni botón válido: se cierra
+    con su X o se ignora, jamás se clica su título/subtítulo."""
+    t = _norm(texto)
+    return ("obtener whatsapp" in t or "descargar whatsapp" in t
+            or "get whatsapp" in t or "download whatsapp" in t
+            or "whatsapp para windows" in t
+            or "whatsapp for windows" in t)
+
+
 def _centro(linea):
     return (linea["x"] + linea["w"] / 2.0,
             linea["y"] + linea["h"] / 2.0)
@@ -48,6 +60,8 @@ def _buscar_linea(lineas, textos, x_max=None, y_min=None,
     buscados = [_norm(t) for t in textos]
     for linea in lineas:
         t = _norm(linea.get("texto"))
+        if _es_banner_obtener_whatsapp(t):
+            continue  # nunca clicar «Obtener WhatsApp...»
         if exacto:
             ok = t in buscados
         else:
@@ -75,9 +89,28 @@ class _Vista:
         # Buscador de chats: «Buscar»/«Search» arriba a la izquierda
         # diag-9c03: el buscador puede decir «Buscar un chat»;
         # exigir exacto hacía no reconocer WhatsApp abierto.
-        self.buscador = _buscar_linea(
-            self.lineas, ["buscar", "search"],
-            x_max=self.ancho * 0.45, y_max=self.alto * 0.30)
+        # Buscador real: línea corta «Buscar»/«Buscar un chat».
+        # Una línea larga con «buscar» puede ser el subtítulo de
+        # la tarjeta «Obtener WhatsApp para Windows» (diag-
+        # 5401f7c6: clic ahí abría la descarga): se excluye toda
+        # línea con whatsapp/windows/obtener/descargar y se
+        # prefiere la coincidencia exacta más corta.
+        _cands = []
+        for _l in self.lineas:
+            _t = _norm(_l.get("texto"))
+            if _es_banner_obtener_whatsapp(_t) or "whatsapp" in _t \
+                    or "windows" in _t:
+                continue
+            if _t not in ("buscar", "buscar un chat", "search",
+                          "search chats", "buscar chats"):
+                continue
+            _cx, _cy = _centro(_l)
+            if _cx <= self.ancho * 0.45 and _cy <= self.alto * 0.30:
+                _cands.append(_l)
+        self.buscador = _cands[0] if _cands else None
+        self.banner_obtener = next(
+            (l for l in self.lineas
+             if _es_banner_obtener_whatsapp(l.get("texto"))), None)
         # Ancho aprox. del panel izquierdo (el buscador lo abarca)
         if self.buscador:
             self.panel_izq = self.buscador["x"] + self.buscador["w"] + 40
@@ -111,6 +144,8 @@ class _Vista:
         objetivo = _norm(nombre)
         for linea in self.lineas:
             texto = _norm(linea.get("texto"))
+            if _es_banner_obtener_whatsapp(texto):
+                continue
             if texto != objetivo:  # EXACTO: "Natalia Perez" no es "Natalia"
                 continue
             cx, cy = _centro(linea)
@@ -292,10 +327,67 @@ def _evidencia(pantalla, hwnd, registro, paso, fase, vista=None):
         return {}
 
 
+def _cerrar_o_ignorar_banner_obtener(pantalla, hwnd, registro,
+                                     vista=None):
+    """Cierra la tarjeta «Obtener WhatsApp para Windows» con su
+    X (esquina superior derecha de la tarjeta, panel izquierdo)
+    o la ignora. NUNCA clica el título/subtítulo. Devuelve la
+    vista resultante. Solo un intento de cierre por llamada."""
+    if vista is None:
+        vista = pantalla.vista(hwnd)
+    banner = getattr(vista, "banner_obtener", None)
+    if not banner:
+        return vista
+    _bx, by = _centro(banner)
+    # X de la tarjeta: borde derecho del panel izquierdo, a la
+    # altura del título. Lejos del texto clicable de descarga.
+    x_cierre = max(vista.panel_izq - 24.0,
+                   vista.ancho * 0.30 - 24.0)
+    x_cierre = max(40.0, min(x_cierre, vista.ancho * 0.45))
+    if x_cierre <= banner["x"] + banner["w"] + 8:
+        registro("paso_banner_obtener_ignorado",
+                 "sin X segura separada del texto; lo ignoro y "
+                 "no clico «Obtener WhatsApp para Windows»")
+        return vista
+    registro("paso_banner_obtener_cerrar",
+             "clic solo en la X de la tarjeta en (%d,%d); nunca "
+             "en su texto" % (x_cierre, by))
+    pantalla.clic(hwnd, x_cierre, by)
+    pantalla.dormir(0.7)
+    vista2 = pantalla.vista(hwnd)
+    if getattr(vista2, "banner_obtener", None):
+        registro("paso_banner_obtener_ignorado",
+                 "sigue visible tras la X; lo ignoro, sigo solo "
+                 "con buscador/chat exactos verificados")
+        return vista2
+    registro("paso_banner_obtener_cerrado", "tarjeta cerrada")
+    return vista2
+
+
+def _clic_fuera_banner(pantalla, hwnd, vista, x, y, registro,
+                       motivo=""):
+    """Clic guardado: si el punto cae sobre el texto de la
+    tarjeta «Obtener WhatsApp para Windows» no se clica."""
+    banner = getattr(vista, "banner_obtener", None) if vista else None
+    if banner:
+        if (banner["x"] - 6 <= x <= banner["x"] + banner["w"] + 6
+                and banner["y"] - 6 <= y
+                <= banner["y"] + banner["h"] + 6):
+            registro("paso_clic_banner_obtener_bloqueado",
+                     "motivo=%s punto=(%d,%d) sobre «Obtener "
+                     "WhatsApp para Windows»: no clico"
+                     % (motivo, x, y))
+            return False
+    pantalla.clic(hwnd, x, y)
+    return True
+
+
 def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     """Deja abierto el chat exacto o devuelve (resultado, detalle)
     de fallo. (None, vista) si quedó abierto y confirmado."""
     vista = pantalla.vista(hwnd)
+    vista = _cerrar_o_ignorar_banner_obtener(
+        pantalla, hwnd, registro, vista=vista)
     _evidencia(pantalla, hwnd, registro, "abrir_chat", "antes",
                vista=vista)
     if vista.es_qr:
@@ -309,8 +401,14 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     if not vista.buscador:
         # Panel único (ventana angosta) con otro chat abierto:
         # flecha de regreso arriba a la izquierda y reintentar.
-        pantalla.clic(hwnd, 34, 118)
-        pantalla.dormir(0.9)
+        if getattr(vista, "banner_obtener", None):
+            registro("paso_sin_buscador_banner_obtener",
+                     "sin buscador y con tarjeta Obtener "
+                     "WhatsApp visible: no clico a ciegas arriba "
+                     "a la izquierda")
+        elif _clic_fuera_banner(pantalla, hwnd, vista, 34, 118,
+                                registro, "regreso_panel"):
+            pantalla.dormir(0.9)
         vista = pantalla.vista(hwnd)
         if vista.chat_confirmado(nombre_chat):
             return None, vista
@@ -318,7 +416,11 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
         return ("fallo", "vi tu WhatsApp abierto pero no el "
                          "buscador de chats; no mandé nada"), vista
     cx, cy = _centro(vista.buscador)
-    pantalla.clic(hwnd, cx, cy)
+    if not _clic_fuera_banner(pantalla, hwnd, vista, cx, cy,
+                              registro, "buscador"):
+        return ("fallo", "el buscador caía sobre la tarjeta "
+                         "«Obtener WhatsApp para Windows»; no "
+                         "clicé ahí ni mandé nada"), vista
     pantalla.dormir(0.4)
     pantalla.tecla(hwnd, "ctrl+a")
     pantalla.escribir(hwnd, nombre_chat)
@@ -334,7 +436,12 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
         pantalla.tecla(hwnd, "backspace")
         return ("chat_no_encontrado", nombre_chat), vista
     cx, cy = _centro(resultado)
-    pantalla.clic(hwnd, cx, cy)
+    if not _clic_fuera_banner(pantalla, hwnd, vista, cx, cy,
+                              registro, "resultado_chat"):
+        return ("fallo", "el resultado del chat caía sobre la "
+                         "tarjeta «Obtener WhatsApp para "
+                         "Windows»; no clicé ahí ni mandé "
+                         "nada"), vista
     pantalla.dormir(1.1)
     for intento in range(4):
         vista = pantalla.vista(hwnd)

@@ -1,22 +1,22 @@
 {
- "version": "2026.12.17-30",
- "fecha": "2026-12-17T18:40:07",
- "notas": "Permiso Jose depuracion remota SOLO LECTURA: si relanza a mano con --remote-debugging-port=9222 en Steam, la sonda lee por CDP globales/claves de minijuego (sin escribir en el juego, sin cerrar/reabrirlo solo); prioridad canastas, dardos, mineria; mineria: mapa cambia, impacto animacion, Ctrl toque, drops no desaparecen, inventario lleno pausa recogida 5 min sin insistir; ventana mitad de pantalla se mantiene; nunca UAC, solo zip + texto version",
+ "version": "2026.12.17-31",
+ "fecha": "2026-12-17T18:45:20",
+ "notas": "diag5401f7c6 (-29): WhatsApp nunca clic en Obtener WhatsApp para Windows (cierra X o ignora, buscador exacto, chat verificado); banner cooldown con bandas negras mitad pantalla detectado y leido 437 darts (plantilla 3b), sin loop de item, sin aviso x2 bloquea 120s; envio solo tras recopilar 3min dardos+3min canastas+3min mineria, atascado en minijuego solo EXIT; canastas aro teletransportado confirma/aprende, log duplicado y KeyError captura corregidos; prioridad canastas>dardos>mineria; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "757053346bd8941764a781d8f61034d068b6b94169de483862ef8f6f1ebb902f"
+   "sha256": "0bb255c5a6a522a78a13636bc3f8fd6476db652d993678c0c740cdde8dec6082"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "072432a9fc75da1e83963f1d5a45cd27c3975af3dbcc1fe4427d9d4f4ed6e0f4"
+   "sha256": "aed72448397e3b1a2bd53559242e3da4eeda594c434fc545ce3c0468a0bf46f9"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "b5a11f1fcae9819bc6fb2ca1ad0f914d03e3d319dd161217ac92d05a5c46a178"
+   "sha256": "88f56b0a81cd99b4682f9a8ccf04fe71c9c7c9ecf7ec77c1b7e66f2e26d58bae"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -36,7 +36,7 @@
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "ca2eb6e65c35fc8904b3c1841a08f4969482722cb2e905b215bc945da6f522ef"
+   "sha256": "7389ec67cccd835a416abf1e293fa1398443cfe82e49cee63f91c1c79351b29e"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -247,6 +247,11 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-3b.png",
+   "destino": "plantillas/digito-banner-3b.png",
+   "sha256": "69c2010aa3b9e787475855752660c41fac7baf6a541be936b3e93f553c38f697"
   }
  ]
 }

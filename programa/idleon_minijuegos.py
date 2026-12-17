@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-30"
+PROGRAMA_VERSION = "2026.12.17-31"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1475,7 +1475,8 @@ def _limpiar_trayectoria(obs, modo):
 # la dirección, no la magnitud, y no entra al modelo ni a
 # la secante del historial.
 _CONFIRMACIONES = {
-    "score", "aro_teletransporte", "segmento", "vidas",
+    "score", "aro_teletransporte", "aro_teletransportado",
+    "segmento", "vidas",
     "trayectoria_completa", "trayectoria_desaparicion",
     "rebote", "caida_fuera", "cruce_fiable", "cola_clavada"}
 _ERRORES_MEDIDOS = {"cruce_aro", "max_x", "cruce_tablero",
@@ -6523,6 +6524,8 @@ class App:
                               (0, 255, 255))
             if mode == "hoops" and det.get("platform"):
                 for clave, color in (("plataforma", (0, 255, 0)), ("aro", (255, 0, 0))):
+                    if not det.get(clave):
+                        continue
                     x, y, w, h = det[clave]
                     cv2.rectangle(img, (x, y), (x + w, y + h), color, 3)
                 texto(f"dif {det['diferencia']:+.0f} obj {det['objetivo']:+.0f} "
@@ -7674,6 +7677,92 @@ class App:
                 log_error("hilo desarrollo")
             time.sleep(30)
 
+    def _acumular_recopilacion(self, ahora=None):
+        """Jose 2026-12-17: juntar 3 min dardos, 3 min canastas
+        y 3 min minería antes de enviar. Acumula el tiempo real
+        en cada actividad (entrar/jugar cuenta para su juego;
+        cooldown minando cuenta minería). Devuelve el dict."""
+        ahora = time.time() if ahora is None else ahora
+        if not hasattr(self, "_recop_tiempos"):
+            self._recop_tiempos = {"darts": 0.0, "hoops": 0.0,
+                                   "mineria": 0.0}
+            self._recop_ultimo_t = ahora
+            return dict(self._recop_tiempos)
+        dt = ahora - getattr(self, "_recop_ultimo_t", ahora)
+        self._recop_ultimo_t = ahora
+        if not getattr(self, "running", False) or dt <= 0:
+            return dict(self._recop_tiempos)
+        dt = min(dt, 35.0)  # huecos de pausa no cuentan
+        if getattr(self, "_dev_enviando", False):
+            return dict(self._recop_tiempos)
+        estado = getattr(self, "estado", None)
+        act = getattr(self, "actividad", None)
+        if estado == "cooldown" or getattr(
+                self, "_mineria_activa", False):
+            # Minando en cooldown; si además hay minijuego en
+            # curso manda el minijuego (abajo se corrige).
+            clave = "mineria"
+            if estado in ("jugando", "aprendiendo", "aviso"):
+                clave = act if act in ("darts", "hoops") else clave
+        elif act in ("darts", "hoops") and estado in (
+                "jugando", "aprendiendo", "aviso",
+                "presion_larga", "buscando_item", "esperando"):
+            clave = act
+        elif self._hacer().get("minar"):
+            clave = "mineria"
+        else:
+            return dict(self._recop_tiempos)
+        self._recop_tiempos[clave] = min(
+            180.0, self._recop_tiempos.get(clave, 0.0) + dt)
+        return dict(self._recop_tiempos)
+
+    def _salir_minijuego_atascado(self, motivo="atasco"):
+        """Jose 2026-12-17: atascado dentro del minijuego, solo
+        dar EXIT (no parar la corrida ni mandar el archivo por
+        eso). True si clicó EXIT y sigue vivo."""
+        act = getattr(self, "actividad", None)
+        if act not in ("darts", "hoops"):
+            return False
+        if getattr(self, "estado", None) not in (
+                "jugando", "aprendiendo", "esperando"):
+            return False
+        frame = getattr(self, "_last_full", None)
+        if frame is None:
+            return False
+        n = getattr(self, "_exit_atasco_seguidos", 0) + 1
+        self._exit_atasco_seguidos = n
+        if n > 3:
+            return False  # EXIT no saca: parada real con datos
+        punto = _punto_exit(frame, n - 1)
+        log("EXIT_ATASCO_MINIJUEGO", actividad=act, intento=n,
+            punto=[round(punto[0]), round(punto[1])],
+            motivo=motivo,
+            nota="atascado en minijuego: solo EXIT y sigo "
+                 "recopilando, no paro ni mando el archivo")
+        if not self._es_prueba():
+            self._click(punto)
+        self._tiro_pendiente = None
+        term = getattr(self, "_terminada_sin_cd", None)
+        if term is None:
+            term = self._terminada_sin_cd = {}
+        term[act] = time.time()
+        self._game_over_bloqueo_hasta = time.time() + 4
+        self._learn = {"modo": None, "buenos": 0, "muestras": []}
+        self._recuperaciones = []
+        self._atasco_desde = None
+        self._loop_hist = []
+        self._loop_detecciones = 0
+        self._ultimo_avance_t = time.time()
+        self._ultimo_avance = "EXIT por atasco en minijuego"
+        self._pausa_progreso_acumulada = 0.0
+        self._pausa_progreso_desde = None
+        self._set_estado("aprendiendo",
+                         "salí con EXIT por atasco en minijuego")
+        self._set_status("Me atasqué en el minijuego: di EXIT "
+                         "y sigo solo recopilando.")
+        return True
+
+
     def _dev_paso(self):
         if self._enviando():
             return  # ni revisar versión ni actualizar enviando
@@ -7747,21 +7836,28 @@ class App:
             pass
         ctrl_nueva = bool(cal.get("elegido")) and \
             dev.get("ctrl_enviada") != cal.get("elegido")
+        tiempos_recop = self._acumular_recopilacion()
         suficiente, motivo = _desarrollo.datos_suficientes(
             aprendizaje_nuevo,
             time.time() - self._dev_corrida_desde,
             ctrl_recien_medida=ctrl_nueva,
-            atasco=atasco)
+            atasco=atasco,
+            tiempos_actividad=tiempos_recop)
         if (suficiente and not self._dev_enviando
                 and time.time() >= self._dev_proximo_intento):
             self._dev_enviar(motivo, cal)
         elif not dev.get("esperando_actualizacion"):
             lleva = int(time.time() - self._dev_corrida_desde)
+            _t = tiempos_recop
             self._dev_estado = (
-                "Modo desarrollo: recopilando datos, llevo %d:%02d "
-                "corriendo (%d datos nuevos). Mando el archivo "
-                "cuando junte suficientes, no recién iniciado."
-                % (lleva // 60, lleva % 60, aprendizaje_nuevo))
+                "Modo desarrollo: recopilando 3 min cada "
+                "actividad antes de enviar — dardos %d:%02d/3:00, "
+                "canastas %d:%02d/3:00, minería %d:%02d/3:00 "
+                "(%d datos nuevos)."
+                % (_t["darts"] // 60, _t["darts"] % 60,
+                   _t["hoops"] // 60, _t["hoops"] % 60,
+                   _t["mineria"] // 60, _t["mineria"] % 60,
+                   aprendizaje_nuevo))
             self._dev_reflejar()
 
     def _captura_para_envio(self, motivo=""):
@@ -7993,6 +8089,10 @@ class App:
                 if parada:
                     self._parada_enviada_id = parada["id"]
                 dev["ultimo_envio_t"] = time.time()
+                self._recop_tiempos = {"darts": 0.0,
+                                       "hoops": 0.0,
+                                       "mineria": 0.0}
+                self._recop_ultimo_t = time.time()
                 dev["aprendizaje_enviado"] = getattr(
                     self, "_aprendizaje_total", 0)
                 if cal.get("elegido"):
@@ -8354,6 +8454,11 @@ class App:
     def _actividad_permitida(self, modo):
         return modo in self._actividades_permitidas()
 
+    def _aviso_bloqueada(self, modo, ahora=None):
+        ahora = time.time() if ahora is None else ahora
+        return (getattr(self, "_aviso_bloqueo_hasta", {})
+                .get(modo, 0) > ahora)
+
     def _debe_minar(self, ahora=None):
         """Minar si está marcado y (no hay minijuegos marcados o
         todos los marcados están en cooldown confirmado). Sin
@@ -8364,7 +8469,9 @@ class App:
         permitidas = self._actividades_permitidas()
         if not permitidas:
             return True
-        return all(self._cd_bloquea(m, ahora) for m in permitidas)
+        return all(self._cd_bloquea(m, ahora)
+                   or self._aviso_bloqueada(m, ahora)
+                   for m in permitidas)
 
     def _texto_hacer(self):
         marcados = [CHECKS_HACER[k] for k, v in self._hacer().items() if v]
@@ -8600,6 +8707,8 @@ class App:
         return False
 
     def _detener_por_loop(self, deteccion, ahora):
+        if self._salir_minijuego_atascado("loop"):
+            return True
         """Termina la corrida (no sigue en loop) y genera el diagnóstico
         con motivo «loop» para Natalia."""
         conteos = {}
@@ -8731,6 +8840,7 @@ class App:
                 nota="mismo tipo ya aprendido en este episodio: "
                      "no reinicia watchdogs ni cuenta dato nuevo")
             return
+        self._exit_atasco_seguidos = 0
         self._aprendizaje_total = getattr(
             self, "_aprendizaje_total", 0) + 1
         self._recuperaciones = []
@@ -8774,6 +8884,9 @@ class App:
                      "nuevo: paro y mando el diagnostico ya, sin "
                      "esperar datos nuevos ni 5 min")
             return False
+        if self.estado == "jugando" and \
+                self._salir_minijuego_atascado(motivo_atasco):
+            return True
         estrategias = []
         if self.estado in ("buscando_item", "aviso", "error",
                            "aprendiendo"):
@@ -8974,6 +9087,8 @@ class App:
 
     def _detener_por_sin_avance(self, ahora, sin_avance,
                                 motivo="sin_avance", detalle=""):
+        if self._salir_minijuego_atascado(motivo):
+            return False
         """Termina la corrida (no reintenta en bucle) y genera el
         diagnóstico con motivo «sin_avance» para Natalia."""
         info = self._info_progreso(ahora)
@@ -9033,6 +9148,7 @@ class App:
                 continue
             if not self.running:
                 continue
+            self._acumular_recopilacion()
             # Primero progreso: si lleva 90 s sin avance real, termina la
             # corrida con diagnóstico en vez de reiniciar en bucle.
             self._diag_periodico_si_toca()
@@ -9756,6 +9872,10 @@ class App:
         futuros = [(m, self.cooldown_hasta[m])
                    for m in self._actividades_permitidas()
                    if self._cd_bloquea(m, ahora)]
+        futuros += [(m, self._aviso_bloqueo_hasta[m])
+                    for m in self._actividades_permitidas()
+                    if self._aviso_bloqueada(m, ahora)
+                    and not self._cd_bloquea(m, ahora)]
         if not futuros:
             self._set_estado("buscando_item", "sin cooldown confirmado vigente")
             return True
@@ -11790,12 +11910,16 @@ try {
             return getattr(self, atributo)
         glifos = {}
         for d in "0123456789":
-            ruta = os.path.join(BASE, "plantillas",
-                                "digito-%s-%s.png" % (tipo, d))
-            img = cv2.imread(ruta, cv2.IMREAD_GRAYSCALE) \
-                if os.path.exists(ruta) else None
-            if img is not None:
-                glifos.setdefault(d, []).append(img)
+            # Plantilla principal + variantes cosechadas de
+            # capturas reales (digito-banner-3b.png: el 3 del
+            # banner 437 de diag-5401f7c6 se confundía con 8).
+            import glob as _glob
+            for ruta in sorted(_glob.glob(os.path.join(
+                    BASE, "plantillas",
+                    "digito-%s-%s*.png" % (tipo, d)))):
+                img = cv2.imread(ruta, cv2.IMREAD_GRAYSCALE)
+                if img is not None:
+                    glifos.setdefault(d, []).append(img)
         aprendidos = (getattr(self, "cfg", {}) or {}).get(
             "digitos_%s_aprendidos" % tipo) or {}
         for d, lista in aprendidos.items():
@@ -12068,13 +12192,21 @@ try {
         """Banner azul arriba a la derecha con 'wait another N seconds'.
         Devuelve (segundos|None, actividad|None) o None si no hay banner."""
         H, W = frame.shape[:2]
-        zona = frame[:int(H * 0.28), int(W * 0.55):]
+        # diag-5401f7c6: ventana a mitad de pantalla con bandas
+        # negras: el banner «Darts / wait another 437 seconds»
+        # quedó a y~268/1040 (26% del alto), no pegado arriba.
+        # La zona vieja (28% y frac_azul>=0.18, y<=7.5%) lo
+        # rechazaba y el programa reintentó el item 7 veces en
+        # loop. Ahora se busca en el 42% superior derecho y manda
+        # la geometría del componente azul (ancho, bajo, relleno),
+        # no la fracción de toda la zona.
+        zona = frame[:int(H * 0.42), int(W * 0.55):]
         hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
         azul = cv2.inRange(hsv, np.array([105, 120, 20]), np.array([125, 255, 110]))
         blanco = cv2.inRange(hsv, np.array([0, 0, 215]), np.array([180, 45, 255]))
         frac_azul = float((azul > 0).mean())
         frac_blanco = float((blanco > 0).mean())
-        if frac_azul < 0.18 or frac_blanco < 0.004:
+        if frac_azul < 0.03 or frac_blanco < 0.003:
             return None
         # Geometría del banner real (captura de Jose, 960x573): rectángulo
         # azul ancho y bajo, completo dentro de la zona. El panel azul
@@ -12092,9 +12224,11 @@ try {
         # más arriba y es más ancho que el panel solo (y=36,
         # w>=234 contra y=45, w=221): se acepta alto fusionado
         # y se segmenta solo su franja superior.
+        _relleno = mayor["area"] / max(1.0, mayor["w"] * mayor["h"])
         if not (mayor["w"] >= zona.shape[1] * 0.35
-                and mayor["y"] <= H * 0.075
-                and mayor["h"] >= H * 0.04):
+                and mayor["y"] <= H * 0.36
+                and H * 0.035 <= mayor["h"] <= H * 0.16
+                and _relleno >= 0.50):
             log("BANNER_RECHAZADO", nota="azul sin geometría de banner "
                 "(¿panel de misiones?)",
                 comp=[mayor["x"], mayor["y"], mayor["w"], mayor["h"]],
@@ -12157,7 +12291,7 @@ try {
         # Crop de cada lectura + evidencia completa al buffer:
         # glifos, candidatos, título/actividad, geometría.
         crop_nombre = self._recop_frame(
-            frame[:int(H * 0.28), int(W * 0.45):],
+            frame[:int(H * 0.42), int(W * 0.45):],
             "cooldown-lectura",
             {"patron": patron, "segundos": segundos,
              "actividad": actividad})
@@ -12636,6 +12770,14 @@ try {
         if fallos[act] < 2 or not otras:
             return None
         fallos[act] = 0
+        # diag-5401f7c6: cambiar self.actividad no bastaba; al
+        # volver a buscando_item, _actividad_disponible elegía
+        # otra vez dardos (canastas recién terminada) y loo peo
+        # 7 presiones. La actividad sin aviso queda bloqueada
+        # 120 s: se prueba la otra o se mina, no se reintenta.
+        if not hasattr(self, "_aviso_bloqueo_hasta"):
+            self._aviso_bloqueo_hasta = {}
+        self._aviso_bloqueo_hasta[act] = time.time() + 120.0
         self.actividad = otras[0]
         self._loop_suprimir_hasta = len(
             getattr(self, "_loop_hist", [])) + 6
@@ -12661,6 +12803,8 @@ try {
             return None
         orden = [m for m in ("hoops", "darts") if m in permitidas]
         def rango(modo):
+            if self._aviso_bloqueada(modo, ahora):
+                return 3  # sin aviso x2: no reintentar (diag-5401)
             if getattr(self, "_terminada_sin_cd", {}).get(modo):
                 # Recien terminada: su cooldown existe pero no se
                 # leyo. La otra marcada libre va primero; si es la
@@ -13952,7 +14096,10 @@ try {
                     float(detalle["error_x"]), detalle, "acierto")
             self._persistir()
             log("RESULTADO_AUTO", actividad=modo, resultado=resultado,
-                intentos=reg, **detalle)
+                intentos=reg,
+                **{k: v for k, v in detalle.items()
+                   if k not in ("resultado", "actividad",
+                                "intentos")})
             self._set_status("🎯 Acerté. Sigo solo.")
             return
         if resultado == "no_observable":
@@ -13988,7 +14135,11 @@ try {
                         "angulo_objetivo_efectivo"))
             log("APRENDIZAJE_AUTO", actividad=modo, resultado=resultado,
                 clave="darts_angulo_objetivo", despues=nuevo,
-                fallos_seguidos=reg["fallos"], **detalle)
+                fallos_seguidos=reg["fallos"],
+                **{k: v for k, v in detalle.items()
+                   if k not in ("resultado", "actividad",
+                                "clave", "despues",
+                                "fallos_seguidos")})
         else:
             error_x = detalle.get("error_x")
             antes = self._objetivo_hoops()
@@ -14022,7 +14173,11 @@ try {
                 clave="hoops_target_dy", antes=round(antes, 1),
                 despues=round(despues, 1),
                 paso=round(despues - antes, 1),
-                fallos_seguidos=reg["fallos"], **detalle)
+                fallos_seguidos=reg["fallos"],
+                **{k: v for k, v in detalle.items()
+                   if k not in ("resultado", "actividad",
+                                "clave", "antes", "despues",
+                                "paso", "fallos_seguidos")})
         self._set_status(f"Fallé ({resultado}); me ajusté solo y sigo.")
         reg["fallos_total"] = reg.get("fallos_total", 0) + 1
         if reg["fallos"] >= 3:
