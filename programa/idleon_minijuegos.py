@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-24"
+PROGRAMA_VERSION = "2026.12.17-25"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -287,6 +287,15 @@ def _solape(a, b):
     ancho = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
     alto = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
     return max(0, ancho) * max(0, alto)
+
+def _solape_interior(a, b, borde=8):
+    """Solape del interior visible (sin el borde invisible de
+    Windows): diag-2475 el resumen decia 4584 px fantasma
+    mientras el log decia 0; el dato bueno es el interior."""
+    if not a or not b:
+        return 0
+    interior = (a[0] + borde, a[1], max(0, a[2] - 2 * borde), a[3])
+    return _solape(interior, b)
 
 def _acomodo_sin_solape(juego, area):
     """Dónde va cada ventana para que NO se tapen (Jose: la del
@@ -1381,6 +1390,11 @@ _SCORE_GLIFOS = {
           "0000011", "1100011", "1100011", "0111110"],
     "4": ["1100110", "1100110", "1100110", "1100110", "1111111",
           "0000110", "0000110", "0000110", "0000110"],
+    # 5 y 6 cosechados de diag-2475 (Score 5/6 se leian 0)
+    "5": ["1111111", "1100000", "1100000", "1111110", "1100011",
+          "0000011", "1100011", "1100011", "0111110"],
+    "6": ["0111110", "1100011", "1100001", "1111110", "1100011",
+          "1100011", "1100011", "1100011", "0111110"],
 }
 
 def _segmentar_score(frame, glifos_extra=None):
@@ -1404,24 +1418,30 @@ def _segmentar_score(frame, glifos_extra=None):
                          np.array([180, 60, 255]))
     comps = [c for c in _components(blanco)
              if c["area"] >= 8 and c["h"] >= 6 and c["w"] <= 14]
-    # fila Score: componente inicial a la izquierda (la S) con
-    # al menos 3 letras pegadas a su derecha a la misma altura
+    # diag-2475: la fila «Score:» iba desplazada +32 px (x~47,
+    # digito x~82) y el lector fijo x<=16/44 nunca la veia: el
+    # Score no se leyo en toda la partida. Fila = 4+ letras
+    # chicas alineadas en la mitad izquierda, donde esten.
     fila = None
     for c in sorted(comps, key=lambda c: (c["y"], c["x"])):
-        if c["x"] > 16 or c["h"] < 8:
+        if c["x"] > 90 or not (6 <= c["h"] <= 7):
             continue
         letras = [d for d in comps
-                  if abs(d["y"] - c["y"]) <= 5
-                  and c["x"] < d["x"] <= 44]
+                  if abs(d["y"] - c["y"]) <= 4
+                  and c["x"] < d["x"] <= c["x"] + 45
+                  and d["h"] <= 7]
         if len(letras) >= 3:
             fila = c
+            fila["_fin_letras"] = max(d["x"] + d["w"]
+                                      for d in letras)
             break
     if fila is None:
         info["motivo"] = "sin_fila_score"
         return None, info
     info["fila_y"] = int(y0 + fila["y"])
     digitos = [c for c in comps
-               if c["x"] >= 45 and c["h"] >= 8
+               if c["x"] >= fila.get("_fin_letras", 45) - 2
+               and c["h"] >= 8
                and abs(c["y"] - fila["y"]) <= 4]
     digitos.sort(key=lambda c: c["x"])
     if not digitos:
@@ -1614,9 +1634,15 @@ def _contar_vidas_dardos(frame):
         hsv, np.array([172, 140, 120]), np.array([180, 255, 255]))
     corazones = [c for c in _components(rojo)
                  if c["area"] >= max(12.0, W * H * 0.00002)
-                 and c["w"] <= W * 0.035 and c["h"] <= H * 0.045
-                 and c["cy"] <= H * 0.13]
-    return len(corazones) if corazones else None
+                 and 8 <= c["w"] <= W * 0.035
+                 and 7 <= c["h"] <= H * 0.045
+                 and c["cy"] <= H * 0.16]
+    if not corazones:
+        return None
+    # fila de corazones = la mas alta; abajo puede entrar el
+    # segmento rojo del tablero (diag-2475/video)
+    cy0 = min(c["cy"] for c in corazones)
+    return len([c for c in corazones if abs(c["cy"] - cy0) <= 8])
 
 def _clasificar_resultado_dardos(segmento, bust_activo,
                                  life_activo, score_antes,
@@ -1651,6 +1677,13 @@ def _clasificar_resultado_dardos(segmento, bust_activo,
                      motivo="segmento +1 Life: no descuenta")
         return "acierto", extra
     if score_subio:
+        return "acierto", extra
+    if segmento in ("azul", "beige", "verde", "rojo"):
+        # diag-2475: pego en el tablero (+1/+2, Score 0->6) y se
+        # conto fallo_arriba descontando vida estimada. Pegar
+        # en un segmento suma puntos y no quita vida; el error_y
+        # igual ensena al modelo a acercarse al rojo.
+        extra["motivo"] = "pego en segmento %s: suma, no descuenta" % segmento
         return "acierto", extra
     if error_y is not None and abs(float(error_y)) <= tol:
         return "acierto", extra
@@ -1787,6 +1820,12 @@ def _darts_modelo_ajustar(hist, objetivo_deg):
     A = [[0.0] * 9 for _ in range(9)]
     b = [0.0] * 9
     filas = [h for h in (hist or []) if isinstance(h, dict)]
+    con_mano = [h for h in filas if h.get("mano_x") is not None]
+    if len(con_mano) >= 4:
+        # diag-2475: 4 tiros viejos sin mano/distancia (otra
+        # geometria, error ~0 a -44) contaminaban el modelo y
+        # predecian centro pegando 120-170 px arriba.
+        filas = con_mano
     for i, h in enumerate(filas):
         try:
             mano_h = ([h["mano_x"], h["mano_y"]]
@@ -1802,7 +1841,7 @@ def _darts_modelo_ajustar(hist, objetivo_deg):
             continue
         if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 600:
             continue
-        w = 0.97 ** (len(filas) - 1 - i)  # lo reciente manda mas
+        w = 0.88 ** (len(filas) - 1 - i)  # lo reciente manda mas
         for r in range(9):
             b[r] += w * x[r] * y
             for c in range(9):
@@ -4030,7 +4069,7 @@ class App:
                 "ventana_juego": getattr(self, "_ventana", None),
                 "rect_programa": getattr(
                     self, "_rect_programa", None),
-                "solape_px": _solape(
+                "solape_px": _solape_interior(
                     getattr(self, "_rect_programa", None),
                     getattr(self, "_ventana", None)),
                 "inicio_dardos": bool(
@@ -4619,8 +4658,9 @@ class App:
                 juego or getattr(self, "_ventana", None), area)
             nw, nh = min(req_w, mw), min(req_h, mh)
             nw, nh = max(nw, min(w, mw)), max(nh, min(h, mh))
-            if (nw, nh, self.root.winfo_rootx(),
-                    self.root.winfo_rooty()) != (w, h, gx, gy):
+            if (nw, nh) != (w, h) or abs(
+                    self.root.winfo_rootx() - gx) > 16 or abs(
+                    self.root.winfo_rooty() - gy) > 40:
                 self._ventana_guardada = (nw, nh)
                 self._rect_programa = (gx, gy, nw, nh)
                 self.root.geometry(
@@ -5344,7 +5384,7 @@ class App:
             "rect_juego": list(nueva) if nueva else None,
             "rect_programa": list(getattr(
                 self, "_rect_programa", None) or ()) or None,
-            "solape_px": _solape(
+            "solape_px": _solape_interior(
                 getattr(self, "_rect_programa", None), nueva),
             "foco_juego": bool(cands and cands[0][0]),
             "estado": getattr(self, "estado", None)}, 400)
@@ -5530,10 +5570,10 @@ class App:
                               (0, 255, 0), 3)
                 texto(det.get("texto_zona", "zona medida"),
                       zx0 + 8, zy0 + 34, (0, 255, 0))
-            if mode == "darts" and det.get("red"):
+            if mode == "darts" and det.get("red") and det.get("rojo_cx") is not None:
                 cruz(det["rojo_cx"], det["rojo_cy"], (255, 0, 0))
                 if det.get("arm"):
-                    hx, hy = det["mano"]
+                    hx, hy = det.get("mano") or (0, 0)
                     cruz(hx, hy, (0, 255, 0))
                     cv2.line(img, (int(hx), int(hy)),
                              (int(det["rojo_cx"]), int(det["impacto_y"])), (255, 255, 0), 3)
@@ -5981,7 +6021,7 @@ class App:
                                self, "_rect_programa", None) or ()),
                            "rect_juego": list(getattr(
                                self, "_ventana", None) or ()),
-                           "solape_px": _solape(
+                           "solape_px": _solape_interior(
                                getattr(self, "_rect_programa", None),
                                getattr(self, "_ventana", None)),
                            "metodo": "sin solape: hueco libre o "
@@ -11868,7 +11908,7 @@ try {
         # alcanzable, ese desfase contaminaría el objetivo guardado.
         if objetivo_efectivo is None or abs(float(objetivo_efectivo) - antes) <= 0.15:
             despues = despues + (antes - control)
-        despues = max(-64.0, min(-16.0, despues))  # rango alcanzable del dardo
+        despues = max(-64.0, min(-8.0, despues))  # rango alcanzable del dardo
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
         self._objetivo_sesion["darts"] = round(despues, 2)

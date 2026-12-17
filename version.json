@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-24",
- "fecha": "2026-12-17T13:51:04",
- "notas": "Diag fedee3e7 tiro por tiro + foco Jose: al enviar diagnostico se detiene TODO (bucle/mineria/Ctrl/clics/acomodo ventanas/auto-update/diagnosticos, foco solo Chrome/WhatsApp), envio ya no truena 'via' antes de abrir WhatsApp y excepciones quedan como intento, ventana no roba foco cada 2s (solape fantasma borde 8px, raise NOACTIVATE, sin lift si ya colocada), canastas aciertos no_observable corregidos (espera 4.8s Score/aro teletransportado, retroceso en red, Score no baja a 0), anticipado solo si siguiente frame cruza cero, objetivo sigue acierto reciente no mediana -103, pasos cortos, Game Over chequeo 1s, geometria aro/plataforma en historial; nunca UAC, solo zip",
+ "version": "2026.12.17-25",
+ "fecha": "2026-12-17T14:02:23",
+ "notas": "Diag 2475fda4 tiro por tiro: dardos pegaba en tablero (Score 0->6) contado fallo_arriba y descontando vida; Score no se leia (fila desplazada +32px, digitos 5/6 sin plantilla) y corazones tampoco; modelo contaminado por 4 tiros viejos sin mano/distancia predecian centro pegando 120-170px arriba (ahora epoca con mano manda, recencia fuerte, objetivo hasta -8); segmento del tablero=acierto sin descontar (Bust sigue miss); solape resumen interior sin fantasma 4584; ventana no se reacomoda/loguea cada 5s si ya esta; captura anotada sin KeyError rojo_cx; envio todo detenido confirmado en log; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "e2d6dfd50cff673972e828c069b294ffd1cbed5b9a7a6f990862afeb517944c3"
+   "sha256": "57c0abcc063dfd8b79964c30417f1337a4c202b0eb1d84255e3ecb87586657a8"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
