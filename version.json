@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-35",
- "fecha": "2026-12-17T19:59:27",
- "notas": "diag1afa5b02: WhatsApp chat exacto ya abierto confirma sin buscador/caja OCR y no toca tarjeta Obtener si ya abierto; envio 3+3+3 fallo pasa a solo minar hasta reintento; salvaguarda cooldown rearma base con vencimiento nuevo y salidas se resetean al jugar (no para corrida en cooldown legitimo); captura anotada sin KeyError diferencia; mineral OGOLD/GOD/HGOLD=GOLD ORE; XP barra manda si avisos subcuentan repetidos; nunca UAC solo zip+texto version",
+ "version": "2026.12.17-36",
+ "fecha": "2026-12-17T19:59:53",
+ "notas": "diag1afa5b02 completo: dardos acepta oscilacion real hasta +20 grados (antes puerta -5 descartaba media oscilacion, deteccion 7.8%; frames 61170143 61->84/122, objetivo disparo sigue -64..-8) + todo lo de -35 WhatsApp/cooldown/envio/XP/mineral; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "b50e4a1e74fbe1df211e1df0bed801ae75922a3de717f8543e44bec70a3238d7"
+   "sha256": "24291216199ac236014dd6f79ccdd81feb400c16d24c5678d62bc13c1aca25c6"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

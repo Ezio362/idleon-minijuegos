@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-35"
+PROGRAMA_VERSION = "2026.12.17-36"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -2869,7 +2869,13 @@ def detect_dart_angle_detalle(frame, hand_hint, origin=(0, 0), esc=1.0, full=Non
                     round(float(oy + ty / esc), 1)]
     validos = []
     for d, sc in fusionados:
-        if not (-70.0 <= d <= -5.0):
+        # diag-1afa5b02: la oscilacion real llega a +17 grados
+        # con la misma cola amarilla y score 0.86-0.89; la puerta
+        # <=-5 descartaba media oscilacion (deteccion 7.8%).
+        # Hasta +20 solo alimenta tracking/omega: el objetivo de
+        # disparo sigue topado a [-64,-8] y la compuerta al rojo
+        # no deja gastar vida con angulo positivo.
+        if not (-70.0 <= d <= 20.0):
             info["rechazados"].append(
                 {"angulo_deg": round(d, 1),
                  "score": round(sc, 3),
@@ -16343,7 +16349,7 @@ try {
         # -64..-8; fuera de [-70,-5] es otra cosa (fondo/mano),
         # no un angulo: no se muestra como dato, no alimenta
         # velocidad/modelo y no se extrapola un error de 836px.
-        if not (-70.0 <= math.degrees(angle) <= -5.0):
+        if not (-70.0 <= math.degrees(angle) <= 20.0):
             return ("Dardos: ángulo sin leer (detección fuera de "
                     "la oscilación real); re-busco solo.", False,
                     {"red": True, "arm": False,
