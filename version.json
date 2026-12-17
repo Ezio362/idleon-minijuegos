@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-23",
- "fecha": "2026-12-17T13:30:52",
- "notas": "Diag 63da + videos Jose tiro por tiro: WhatsApp borrador falso corregido (caja vacia sin placeholder ya no aborta; borrador real se protege), ventana sin tapar juego, datos honestos sin score inventado, dardos cluster +16.5 ignorado/segundo pico/cache tablero/tiro anticipado, viento leido de pantalla (None/mph+flecha) y posicion mano/plataforma en modelo, Bust=miss y +1 Life, canastas objetivo anclado a aciertos/Score leido confirma acierto/error imposible no aprende, cooldown inconsistente mantiene cuenta sin reintentar item, recopilacion ampliada buffer circular frames/detecciones/modelo/whatsapp/cooldown/series/manifiesto descartes; nunca UAC, solo zip",
+ "version": "2026.12.17-24",
+ "fecha": "2026-12-17T13:51:04",
+ "notas": "Diag fedee3e7 tiro por tiro + foco Jose: al enviar diagnostico se detiene TODO (bucle/mineria/Ctrl/clics/acomodo ventanas/auto-update/diagnosticos, foco solo Chrome/WhatsApp), envio ya no truena 'via' antes de abrir WhatsApp y excepciones quedan como intento, ventana no roba foco cada 2s (solape fantasma borde 8px, raise NOACTIVATE, sin lift si ya colocada), canastas aciertos no_observable corregidos (espera 4.8s Score/aro teletransportado, retroceso en red, Score no baja a 0), anticipado solo si siguiente frame cruza cero, objetivo sigue acierto reciente no mediana -103, pasos cortos, Game Over chequeo 1s, geometria aro/plataforma en historial; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "3b7c7350d8a3f9dc2e1a04ce0cacda15955cd4179b589362f67650a566aff86e"
+   "sha256": "20d4d4380327421da63e3a3598c99861426c3c5e732d345cbcf49e7ba0d9f793"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,12 +16,27 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "fc95d6d09f5c7b94e2fa0568d9a9886ace61a4c8f791e38f2404600454afe5fb"
+   "sha256": "e2d6dfd50cff673972e828c069b294ffd1cbed5b9a7a6f990862afeb517944c3"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "2957e1860da3b3054314c92a5f9c37dbc413c08511ae1b437a1b5ff5f8e6320f"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "ea40bf639f62b86b8447c5cba319695d92bb1456e47e7a1b412dcd313af1ed74"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_ventana.py",
+   "destino": "whatsapp_ventana.py",
+   "sha256": "34393e9285cddd68726f7022c3c1a69141b7a3ca3fb5ccc253084769c5be601c"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -222,21 +237,6 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "75e5e7de79d38fd090a0c02c32ce5da841e93a7bc4afaf3a2979597161859c72"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_ventana.py",
-   "destino": "whatsapp_ventana.py",
-   "sha256": "34393e9285cddd68726f7022c3c1a69141b7a3ca3fb5ccc253084769c5be601c"
   }
  ]
 }

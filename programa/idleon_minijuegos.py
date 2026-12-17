@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-23"
+PROGRAMA_VERSION = "2026.12.17-24"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1343,12 +1343,13 @@ def _clasificar_tiro_hoops(obs, aro):
         # empinado hacia el interior y ahí se fundió con la red.
         # No basta desaparecer: bajada sostenida, pendiente fuerte,
         # último x dentro del aro y proyección cruzando el interior.
-        if (bajadas >= 2 and y1 > y0 and x1 >= x0 - 5
+        # diag-fedee: aciertos reales retrocedieron 8 y 24 px
+        # en x al fundirse con la red y se contaron
+        # no_observable. Manda la bajada dentro del aro.
+        if (bajadas >= 2 and y1 - y0 >= 6 and x1 >= x0 - 30
                 and ay - 70 <= y1 <= ay + ah
                 and ax + 8 <= x1 <= ax + aw - 8):
-            pendiente = (y1 - y0) / max(x1 - x0, 1.0)
-            if pendiente > 1.2:
-                return "acierto", 0
+            return "acierto", 0
     return None, None
 
 # diag-63da: tras 3 aciertos seguidos, tres «paso» con error
@@ -2763,7 +2764,8 @@ def _procesos():
     if os.name == "nt":
         try:
             r = subprocess.run(["tasklist", "/fo", "csv", "/nh"],
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True, timeout=15,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             import csv, io
             for fila in csv.reader(io.StringIO(r.stdout)):
                 if len(fila) >= 2:
@@ -2853,7 +2855,9 @@ def _linea_comandos_juego(procesos):
                  "{$_.Name -match 'Idleon|Legends'} | "
                  "Select-Object ProcessId,CommandLine | "
                  "ConvertTo-Json -Compress"],
-                capture_output=True, text=True, timeout=20)
+                capture_output=True, text=True, timeout=20,
+                creationflags=getattr(subprocess,
+                                      "CREATE_NO_WINDOW", 0))
             datos = json.loads(r.stdout) if r.stdout.strip() else []
             if isinstance(datos, dict):
                 datos = [datos]
@@ -3243,7 +3247,8 @@ def _puertos_locales(pids_juego):
     if os.name == "nt" and pids_juego:
         try:
             r = subprocess.run(["netstat", "-ano", "-p", "tcp"],
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True, timeout=15,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             for linea in r.stdout.splitlines():
                 partes = linea.split()
                 if len(partes) >= 5 and partes[-1] in pids_juego and "LISTEN" in linea.upper():
@@ -3964,6 +3969,9 @@ class App:
                 nota="inicio en pausa; el motivo sale en la "
                      "ventana y aqui en la Salida")
 
+    def _enviando(self):
+        return bool(getattr(self, "_dev_enviando", False))
+
     # ---------- recopilación ampliada ----------
     def _asegurar_recop(self):
         r = getattr(self, "_recop", None)
@@ -4589,6 +4597,8 @@ class App:
         y la ventana quedó corta, crecer hasta mostrarlo todo,
         sin pasar del 96% de la pantalla. No pelea si Jose la
         achicó a mano hace poco."""
+        if self._enviando():
+            return
         try:
             f = self._contenido_ventana
             self.root.update_idletasks()
@@ -4742,8 +4752,14 @@ class App:
         (Jose: quedaba por arriba del juego). Hueco libre si hay;
         si el juego ocupa todo, pantalla partida moviendo el juego
         a la mitad derecha; si ni moverlo se puede, el programa se
-        minimiza antes que taparlo. Sin robar el foco al juego."""
+        minimiza antes que taparlo. Sin robar el foco al juego.
+        Durante el envío WhatsApp NO se acomoda nada (Jose:
+        detener todo; el foco es de Chrome)."""
+        if self._enviando():
+            return
         def _hacer():
+            if self._enviando():
+                return
             try:
                 area = _area_trabajo(self.root.winfo_screenwidth(),
                                      self.root.winfo_screenheight())
@@ -4768,17 +4784,43 @@ class App:
                             pass
                         return
                     juego = getattr(self, "_ventana", juego_nuevo)
-                if (self.root.winfo_width(), self.root.winfo_height(),
-                        self.root.winfo_rootx(),
-                        self.root.winfo_rooty()) != (w, h, gx, gy):
+                cambio = (self.root.winfo_width(),
+                          self.root.winfo_height(),
+                          self.root.winfo_rootx(),
+                          self.root.winfo_rooty()) != (w, h, gx, gy)
+                if cambio:
                     self._ventana_guardada = (w, h)
                     self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
                     self.root.update_idletasks()
+                # diag-fedee: lift()/deiconify() cada 2 s robaban
+                # el foco (solape fantasma de 8 px de borde). Solo
+                # levantar si cambio el acomodo o estaba minimizada,
+                # y sin activar: SetWindowPos HWND_TOP+NOACTIVATE.
+                minimizada = False
                 try:
-                    self.root.deiconify()
+                    minimizada = self.root.state() == "iconic"
                 except Exception:
                     pass
-                self.root.lift()
+                if minimizada:
+                    try:
+                        self.root.deiconify()
+                    except Exception:
+                        pass
+                if cambio or minimizada:
+                    levantada = False
+                    if os.name == "nt":
+                        try:
+                            u32, _k = _win32()
+                            hwnd_p = u32.GetAncestor(
+                                self.root.winfo_id(), 2)
+                            # HWND_TOP=0, NOMOVE|NOSIZE|NOACTIVATE
+                            levantada = bool(u32.SetWindowPos(
+                                hwnd_p, 0, 0, 0, 0, 0,
+                                0x0002 | 0x0001 | 0x0010))
+                        except Exception:
+                            levantada = False
+                    if not levantada:
+                        self.root.lift()
                 solape = _solape((gx, gy, w, h), juego)
                 self._solape_ventanas = solape
                 log("VENTANA", nota="programa y juego sin solaparse",
@@ -4794,6 +4836,14 @@ class App:
             _hacer()
 
     def _revisar_check_diagnostico(self):
+        if self._enviando():
+            # Enviando: nada de etiquetas/crecer/reacomodar; el
+            # foco y la pantalla son de Chrome/WhatsApp.
+            try:
+                self.root.after(1000, self._revisar_check_diagnostico)
+            except Exception:
+                pass
+            return
         # Posición de la ventana del programa (hilo UI) para la
         # captura que acompaña al envío en modo desarrollo.
         try:
@@ -4814,9 +4864,13 @@ class App:
             # solapó (juego maximizado, ventana movida), reacomodar.
             try:
                 juego, _hw = _rect_juego_actual()
-                prog = (self.root.winfo_rootx(),
+                # diag-fedee: el rect Tk incluye ~8 px de borde
+                # invisible por lado; contar solo el interior o
+                # el solape fantasma (4584 px) reacomodaba y
+                # robaba el foco cada 2 s para siempre.
+                prog = (self.root.winfo_rootx() + 8,
                         self.root.winfo_rooty(),
-                        self.root.winfo_width(),
+                        max(0, self.root.winfo_width() - 16),
                         self.root.winfo_height())
                 self._solape_ventanas = _solape(prog, juego)
                 if juego and self._solape_ventanas > 0:
@@ -4994,6 +5048,13 @@ class App:
             pass
 
     def toggle(self, fuente="boton"):
+        if self._enviando():
+            log("TOGGLE_IGNORADO_ENVIANDO", fuente=fuente,
+                nota="mandando el diagnóstico: todo detenido, "
+                     "el foco es de Chrome/WhatsApp")
+            self._set_status("Mandando el diagnóstico a Natalia: "
+                             "todo detenido hasta que salga.")
+            return
         ahora_t = time.time()
         if fuente in ("F8", "boton") and ahora_t - getattr(self, "_ultimo_toggle_t", 0) < 0.35:
             log("TOGGLE_IGNORADO_REPETIDO", fuente=fuente,
@@ -5026,6 +5087,7 @@ class App:
             self._origen_detectado = False
             self._origen_arranque = "detectando al dar F8…"
             self._dev_corrida_desde = time.time()
+            self.last_click = time.time()
             self._active_since = time.time()
             self._last_periodic = time.time(); self._periodic_frames = 0
             self._learn = {"modo": None, "buenos": 0, "muestras": []}
@@ -5154,6 +5216,9 @@ class App:
         de su ventana y NO bajo la ventana del programa. Si algo no
         cuadra devuelve (pos_local, None) sin clicar. try/finally:
         el botón siempre se suelta. Devuelve (local, pantalla)."""
+        if self._enviando():
+            self._clic_bloqueado("mandando diagnóstico por WhatsApp")
+            return pos_local, None
         if getattr(self, "_admin_bloqueo_clics", False):
             self._clic_bloqueado("juego elevado y programa sin elevar")
             return pos_local, None
@@ -5433,6 +5498,8 @@ class App:
 
     def _capture_worker(self):
         while True:
+            if self._enviando():
+                time.sleep(0.2); continue
             if not self._capture_queue:
                 time.sleep(0.2); continue
             frame, mode, tipo, det = self._capture_queue.pop(0)
@@ -5766,6 +5833,8 @@ class App:
         al atasco. Cada 60 s de corrida o al juntar aprendizaje
         importante (minimo 45 s entre escrituras), en hilo
         aparte con la escritura segura de siempre."""
+        if self._enviando():
+            return False
         ahora = time.time() if ahora is None else ahora
         if not forzar and not getattr(self, "running", False):
             return False
@@ -5802,7 +5871,14 @@ class App:
         Siempre diagnostico-natalia.zip junto al exe, sobrescrito en
         cada generación automática o manual: Jose manda siempre el
         mismo archivo y trae lo último. Motivo y hora quedan dentro.
+        Durante el envío solo el propio envío regenera (para no
+        reescribir el zip que WhatsApp está adjuntando).
         """
+        if self._enviando() and not str(motivo).startswith(
+                ("envio_desarrollo", "envio_whatsapp")):
+            log("DIAGNOSTICO_OMITIDO_ENVIANDO", motivo=motivo,
+                nota="mandando el diagnóstico: no reescribo el zip")
+            return None
         with _diag_lock:
             return self._create_diagnostic_locked(motivo, automatico)
 
@@ -6252,6 +6328,12 @@ class App:
         return True
 
     def _dev_autoarrancar(self):
+        if self._enviando():
+            try:
+                self.root.after(2000, self._dev_autoarrancar)
+            except Exception:
+                pass
+            return
         dev = self._dev_cfg()
         dev["autoarranque"] = False
         dev["esperando_actualizacion"] = False
@@ -6417,6 +6499,8 @@ class App:
         se anota, sale en la Salida y en modo desarrollo se
         manda el diagnóstico con captura, una vez por episodio
         (Jose 2026-12-17)."""
+        if self._enviando():
+            return False
         if self._traer_idleon_al_frente(contexto):
             self._frente_fallo_episodio = False
             # Jose: al traer el juego al frente, tambien la
@@ -6446,6 +6530,12 @@ class App:
                 "actividad": getattr(self, "actividad", None),
                 "version": PROGRAMA_VERSION}
         self._parada_info = info
+        if self._enviando():
+            log("PARADA_DURANTE_ENVIO", motivo=motivo,
+                detalle=detalle,
+                nota="queda anotada; su envío sale al terminar "
+                     "el envío en curso, sin robar el foco")
+            return info
         log("ERROR", contexto="parada", motivo=motivo,
             detalle=detalle,
             nota="me detuve por esto; en modo desarrollo mando "
@@ -6509,6 +6599,8 @@ class App:
             time.sleep(30)
 
     def _dev_paso(self):
+        if self._enviando():
+            return  # ni revisar versión ni actualizar enviando
         if _desarrollo is None:
             return
         dev = self._dev_cfg()
@@ -6721,6 +6813,18 @@ class App:
         self._dev_enviando = True
         self._dev_enviando_desde = time.time()
         resultado_envio = None
+        # Jose: detener TODO al mandar. Soltar mouse/Ctrl y dar
+        # un instante a que bucle/watchdog/timers vean la bandera
+        # y se queden quietos; desde aquí el foco es de Chrome.
+        try:
+            self._soltar_mouse()
+        except Exception:
+            pass
+        log("ENVIO_TODO_DETENIDO", motivo=motivo, prueba=prueba,
+            nota="bucle, minería, Ctrl, clics, acomodo de "
+                 "ventanas, auto-actualización y diagnósticos "
+                 "detenidos hasta terminar el envío")
+        time.sleep(0.35)
         try:
             # Captura primero: queda SOLO dentro del
             # diagnóstico (Jose: ya no mandarla como imagen
@@ -6742,8 +6846,8 @@ class App:
             def _reg(via, det=""):
                 vias.append({"via": via, "detalle": det})
                 log("DESARROLLO_WHATSAPP_VIA", via=via, detalle=det)
-            self._recop_registrar("whatsapp_via", {
-                "via": via, "detalle": str(det)[:300]})
+                self._recop_registrar("whatsapp_via", {
+                    "via": via, "detalle": str(det)[:300]})
             captura = os.path.join(
                 self._capture_dir,
                 "whatsapp-fallo-%s.jpg" % datetime.datetime.now(
@@ -6857,6 +6961,21 @@ class App:
                     "y reintento en %d min."
                     % (detalle, espera // 60))
         except Exception as e:
+            # diag-fedee: la excepción ni quedaba como intento
+            # (3 envíos muertos sin rastro en envio_whatsapp).
+            try:
+                intentos_e = dev.setdefault("envio_intentos", [])
+                intentos_e.append({
+                    "hora": datetime.datetime.now().isoformat(
+                        timespec="seconds"),
+                    "resultado": "excepcion",
+                    "detalle": "%s: %s" % (type(e).__name__, e),
+                    "chat": nombre_chat, "motivo": motivo,
+                    "version": PROGRAMA_VERSION})
+                del intentos_e[:-20]
+                self._persistir()
+            except Exception:
+                pass
             self._dev_fallos += 1
             self._dev_proximo_intento = time.time() + 300
             self._dev_estado = (
@@ -6908,6 +7027,12 @@ class App:
                     args=(pendiente,), daemon=True).start()
 
     def _dev_actualizar(self, cliente, nueva):
+        if self._enviando():
+            log("ACTUALIZACION_POSPUESTA_ENVIANDO",
+                version=nueva.get("version"),
+                nota="no actualizo ni reinicio mientras mando "
+                     "el diagnóstico")
+            return
         if getattr(self, "_actualizando", False):
             log("ACTUALIZACION_SOLAPE_EVITADO", version=nueva.get("version"))
             return
@@ -7026,6 +7151,10 @@ class App:
         """Botón Actualizar (Jose): revisa GitHub y actualiza si
         hay versión nueva, aunque modo desarrollo esté apagado."""
         if getattr(self, "_actualizando_manual", False):
+            return
+        if self._enviando():
+            self._set_status("Mandando el diagnóstico: la "
+                             "actualización espera a que salga.")
             return
         self._actualizando_manual = True
         self._dev_estado = "Buscando actualización…"
@@ -7806,6 +7935,9 @@ class App:
     def _watchdog(self):
         while True:
             time.sleep(5)
+            if self._enviando():
+                self._watchdog_beat = time.time()
+                continue
             if not self.running:
                 continue
             # Primero progreso: si lleva 90 s sin avance real, termina la
@@ -8632,6 +8764,8 @@ class App:
 
     def _presionar_ctrl_derecho(self, ahora):
         """Pulsación corta de Ctrl derecho. Suelta siempre."""
+        if self._enviando():
+            return False
         self._asegurar_mineria()
         if self._es_prueba():
             self._ctrl_pulsaciones += 1
@@ -10034,6 +10168,8 @@ class App:
         threading.Thread(target=_hilo, daemon=True).start()
 
     def _auto_diag(self, motivo):
+        if self._enviando():
+            return
         self._recop_congelar("fallo_" + str(motivo),
                              {"motivo": motivo},
                              min_intervalo_s=20.0)
@@ -11509,6 +11645,16 @@ try {
         sesion = getattr(self, "_objetivo_sesion", {}).get("hoops")
         objetivo = (float(sesion) if sesion is not None else
                     float(self.cfg.get("hoops_target_dy", 0) or 0))
+        # diag-fedee: acierto real a pred +11 pero el objetivo
+        # seguía en -103 (mediana de aciertos viejos de otra
+        # época). El acierto reciente manda sobre el historial.
+        recientes = [float(v) for v in
+                     (self.cfg.get("hoops_aciertos_pred") or [])[-3:]]
+        if recientes:
+            recientes.sort()
+            mediana_rec = recientes[len(recientes) // 2]
+            if abs(objetivo - mediana_rec) > 25.0:
+                return float(mediana_rec)
         rango = self._hoops_aciertos_rango()
         if rango and not (rango["min"] - 25 <= objetivo
                           <= rango["max"] + 25):
@@ -11672,6 +11818,9 @@ try {
             "pred_dy": round(float(detalle["prediccion"]), 1),
             "vel": round(float(detalle.get("velocidad_px_s") or 0), 1),
             "error_x": round(float(error_x), 1),
+            "distancia_x_aro": detalle.get("distancia_x_aro"),
+            "plataforma_cy": detalle.get("plataforma_cy"),
+            "aro_cy": detalle.get("aro_cy"),
             "prediccion_error_px": detalle.get(
                 "prediccion_error_px")})
         del hist[:-60]
@@ -11763,8 +11912,9 @@ try {
         # grande con 1-2 observaciones fue lo que lo dejó en
         # -56, lejos del rango de aciertos -121..-88.
         n_hist = len(hist_previo)
-        delta_max = 8.0 if n_hist < 4 else (16.0 if n_hist < 10
-                                            else 32.0)
+        # diag-fedee: saltos de 40-50/tiro (-103->-8->-47->-98)
+        # perseguían ruido; paso corto y que el modelo aprenda.
+        delta_max = 8.0 if n_hist < 4 else 14.0
         despues, pendiente, amort = _correccion_rapida(
             control, float(error_x), hist_previo,
             pendiente_defecto=-2.0, pendiente_min=-6.0,
@@ -12414,8 +12564,10 @@ try {
         obs = tiro["observaciones"]
         score_antes = tiro.get("score_antes")
         score_despues = tiro.get("score_despues")
-        if score_despues is None and frame is not None:
-            score_despues = self._score_leer(frame, "resultado")
+        if frame is not None:
+            leido = self._score_leer(frame, "resultado")
+            if leido is not None and leido >= (score_antes or 0):
+                score_despues = max(leido, score_despues or 0)
         error_x = (_error_cuantitativo_hoops(obs, det["aro"])
                    if det.get("aro") else None)
         detalle = {"observaciones": obs,
@@ -12427,10 +12579,24 @@ try {
                        "prediccion_error_px"),
                    "modelo_confianza": det.get("modelo_confianza"),
                    "control_disparo": det.get("prediccion"),
+                   "distancia_x_aro": det.get("distancia_x_aro"),
+                   "plataforma_cy": det.get("plataforma_cy"),
+                   "aro_cy": det.get("aro_cy"),
                    "score_antes": score_antes,
                    "score_despues": score_despues}
         if dist:
             detalle["distancia_aro_px"] = dist
+        if tiro.get("aro_teletransporte_confirmado") and \
+                resultado != "acierto":
+            log("ACIERTO_POR_ARO_TELETRANSPORTADO",
+                actividad="hoops", aro_nuevo=tiro.get(
+                    "aro_teletransporte"),
+                nota="el aro reapareció en otro sitio tras el "
+                     "tiro: encestó aunque el Score tardara")
+            detalle["confirmado_por_aro"] = True
+            if _hoops_resultado_imposible(error_x):
+                detalle["error_x"] = None
+            resultado = "acierto"
         if (score_antes is not None and score_despues is not None
                 and score_despues > score_antes
                 and resultado != "acierto"):
@@ -12483,7 +12649,11 @@ try {
         if score is not None:
             if tiro.get("score_antes") is None:
                 tiro["score_antes"] = score
-            tiro["score_despues"] = score
+            # diag-fedee: Score 5 se leyó 0 (glifo sin plantilla)
+            # y pisó el bueno. Dentro del tiro el Score no baja.
+            if score >= (tiro.get("score_antes") or 0):
+                tiro["score_despues"] = max(
+                    score, tiro.get("score_despues") or 0)
         self._recop_frame(frame, modo + "-vuelo", {
             "t_rel_s": round(ahora - tiro["t"], 3),
             "score": score,
@@ -12544,7 +12714,29 @@ try {
                     if resultado:
                         return self._resolver_tiro_hoops(
                             tiro, resultado, dist, frame)
-        if ahora - tiro["t"] > (1.9 if modo == "darts" else 3.2):
+        if modo == "hoops" and ahora - tiro["t"] > 1.2 and \
+                ahora - tiro.get("ultimo_chequeo_aro", 0) > 0.5:
+            # diag-fedee: al encestar el aro reaparece en otro
+            # sitio; eso + Score tardío es la evidencia. A los
+            # 3.2 s se cerraba antes de que el juego actualizara.
+            tiro["ultimo_chequeo_aro"] = ahora
+            try:
+                rim_n = detect_rim(frame, self.cfg.get("hoops_rim"),
+                                   (0, 0), 1.0, full)
+            except Exception:
+                rim_n = None
+            aro0 = det.get("aro")
+            if rim_n and aro0:
+                salto_aro = ((rim_n["cx"] - (aro0[0] + aro0[2] / 2)) ** 2
+                             + (rim_n["cy"] - (aro0[1] + aro0[3] / 2)) ** 2) ** 0.5
+                if salto_aro > 60:
+                    if tiro.get("aro_teletransporte"):
+                        tiro["aro_teletransporte_confirmado"] = True
+                        return self._resolver_tiro_hoops(
+                            tiro, "no_observable", None, frame)
+                    tiro["aro_teletransporte"] = [
+                        round(rim_n["cx"]), round(rim_n["cy"])]
+        if ahora - tiro["t"] > (1.9 if modo == "darts" else 4.8):
             if modo == "darts":
                 # Con trayectoria se estima el cruce; sin dardo visible
                 # el clic no disparó (foco/registro), no es un fallo.
@@ -13017,7 +13209,7 @@ try {
                 if self._tiro_pendiente and self._observar_tiro(sct, mon, full):
                     continue
                 a, b = self._roi_centers(mode)
-                chequeo_texto = (t_frame - self._ultimo_chequeo_texto > 2.5)
+                chequeo_texto = (t_frame - self._ultimo_chequeo_texto > 1.0)
                 amplio = (a is None or b is None or self._lost_frames > 15
                           or t_frame - self._last_wide > 10.0 or chequeo_texto)
                 if amplio:
@@ -14064,23 +14256,31 @@ try {
         # prediccion: se puede tirar mas rapido sin adivinar.
         if conf_h["tiros"] >= 8 and (conf_h["error_tipico_px"] or 99) <= 35:
             vel_max = 220.0
-        if time.time() - getattr(self, "last_click", 0) > 8.0:
+        if (getattr(self, "last_click", 0)
+                and time.time() - self.last_click > 8.0
+                and (conf_h["error_tipico_px"] or 99) <= 35):
             vel_max = 280.0
         if fire and abs(vel) > vel_max:
             fire = False
         anticipado_h = False
         if not fire and prev_err_h is not None:
             pendiente_h = pred_err_h - prev_err_h
+            # diag-fedee: disparaba a pred -59/+53/+54 solo
+            # porque el error venía bajando. Anticipado solo si
+            # el SIGUIENTE frame ya cruza cero o entra en
+            # tolerancia, como en dardos.
             if (pendiente_h and pred_err_h * pendiente_h < 0
                     and abs(pred_err_h) <= 60.0
-                    and abs(pred_err_h + pendiente_h)
-                    <= abs(pred_err_h)
+                    and (pred_err_h * (pred_err_h + pendiente_h) <= 0
+                         or abs(pred_err_h + pendiente_h)
+                         <= tol_err_h * 0.6)
                     and abs(vel) <= vel_max):
                 fire = True
                 anticipado_h = True
-        sin_tirar_h = time.time() - getattr(self, "last_click", 0)
+        sin_tirar_h = (time.time() - self.last_click
+                       if getattr(self, "last_click", 0) else 0.0)
         if (not fire and sin_tirar_h > 6.0
-                and abs(pred_err_h) <= 45.0
+                and abs(pred_err_h) <= 28.0
                 and abs(vel) <= vel_max * 1.4):
             fire = True
             anticipado_h = True
@@ -14088,6 +14288,9 @@ try {
                "plataforma": [plat["x"], plat["y"], plat["w"], plat["h"]],
                "aro": [rim["x"], rim["y"], rim["w"], rim["h"]],
                "diferencia": round(dy, 1), "velocidad_px_s": round(vel, 1),
+               "distancia_x_aro": round(rim["cx"] - plat["cx"], 1),
+               "plataforma_cy": round(plat["cy"], 1),
+               "aro_cy": round(rim["cy"], 1),
                "prediccion": round(pred, 1), "objetivo": objetivo_h,
                "error_px": round(pred_err_h, 1),
                "prediccion_error_px": round(pred_err_h, 1),

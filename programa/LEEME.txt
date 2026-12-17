@@ -343,3 +343,25 @@ todo es correcto», no solo bugs)
   actualización con hashes, rollback y health-check). El dato
   directo del juego sigue sin vía: sin puerto de depuración ni
   clave de cooldown en disco.
+
+
+VERSIÓN 2026.12.17-24 (diagnóstico fedee3e7 + foco, Jose:
+«detener todo cuando intente mandarte mensaje»)
+- Al mandar el diagnóstico se detiene TODO: bucle de juego,
+  minería, Ctrl, clics, acomodo de ventanas, auto-actualización
+  y diagnósticos periódicos. El foco es solo de Chrome/WhatsApp
+  hasta que el envío termina; después vuelve al juego.
+- El envío ya no truena antes de empezar (error 'via' de la -23:
+  nunca llegó a abrir WhatsApp) y cualquier excepción queda
+  registrada como intento en el diagnóstico.
+- La ventana ya no roba el foco cada 2 s: el solape era fantasma
+  (borde invisible de 8 px) y el reacomodo levantaba la ventana
+  con lift(); ahora solo se acomoda con solape real y se levanta
+  sin activar el foco.
+- Canastas tiro por tiro: los aciertos ya no se cuentan como
+  no_observable (espera 4.8 s al Score/aro que reaparece, el
+  retroceso del balón en la red no invalida, Score no baja a 0
+  por glifo sin plantilla), el tiro anticipado solo sale si el
+  siguiente frame cruza cero, el objetivo sigue al acierto
+  reciente (no a la mediana vieja -103) con pasos cortos, y
+  Game Over se chequea cada 1 s en partida.

@@ -325,7 +325,8 @@ def chrome_corriendo():
     try:
         salida = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/NH"],
-            capture_output=True, text=True, timeout=10).stdout
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
         return "chrome.exe" in salida.lower()
     except Exception:
         return False
