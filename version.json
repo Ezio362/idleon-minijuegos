@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-34",
- "fecha": "2026-12-17T19:15:44",
- "notas": "Jose ventana contradictoria: texto inferior envio ya no dice 5/10 min por aprendizaje; criterio unico consistente 3 min dardos + 3 canastas + 3 mineria en ventana y en datos_suficientes (sin tiempos no hay envio normal); atasco/parada sigue ya; nunca UAC solo zip+texto version",
+ "version": "2026.12.17-35",
+ "fecha": "2026-12-17T19:59:27",
+ "notas": "diag1afa5b02: WhatsApp chat exacto ya abierto confirma sin buscador/caja OCR y no toca tarjeta Obtener si ya abierto; envio 3+3+3 fallo pasa a solo minar hasta reintento; salvaguarda cooldown rearma base con vencimiento nuevo y salidas se resetean al jugar (no para corrida en cooldown legitimo); captura anotada sin KeyError diferencia; mineral OGOLD/GOD/HGOLD=GOLD ORE; XP barra manda si avisos subcuentan repetidos; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "c2fe2ece15989cd8aec3eaed32c275dffe4fff6ed31cf670b976c5feecde4d0e"
+   "sha256": "b50e4a1e74fbe1df211e1df0bed801ae75922a3de717f8543e44bec70a3238d7"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -36,7 +36,7 @@
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "7389ec67cccd835a416abf1e293fa1398443cfe82e49cee63f91c1c79351b29e"
+   "sha256": "60c042f014ea69610bcb8d2451d06527c85ede5973c501ff577794c2144e3a07"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",

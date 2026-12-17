@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-34"
+PROGRAMA_VERSION = "2026.12.17-35"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -856,10 +856,18 @@ def _tasas_mineria(stats, ahora):
         por_tipo = dict(stats.get("ores_por_tipo", {}))
         fuente_ores = "drops recogidos (respaldo, sin avisos leidos)"
     xp_avisos = int(stats.get("xp_avisos_total", 0) or 0)
-    xp = xp_avisos if xp_avisos else stats.get("xp_ganada_barra",
-                                                stats.get("xp_ganada"))
-    fuente_xp = ("avisos abajo a la izquierda" if xp_avisos
-                 else "barra de XP (respaldo)")
+    xp_barra = stats.get("xp_ganada_barra", stats.get("xp_ganada"))
+    # diag-1afa5b02: avisos EXP sumaron 5094 y la barra subio
+    # 11191: el delta de avisos descarta +23 repetidos identicos
+    # sin hueco visible entre lecturas. La barra es el contador
+    # del juego: si supera a los avisos, manda la barra.
+    if xp_barra is not None and int(xp_barra) > xp_avisos:
+        xp = int(xp_barra)
+        fuente_xp = "barra de XP (avisos subcuentan repetidos)"
+    else:
+        xp = xp_avisos if xp_avisos else xp_barra
+        fuente_xp = ("avisos abajo a la izquierda" if xp_avisos
+                     else "barra de XP (respaldo)")
     return {"tiempo_minando_s": round(tiempo, 1),
             "ores_total": ores,
             "ores_por_tipo": por_tipo,
@@ -871,6 +879,17 @@ def _tasas_mineria(stats, ahora):
             "xp_ganada": xp,
             "xp_hora": (round(xp / horas) if xp is not None
                         and horas > 0.001 else None)}
+
+
+def _normalizar_tipo_ore(tipo):
+    """diag-1afa5b02: los glifos leyeron OGOLD/GOD/HGOLD ORE
+    (27 de 368 ores) y el desglose por tipo salia falso.
+    Variantes con GOLD al final o GOD/GOL son GOLD ORE."""
+    t = (tipo or "").upper().strip()
+    base = t[:-4].strip() if t.endswith(" ORE") else t
+    if base.endswith("GOLD") or base in ("GOD", "GOL", "GLD"):
+        return "GOLD ORE"
+    return t
 
 def _parsear_avisos_texto(texto):
     """Avisos abajo a la izquierda desde texto OCR:
@@ -889,7 +908,7 @@ def _parsear_avisos_texto(texto):
         m = re.search(r"\+\s*(\d{1,4})\s+([A-Z]+)\s+ORE\b",
                       limpio)
         if m:
-            avisos.append({"tipo": m.group(2) + " ORE",
+            avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
                            "cantidad": int(m.group(1)),
                            "texto": limpio})
     return avisos
@@ -6616,11 +6635,11 @@ class App:
                     cruz(hx, hy, (0, 255, 0))
                     cv2.line(img, (int(hx), int(hy)),
                              (int(det["rojo_cx"]), int(det["impacto_y"])), (255, 255, 0), 3)
-                    cruz(det["rojo_cx"], det["impacto_y"], (255, 255, 0))
-                    texto(f"ang {det['angulo_deg']:+.1f} "
+                    cruz(det["rojo_cx"], det.get("impacto_y") or det["rojo_cy"], (255, 255, 0))
+                    texto(f"ang {det.get('angulo_deg') or 0:+.1f} "
                           f"obj {det.get('angulo_objetivo') or 0:+.1f} "
-                          f"err pred {det['error_px']:+.0f}px "
-                          f"viento {det['viento_mph']:.0f}mph", 30, 50)
+                          f"err pred {det.get('error_px') or 0:+.0f}px "
+                          f"viento {det.get('viento_mph') or 0:.0f}mph", 30, 50)
                     if det.get("direccion"):
                         conf = det.get("modelo_confianza") or {}
                         texto(f"{det['direccion']} omega "
@@ -6639,8 +6658,11 @@ class App:
                         continue
                     x, y, w, h = det[clave]
                     cv2.rectangle(img, (x, y), (x + w, y + h), color, 3)
-                texto(f"dif {det['diferencia']:+.0f} obj {det['objetivo']:+.0f} "
-                      f"err {det['error_px']:+.0f}px", 30, 50)
+                # diag-1afa5b02: KeyError 'diferencia' al anotar
+                # captura de canastas sin aro/diferencia en det.
+                texto(f"dif {det.get('diferencia') or 0:+.0f} "
+                      f"obj {det.get('objetivo') or 0:+.0f} "
+                      f"err {det.get('error_px') or 0:+.0f}px", 30, 50)
             # Resolucion real, sin bajar a 960 (Jose: que se lea
             # bien). Banda con motivo/hora/estado arriba.
             from PIL import Image
@@ -8328,6 +8350,20 @@ class App:
                         self._dev_solo_minar(arrancar=False)
                     else:
                         self._dev_solo_minar(arrancar=True)
+                elif (motivo == "recopilacion_3min_dardos_"
+                      "canastas_mineria" and not parada):
+                    # diag-1afa5b02: envio 3+3+3 fallo y siguio
+                    # jugando canastas con el modulo ya completo.
+                    # Recopilacion completa: solo minar hasta el
+                    # reintento, sin seguir recopilando juegos.
+                    log("DESARROLLO_ENVIO_FALLO_SOLO_MINAR",
+                        resultado=resultado_envio,
+                        nota="3+3+3 completo y envio fallo: solo "
+                             "mino hasta reintentar")
+                    if dev.get("pausa_manual"):
+                        self._dev_solo_minar(arrancar=False)
+                    else:
+                        self._dev_solo_minar(arrancar=True)
                 else:
                     parada_guardada = parada
                     self._asegurar_idleon_al_frente(
@@ -8676,6 +8712,10 @@ class App:
             # Solo transiciones útiles cuentan como avance; repetir el
             # mismo nivel en bucle (p. ej. buscar item -> aviso no visto
             # -> buscar item) NO reinicia el conteo de sin avance.
+            if nuevo == "jugando":
+                self._cooldown_salidas = 0
+                self._cooldown_extensiones = 0
+                self._cooldown_vence_base = None
             niveles = {"buscando_item": 1, "presion_larga": 4,
                        "aviso": 5, "jugando": 8}
             if nuevo in niveles:
@@ -10005,6 +10045,12 @@ class App:
         if disp:
             self.actividad = disp
             self._cooldown_ultima_falta = None
+            # diag-1afa5b02: las salidas de salvaguarda se
+            # acumulaban toda la sesion; tras jugar una partida
+            # completa, la segunda salida paraba la corrida en
+            # cooldown legitimo. Avance real = contador a cero.
+            self._cooldown_salidas = 0
+            self._cooldown_extensiones = 0
             self._set_estado(
                 "buscando_item",
                 "re-verifico cooldown de tiempo no confirmado"
@@ -10063,6 +10109,30 @@ class App:
                 + f"reintento en {max(0, int(falta))} s…")
         sin_bajar = ahora - self._cooldown_ultimo_baja_t
         excedido = ahora - self._cooldown_desde - self._cooldown_falta_inicial
+        # diag-1afa5b02: al entrar a cooldown la falta inicial
+        # podia ser un placeholder de 20 s y la lectura real
+        # (dardos 73 s, canastas 879 s) la extendia; eso no es
+        # rearme falso. Si el vencimiento minimo cambio, se
+        # rearma la base (max 2 extensiones por episodio; la
+        # tercera ya cuenta como salida de salvaguarda).
+        vence_base = getattr(self, "_cooldown_vence_base", None)
+        if vence_base is None:
+            self._cooldown_vence_base = vence
+        elif abs(vence - vence_base) > 2.0:
+            ext = getattr(self, "_cooldown_extensiones", 0) + 1
+            self._cooldown_extensiones = ext
+            self._cooldown_vence_base = vence
+            if ext <= 2:
+                log("COOLDOWN_BASE_REARMADA", falta_s=round(falta, 1),
+                    extensiones=ext, actividad=modo_primero,
+                    nota="vencimiento minimo nuevo por lectura/"
+                         "partida terminada: rearmo la base, no "
+                         "es loop")
+                self._cooldown_desde = ahora
+                self._cooldown_falta_inicial = falta
+                self._cooldown_ultimo_baja_t = ahora
+                excedido = 0.0
+                sin_bajar = 0.0
         if sin_bajar >= 10.0 or excedido > 15.0:
             self._cooldown_salidas += 1
             log("COOLDOWN_SALVAGUARDA", falta_s=round(falta, 1),
@@ -11450,7 +11520,7 @@ class App:
                 continue
             m = re.fullmatch(r"\+(\d+)([A-Z]+)ORE", texto)
             if m:
-                avisos.append({"tipo": m.group(2) + " ORE",
+                avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
                                "cantidad": int(m.group(1)),
                                "texto": texto})
         return avisos, crudas
@@ -11535,7 +11605,7 @@ class App:
                 continue
             m = re.fullmatch(r"\+(\d+)([A-Z]+)ORE", texto)
             if m:
-                avisos.append({"tipo": m.group(2) + " ORE",
+                avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
                                "cantidad": int(m.group(1)),
                                "texto": texto})
         if avisos_tpl:

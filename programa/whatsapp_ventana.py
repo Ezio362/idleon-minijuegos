@@ -158,8 +158,13 @@ class _Vista:
         derecho. La caja de mensaje NO se exige: con foco el
         placeholder desaparece y OCR no la ve (diag-0738: chat
         Natalia abierto y envio rechazado por caja=False)."""
-        return bool(self.encabezado_chat(nombre)
-                    and (self.caja_mensaje or self.buscador))
+        # diag-1afa5b02: chat exacto ya abierto, pero buscador y
+        # placeholder no se leyeron por OCR (borrador presente,
+        # selector de emojis abierto) y el envio 3+3+3 fallo sin
+        # mandar. El encabezado exacto en el panel derecho, con
+        # la ventana ya verificada como WhatsApp por el titulo,
+        # basta: exigir buscador/caja rechazaba el chat bueno.
+        return bool(self.encabezado_chat(nombre))
 
     def resultado_chat(self, nombre):
         """Resultado exacto en la lista/búsqueda (panel izquierdo,
@@ -386,8 +391,13 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     """Deja abierto el chat exacto o devuelve (resultado, detalle)
     de fallo. (None, vista) si quedó abierto y confirmado."""
     vista = pantalla.vista(hwnd)
-    vista = _cerrar_o_ignorar_banner_obtener(
-        pantalla, hwnd, registro, vista=vista)
+    # diag-1afa5b02: si el chat exacto ya esta abierto no tocar
+    # la tarjeta «Obtener WhatsApp»: su X cayo sobre el boton de
+    # emojis y abrio el selector. Solo se cierra/ignora cuando
+    # hace falta el buscador para abrir otro chat.
+    if not vista.chat_confirmado(nombre_chat):
+        vista = _cerrar_o_ignorar_banner_obtener(
+            pantalla, hwnd, registro, vista=vista)
     _evidencia(pantalla, hwnd, registro, "abrir_chat", "antes",
                vista=vista)
     if vista.es_qr:
