@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-19"
+PROGRAMA_VERSION = "2026.12.17-20"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -75,13 +75,18 @@ _ERRORES_MARCAS = (
     "LOOP_DETENIDO", "PARADA_EMERGENCIA", "RECUPERACION_AGOTADA",
     "OMITIDO", "AMBIGUO", "DEBIL", "PLANTILLA_FALTA",
     "INALCANZABLE", "DESCARTADA", "NO_CONFIRMADO", "INCONSISTENTE",
-    "ACTUALIZAR_MANUAL_ERROR", "ADMIN_RECHAZADO", "SOSPECHOSA")
+    "ACTUALIZAR_MANUAL_ERROR", "ADMIN_PERMISOS_BLOQUEADO",
+    "SOSPECHOSA")
 
 def clasificar_salida(evento, datos=None):
     """funcionamiento | errores | logros para un evento de log."""
     datos = datos or {}
     ev = str(evento or "").upper()
-    texto = " ".join("%s=%s" % kv for kv in datos.items()).lower()
+    if ev in ("ARRANQUE", "AUTOPRUEBA", "DEPENDENCIA", "MONITOR",
+              "HOTKEYS", "VENTANA", "MODO_DESARROLLO"):
+        return "funcionamiento"  # diag-142a: no son errores
+    texto = " ".join("%s=%s" % kv for kv in datos.items()
+                     if kv[0] != "cfg").lower()
     resultado = str(datos.get("resultado", "")).lower()
     if resultado in ("acierto", "entro", "bullseye", "ok",
                      "mandado", "enviado"):
@@ -371,6 +376,20 @@ def _mineria_cal_elegir(tabla):
                 "razon": "ningún intervalo llegó a fracción 0.85; "
                          "el de más golpes/s (%.2f, fracción %.2f)"
                          % (mejor["golpes_s"], mejor["fraccion"])}
+    # diag-142a: tabla completa con mejor medido claro en
+    # golpes/s (0.45 s, ~1.0 golpes/s) y el programa decia
+    # «0.50 sin medir». Se usa el mejor medido con confianza
+    # baja dicha, en vez de descartarlo entero.
+    if mejor["golpes_s"] >= 0.8:
+        return {"elegido": mejor["intervalo"],
+                "confianza": "baja",
+                "cooldown_estimado_s": None,
+                "razon": "ningún intervalo tuvo respuesta casi "
+                         "total (mejor fracción %.2f); uso el de "
+                         "más golpes/s medido (%.2f) con "
+                         "confianza baja"
+                         % (max(f["fraccion"] for f in filas),
+                            mejor["golpes_s"])}
     return {"elegido": None, "confianza": "baja",
             "cooldown_estimado_s": None,
             "razon": "ningún intervalo tuvo respuesta casi total "
@@ -676,7 +695,10 @@ CAPTURA_FALLO_CLAVES = (
     "whatsapp", "error", "excepcion", "tiro-fallado",
     "jugando-sin-clic", "item-no-encontrado", "aviso-no",
     "juego-no-abierto", "inicio-dardos-no-arranca", "sin-mineral",
-    "drop-no-recogido", "xp-sin-leer")
+    "drop-no-recogido", "xp-sin-leer",
+    # Jose 2026-12-17: capturas de cada tiro e inicio para ver
+    # que hace mal; protegidas en el diagnostico como fallo.
+    "tiro-inicio", "tiro-antes", "tiro-clic", "tiro-resultado")
 
 
 def _es_captura_fallo(tipo):
@@ -1000,6 +1022,7 @@ DEFAULTS = {
                    "aprendizaje_enviado": 0, "hacer_previo": None,
                    "esperando_actualizacion": False,
                    "autoarranque": False,
+                   "pausa_manual": False, "motivo_pausa": "",
                    "chat_whatsapp": ""},
 }
 
@@ -1524,13 +1547,12 @@ def detect_dialogo_si_no(frame):
 
 
 
-# ---------- administrador: NO se pide por defecto ----------
-# La ventana de permiso es el UAC de Windows y no se puede saltar en
-# silencio. La solución es no pedir admin si no hace falta: captura,
-# clics, teclas, OCR y la sonda de solo lectura (procesos, línea de
-# comandos, puertos, asar, claves de AppData del propio usuario)
-# funcionan sin admin. Solo haría falta si el JUEGO corre elevado y
-# Windows bloquea los clics/teclas (o partes de la sonda) por eso.
+# ---------- administrador: NUNCA se pide (Jose 2026-12-17) ----------
+# Nada de UAC: el programa no se eleva en ningun caso. Captura,
+# clics, teclas, OCR y la sonda de solo lectura funcionan sin
+# admin; si el juego corre elevado y Windows bloquea los
+# clics/teclas o partes de la sonda, se sigue sin elevar y el
+# motivo queda en Errores y en el diagnostico.
 def _es_admin():
     """True/False si este programa corre como administrador; None si
     no se pudo saber (no Windows o error)."""
@@ -1578,21 +1600,20 @@ def _proceso_elevado(pid):
 
 def _decision_admin(es_admin, juego_elevado, ya_pedido=False,
                     clics_no_llegan=False, sonda_bloqueada=False):
-    """Decisión pura: ¿pedir administrador una vez o no pedir nada?
-    Sin admin + juego no elevado = no pide. Juego elevado (o clics
-    que no llegan pese a foco) + sin admin = pide UNA vez. Ya admin
-    o ya pedido esta sesión = no pide."""
-    if es_admin:
-        return {"accion": "ninguna", "razon": "ya_es_admin"}
-    if ya_pedido:
-        return {"accion": "ninguna", "razon": "ya_pedido_esta_sesion"}
+    """Decision pura: NUNCA pedir administrador (Jose
+    2026-12-17). Solo se anota el motivo del posible bloqueo por
+    permisos para Errores/diagnostico; la accion siempre es
+    seguir sin elevar."""
+    bloqueos = []
     if es_admin is False and juego_elevado:
-        return {"accion": "pedir_una_vez", "razon": "juego_elevado"}
+        bloqueos.append("juego_elevado")
     if es_admin is False and clics_no_llegan:
-        return {"accion": "pedir_una_vez", "razon": "clics_no_llegan"}
+        bloqueos.append("clics_no_llegan")
     if es_admin is False and sonda_bloqueada:
-        return {"accion": "pedir_una_vez", "razon": "sonda_bloqueada"}
-    return {"accion": "ninguna", "razon": "no_hace_falta"}
+        bloqueos.append("sonda_bloqueada")
+    return {"accion": "ninguna",
+            "razon": "nunca_pedir_admin",
+            "bloqueos_por_permisos": bloqueos}
 
 def _info_admin(procesos_juego):
     """Estado admin programa/juego para el diagnóstico. La sonda de
@@ -1620,6 +1641,7 @@ def _info_admin(procesos_juego):
         juego_elevado = None
     es_admin = _es_admin()
     return {"programa_admin": es_admin,
+            "nunca_pedir_admin": True,
             "juego_elevado": juego_elevado,
             "procesos_juego": detalle,
             "decision": _decision_admin(es_admin, juego_elevado),
@@ -2529,7 +2551,21 @@ class App:
         self.chat_whatsapp = tk.StringVar(
             value=str(_dev.get("chat_whatsapp") or ""))
         self._dev_corrida_desde = None
-        self.status = tk.StringVar(value="En pausa. Deja el juego visible y pulsa F8: aprendo solo.")
+        if _dev.get("pausa_manual"):
+            _status0 = ("En pausa porque pausaste tú antes de "
+                        "cerrar/actualizar. Pulsa F8 y sigo.")
+        elif _dev.get("autoarranque") or \
+                "--dev-autoarranque" in sys.argv:
+            _status0 = ("Actualicé: arranco solo con Minar, "
+                        "Dardos y Canastas…")
+        elif _dev.get("motivo_pausa"):
+            _status0 = "En pausa: %s. Pulsa F8 y sigo." % \
+                _dev["motivo_pausa"]
+        else:
+            _status0 = ("En pausa: aún no me has dado F8. "
+                        "Deja el juego visible y pulsa F8: "
+                        "aprendo solo.")
+        self.status = tk.StringVar(value=_status0)
         self.last_click = 0.0
         self.armed = True
         self.prev = None  # (t, valor) para velocidad
@@ -2546,7 +2582,7 @@ class App:
         self._health = {}  # nombre -> (ok, t) para semáforos
         self._capture_dir = os.path.join(DATA_DIR, "capturas")
         os.makedirs(self._capture_dir, exist_ok=True)
-        self._max_captures = 48
+        self._max_captures = 90  # 3 por tiro/inicio
         self._feedback_counts = {}
         # optimización de recursos
         self._mon = None            # monitor (dict mss) conocido
@@ -2675,11 +2711,12 @@ class App:
         self._aprendizaje_episodio = set()
         self._tiro_pendiente = None   # tiro esperando resultado observable
         self._sonda = {}
-        # Admin: no se pide por defecto. Solo una vez si el juego
-        # corre elevado / los clics no llegan. --admin-pedido marca
-        # la copia relanzada para no pedir en bucle.
-        self._admin_pedido = "--admin-pedido" in sys.argv
-        self._admin_info = {}
+        # Admin: NUNCA se pide (Jose 2026-12-17). Solo se anota
+        # una vez por motivo si algo se bloquea por permisos.
+        self._admin_bloqueos_avisados = set()
+        self._admin_info = {"nunca_pedir_admin": True,
+                            "bloqueos_por_permisos": [],
+                            "nota": "nunca pido administrador"}
         self._estado_completo = {}
         self._ultimo_estado_completo = 0.0
         self._espera_hasta = 0.0
@@ -2742,9 +2779,17 @@ class App:
                          daemon=True).start()
         # Tras auto-actualizarse en modo desarrollo: volver a
         # comenzar solo, traer IdleOn al frente y seguir.
-        if (_dev.get("autoarranque") and _dev.get("activo")) or \
+        if _dev.get("autoarranque") or \
                 "--dev-autoarranque" in sys.argv:
             self.root.after(1500, self._dev_autoarrancar)
+        else:
+            log("PAUSA_MOTIVO",
+                motivo=(_dev.get("motivo_pausa") or
+                        ("pausaste tú antes de cerrar/actualizar"
+                         if _dev.get("pausa_manual") else
+                         "aún no me has dado F8")),
+                nota="inicio en pausa; el motivo sale en la "
+                     "ventana y aqui en la Salida")
 
     def _stats_mineria_nuevas(self):
         return {"inicio": time.time(), "ores_total": 0,
@@ -2912,7 +2957,37 @@ class App:
         # la ventana se dimensiona para mostrarlo TODO sin cortarse
         # (Jose 2026-12-17) y si la pantalla es chica o el contenido
         # crece, el scroll deja ver el resto.
-        lienzo = tk.Canvas(self.root, highlightthickness=0)
+        # Pulido visual (mockup aprobado): fondo claro, tarjetas
+        # blancas, Segoe UI; sin cambiar ninguna funcion.
+        self.root.configure(bg="#f0f0f0")
+        estilo = ttk.Style(self.root)
+        try:
+            estilo.theme_use("clam")
+        except Exception:
+            pass
+        estilo.configure("TFrame", background="#f0f0f0")
+        estilo.configure("TLabel", background="#f0f0f0",
+                         foreground="#191919",
+                         font=("Segoe UI", 10))
+        estilo.configure("Tarjeta.TFrame", background="#ffffff")
+        estilo.configure("Tarjeta.TLabel", background="#ffffff",
+                         foreground="#191919",
+                         font=("Segoe UI", 10))
+        estilo.configure("TCheckbutton", background="#ffffff",
+                         foreground="#191919",
+                         font=("Segoe UI", 11, "bold"))
+        estilo.configure("TButton", background="#fafafa",
+                         foreground="#191919",
+                         bordercolor="#bebebe", relief="flat",
+                         padding=(10, 4), font=("Segoe UI", 10))
+        estilo.map("TButton",
+                   background=[("active", "#eef4fb"),
+                               ("pressed", "#dcebf8")])
+        estilo.configure("TEntry", fieldbackground="#ffffff",
+                         bordercolor="#bebebe",
+                         font=("Segoe UI", 10))
+        lienzo = tk.Canvas(self.root, highlightthickness=0,
+                           bg="#f0f0f0")
         barra = ttk.Scrollbar(self.root, orient="vertical",
                               command=lienzo.yview)
         lienzo.configure(yscrollcommand=barra.set)
@@ -2920,7 +2995,7 @@ class App:
         # aparece si de verdad no cabe en la pantalla.
         self._barra_ventana = barra
         lienzo.pack(side="left", fill="both", expand=True)
-        f = ttk.Frame(lienzo, padding=14)
+        f = ttk.Frame(lienzo, padding=(12, 10, 12, 10))
         ventana_id = lienzo.create_window((0, 0), window=f, anchor="nw")
         def _al_redimensionar(evento):
             lienzo.itemconfigure(ventana_id, width=evento.width)
@@ -2941,34 +3016,43 @@ class App:
         self.root.bind_all("<MouseWheel>", _rueda)
         self._lienzo = lienzo
         self._etiquetas_wrap = []
+        def tarjeta(padre):
+            return tk.Frame(padre, bg="#ffffff", bd=0,
+                            highlightbackground="#bebebe",
+                            highlightthickness=1)
         # Jose aprobo el mockup (2026-12-17): ventana media
         # pantalla con TODOS los datos reales y 3 salidas.
         cab = ttk.Frame(f); cab.pack(fill="x")
         ttk.Label(cab, text="IdleOn minijuegos",
-                  font=("", 17, "bold")).pack(side="left")
+                  font=("Segoe UI", 18, "bold")).pack(side="left")
         ttk.Label(cab, text="versión " + PROGRAMA_VERSION,
-                  font=("", 12, "bold"),
-                  foreground="#05a").pack(side="left", padx=18)
+                  font=("Segoe UI", 12, "bold"),
+                  foreground="#005aaa").pack(side="left", padx=18)
         self.corrida_label = tk.StringVar(value="● EN PAUSA")
-        ttk.Label(cab, textvariable=self.corrida_label,
-                  font=("", 12, "bold"),
-                  foreground="#080").pack(side="left", padx=8)
+        self.corrida_widget = ttk.Label(
+            cab, textvariable=self.corrida_label,
+            font=("Segoe UI", 12, "bold"), foreground="#a06400")
+        self.corrida_widget.pack(side="left", padx=8)
         self.sesion_label = tk.StringVar(value="sesión 00:00:00")
         ttk.Label(cab, textvariable=self.sesion_label,
-                  font=("", 11)).pack(side="right")
+                  font=("Segoe UI", 11),
+                  foreground="#5f5f5f").pack(side="right")
         self.estado_label = tk.StringVar(value="Estado: en pausa")
         ttk.Label(f, textvariable=self.estado_label,
-                  font=("", 11)).pack(anchor="w", pady=(2, 0))
+                  font=("Segoe UI", 11)).pack(anchor="w",
+                                              pady=(2, 0))
         self.origen_label = tk.StringVar(
             value="Arrancó desde: sin detectar aún")
         ttk.Label(f, textvariable=self.origen_label,
-                  font=("", 10), foreground="#555").pack(anchor="w")
+                  font=("Segoe UI", 10),
+                  foreground="#5f5f5f").pack(anchor="w")
         self._etiquetas_wrap.append(ttk.Label(
             f, textvariable=self.status, wraplength=640,
-            foreground="#0a5", font=("", 11)))
+            foreground="#008000", font=("Segoe UI", 11)))
         self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 4))
-        opc = ttk.LabelFrame(f, padding=6); opc.pack(fill="x")
-        fila1 = ttk.Frame(opc); fila1.pack(fill="x")
+        opc = tarjeta(f); opc.pack(fill="x", pady=(2, 0))
+        fila1 = tk.Frame(opc, bg="#ffffff")
+        fila1.pack(fill="x", padx=10, pady=(7, 0))
         for valor, texto in CHECKS_HACER.items():
             ttk.Checkbutton(fila1, text=texto,
                             variable=self.checks_hacer[valor],
@@ -2976,58 +3060,80 @@ class App:
         ttk.Checkbutton(fila1, text="Modo desarrollo",
                         variable=self.check_desarrollo).pack(
                             side="left", padx=14)
-        ttk.Label(fila1, text="Chat de WhatsApp:").pack(
+        ttk.Label(fila1, text="Chat de WhatsApp:",
+                  style="Tarjeta.TLabel").pack(
             side="left", padx=(8, 2))
         ttk.Entry(fila1, textvariable=self.chat_whatsapp,
                   width=16).pack(side="left")
-        ttk.Label(opc, text="Tras enviar diagnóstico: regresa al "
-                            "juego y sigue solo minando",
-                  font=("", 9), foreground="#555").pack(anchor="w")
+        tk.Label(opc, text="Tras enviar diagnóstico: regresa al "
+                           "juego y sigue solo minando",
+                 bg="#ffffff", fg="#5f5f5f",
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=10,
+                                             pady=(2, 7))
         self.dev_label = tk.StringVar(value="")
         self._etiquetas_wrap.append(ttk.Label(
             f, textvariable=self.dev_label, wraplength=640,
-            font=("", 10)))
+            font=("Segoe UI", 10)))
         self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 2))
-        ttk.Label(f, text="Cooldowns", font=("", 11, "bold")).pack(
-            anchor="w", pady=(4, 2))
+        ttk.Label(f, text="Cooldowns",
+                  font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", pady=(6, 3))
         cd_f = ttk.Frame(f); cd_f.pack(fill="x")
         cd_f.columnconfigure(0, weight=1)
         cd_f.columnconfigure(1, weight=1)
         self.cd_darts = tk.StringVar(value="Dardos\nsin leer aún")
         self.cd_hoops = tk.StringVar(value="Canastas\nsin leer aún")
+        self._cd_widgets = []
         for col, var in enumerate((self.cd_darts, self.cd_hoops)):
-            card = ttk.LabelFrame(cd_f, padding=8)
+            card = tarjeta(cd_f)
             card.grid(row=0, column=col, sticky="nsew",
-                      padx=(0, 4) if col == 0 else (4, 0))
-            ttk.Label(card, textvariable=var,
-                      font=("", 12, "bold"),
-                      justify="left").pack(anchor="w")
+                      padx=(0, 5) if col == 0 else (5, 0))
+            etiqueta = tk.Label(card, textvariable=var,
+                                bg="#ffffff", fg="#191919",
+                                font=("Segoe UI", 11, "bold"),
+                                justify="left")
+            etiqueta.pack(anchor="w", padx=12, pady=5)
+            self._cd_widgets.append(etiqueta)
         ttk.Label(f, text="Partida actual",
-                  font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
+                  font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", pady=(6, 2))
         pa_f = ttk.Frame(f); pa_f.pack(fill="x")
         pa_f.columnconfigure(0, weight=1)
         pa_f.columnconfigure(1, weight=1)
-        self.partida_darts = tk.StringVar(value="")
-        self.partida_hoops = tk.StringVar(value="")
+        self.partida_darts = tk.StringVar(
+            value="DARDOS\n— sin partida aún —")
+        self.partida_hoops = tk.StringVar(
+            value="CANASTAS\n— sin partida aún —")
+        self._partida_cards = []
         for col, var in enumerate((self.partida_darts,
                                    self.partida_hoops)):
-            card = ttk.LabelFrame(pa_f, padding=8)
+            card = tarjeta(pa_f)
             card.grid(row=0, column=col, sticky="nsew",
-                      padx=(0, 4) if col == 0 else (4, 0))
-            ttk.Label(card, textvariable=var, font=("", 11),
-                      justify="left").pack(anchor="w")
+                      padx=(0, 5) if col == 0 else (5, 0))
+            etiqueta = tk.Label(card, textvariable=var,
+                                bg="#ffffff", fg="#191919",
+                                font=("Segoe UI", 10),
+                                justify="left")
+            etiqueta.pack(anchor="w", padx=12, pady=6)
+            self._partida_cards.append((card, etiqueta))
         ttk.Label(f, text="Historial de partidas (esta sesión)",
-                  font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
-        hist_f = ttk.LabelFrame(f, padding=6); hist_f.pack(fill="x")
+                  font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", pady=(6, 2))
+        hist_f = tarjeta(f); hist_f.pack(fill="x")
         self.historial_label = tk.StringVar(value="")
-        ttk.Label(hist_f, textvariable=self.historial_label,
-                  font=("Consolas", 10), justify="left").pack(anchor="w")
-        ttk.Label(f, text="Minería", font=("", 11, "bold")).pack(
+        tk.Label(hist_f, textvariable=self.historial_label,
+                 bg="#ffffff", fg="#191919",
+                 font=("Consolas", 10),
+                 justify="left").pack(anchor="w", padx=12, pady=5)
+        ttk.Label(f, text="Minería",
+                  font=("Segoe UI", 11, "bold")).pack(
             anchor="w", pady=(6, 2))
         self.ctrl_label = tk.StringVar(value="")
         self.stats_label = tk.StringVar(value="")
-        min_f = ttk.LabelFrame(f, padding=8)
+        min_f = tarjeta(f)
         min_f.pack(fill="x", pady=(0, 4))
+        for i in range(5):
+            min_f.columnconfigure(i, weight=1)
         self.ores_label = tk.StringVar(value="0")
         self.ores_hora_label = tk.StringVar(value="—")
         self.xp_label = tk.StringVar(value="0")
@@ -3039,21 +3145,29 @@ class App:
                   ("XP por hora", self.xp_hora_label),
                   ("Tiempo minando", self.tiempo_label)]
         for i, (titulo, var) in enumerate(celdas):
-            celda = ttk.Frame(min_f)
-            celda.grid(row=0, column=i, padx=10, sticky="w")
-            ttk.Label(celda, text=titulo,
-                      font=("", 9)).pack(anchor="w")
-            ttk.Label(celda, textvariable=var,
-                      font=("", 17, "bold")).pack(anchor="w")
-        et_stats = ttk.Label(min_f, textvariable=self.stats_label,
-                             font=("", 10), wraplength=640)
+            celda = tk.Frame(min_f, bg="#ffffff")
+            celda.grid(row=0, column=i, padx=(14, 6), sticky="w",
+                       pady=(5, 0))
+            tk.Label(celda, text=titulo, bg="#ffffff",
+                     fg="#5f5f5f",
+                     font=("Segoe UI", 9)).pack(anchor="w")
+            tk.Label(celda, textvariable=var, bg="#ffffff",
+                     fg="#191919",
+                     font=("Segoe UI", 17, "bold")).pack(anchor="w")
+        et_stats = tk.Label(min_f, textvariable=self.stats_label,
+                            bg="#ffffff", fg="#191919",
+                            font=("Segoe UI", 10), wraplength=640,
+                            justify="left")
         et_stats.grid(row=1, column=0, columnspan=5, sticky="w",
-                      pady=(4, 0))
-        et_ctrl = ttk.Label(min_f, textvariable=self.ctrl_label,
-                            font=("", 11), wraplength=640)
-        et_ctrl.grid(row=2, column=0, columnspan=5, sticky="w")
+                      padx=14, pady=(4, 0))
+        et_ctrl = tk.Label(min_f, textvariable=self.ctrl_label,
+                           bg="#ffffff", fg="#005aaa",
+                           font=("Segoe UI", 11), wraplength=640,
+                           justify="left")
+        et_ctrl.grid(row=2, column=0, columnspan=5, sticky="w",
+                     padx=14, pady=(0, 5))
         self._etiquetas_wrap += [et_stats, et_ctrl]
-        btns = ttk.Frame(f); btns.pack(anchor="w", pady=8)
+        btns = ttk.Frame(f); btns.pack(anchor="w", pady=(6, 2))
         ttk.Button(btns, text="▶ Iniciar / Pausar (F8)", command=self.toggle).pack(side="left", padx=2)
         ttk.Button(btns, text="⛔ Detener (F9)", command=self.stop).pack(side="left", padx=2)
         ttk.Button(btns, text="Crear diagnóstico",
@@ -3067,33 +3181,39 @@ class App:
         self.btn_probar_envio.pack(side="left", padx=2)
         self.diag_check = tk.StringVar(value="")
         self.diag_check_label = ttk.Label(
-            f, textvariable=self.diag_check, font=("", 11, "bold"))
+            f, textvariable=self.diag_check,
+            font=("Segoe UI", 11, "bold"))
         self.diag_check_label.pack(anchor="w", pady=(2, 4))
         # 3 salidas en columnas, como el mockup aprobado.
-        ttk.Label(f, text="Salidas", font=("", 11, "bold")).pack(
-            anchor="w", pady=(2, 2))
+        ttk.Label(f, text="Salidas",
+                  font=("Segoe UI", 11, "bold")).pack(
+            anchor="w", pady=(6, 3))
         sal_f = ttk.Frame(f); sal_f.pack(fill="both", expand=True)
         self.salidas = {}
         for col, (clase, titulo, color) in enumerate((
-                ("funcionamiento", "FUNCIONAMIENTO", "#05a"),
-                ("errores", "ERRORES", "#c00"),
-                ("logros", "LOGROS", "#080"))):
+                ("funcionamiento", "FUNCIONAMIENTO", "#005aaa"),
+                ("errores", "ERRORES", "#b90000"),
+                ("logros", "LOGROS", "#008000"))):
             sal_f.columnconfigure(col, weight=1)
-            marco = ttk.LabelFrame(sal_f, padding=4)
-            marco.configure(labelwidget=ttk.Label(
-                marco, text=titulo, foreground=color,
-                font=("", 10, "bold")))
+            marco = tarjeta(sal_f)
             marco.grid(row=0, column=col, sticky="nsew",
-                       padx=2)
-            texto = tk.Text(marco, height=9, width=34, wrap="word",
-                            font=("Consolas", 8),
+                       padx=(0, 5) if col == 0 else
+                       (5, 0) if col == 2 else 5)
+            tk.Label(marco, text=titulo, bg="#f5f5f5",
+                     fg=color, anchor="w",
+                     font=("Segoe UI", 10, "bold")).pack(
+                fill="x", padx=1, pady=(1, 0), ipadx=8, ipady=4)
+            texto = tk.Text(marco, height=6, width=34, wrap="word",
+                            font=("Segoe UI", 9), bg="#ffffff",
+                            fg="#191919", bd=0,
+                            highlightthickness=0, padx=8, pady=5,
                             state="disabled")
-            texto.tag_configure("clase", foreground=color)
+            texto.tag_configure("clase", foreground="#191919")
             barra = ttk.Scrollbar(marco, orient="vertical",
                                   command=texto.yview)
             texto.configure(yscrollcommand=barra.set)
-            barra.pack(side="right", fill="y")
-            texto.pack(side="left", fill="both", expand=True)
+            # como el mockup: sin barra visible (rueda del mouse)
+            texto.pack(fill="both", expand=True)
             self.salidas[clase] = texto
         self.salida = self.salidas["funcionamiento"]
         for clase, linea in _salida_lineas[-120:]:
@@ -3351,6 +3471,32 @@ class App:
                                                   "hoops", ahora))
             self.partida_darts.set(self._texto_partida("darts"))
             self.partida_hoops.set(self._texto_partida("hoops"))
+            # pulido: colores de estado como el mockup
+            try:
+                self.corrida_widget.configure(
+                    foreground="#008000" if self.running
+                    else "#a06400")
+                for var, etiqueta in zip(
+                        (self.cd_darts, self.cd_hoops),
+                        getattr(self, "_cd_widgets", [])):
+                    texto_cd = var.get()
+                    etiqueta.configure(fg=(
+                        "#a06400" if "en cooldown" in texto_cd
+                        else "#005aaa" if "en partida" in texto_cd
+                        else "#008000" if "listo" in texto_cd
+                        else "#191919"))
+                for var, (card, etiqueta) in zip(
+                        (self.partida_darts, self.partida_hoops),
+                        getattr(self, "_partida_cards", [])):
+                    en_curso = "EN CURSO" in var.get()
+                    fondo = "#f0f8ff" if en_curso else "#ffffff"
+                    card.configure(
+                        bg=fondo,
+                        highlightbackground=("#005aaa" if en_curso
+                                             else "#bebebe"))
+                    etiqueta.configure(bg=fondo)
+            except Exception:
+                pass
             self.historial_label.set(self._texto_historial())
             cal = self._mineria_cal_cfg()
             intervalo = self._mineria_intervalo_base()
@@ -3358,8 +3504,7 @@ class App:
                 texto_ctrl = ("Velocidad de minado: midiendo… "
                               "(probando Ctrl cada %.2f s)"
                               % self._ctrl_intervalo)
-            elif cal.get("elegido") and cal.get("confianza") in (
-                    "alta", "media"):
+            elif cal.get("elegido"):
                 golpes_min = None
                 fila = (cal.get("tabla") or {}).get(
                     str(cal["elegido"])) or {}
@@ -3449,6 +3594,22 @@ class App:
 
     def toggle(self, fuente="boton"):
         self.running = not self.running
+        # motivo de pausa persistido y visible (Jose: por que
+        # inicio en pausa); arrancar lo limpia, pausar a mano
+        # (F8/boton) lo deja guardado para el siguiente inicio
+        try:
+            _dev = self._dev_cfg()
+            if self.running:
+                _dev["pausa_manual"] = False
+                _dev["motivo_pausa"] = ""
+            elif fuente in ("F8", "boton"):
+                _dev["pausa_manual"] = True
+                _dev["motivo_pausa"] = (
+                    "pausaste tú con %s" %
+                    ("F8" if fuente == "F8" else "el botón"))
+            self._persistir()
+        except Exception:
+            pass
         self.armed = True; self.prev = None
         if getattr(self, "running", False):
             self._parada_info = None
@@ -3501,7 +3662,12 @@ class App:
             self._terminar_mineria("pausa manual")
             self._pausa_progreso_desde = None  # pausado por Jose: no cuenta
             self._set_estado("pausa", "pausa manual")
-            self._set_status("En pausa.")
+            self._set_status(
+                "En pausa porque pausaste tú (%s). Si actualizo "
+                "o cierro, sigo en pausa hasta que des F8." %
+                ("F8" if fuente == "F8" else "botón"))
+            log("PAUSA_MOTIVO", motivo="pausa manual de Jose",
+                fuente=fuente)
 
     def stop(self, fuente="boton"):
         # F9 de Jose: no es error, no se manda diagnóstico solo
@@ -3517,7 +3683,15 @@ class App:
         self._set_estado("pausa", "parada de emergencia")
         log("PARADA_EMERGENCIA", fuente=fuente, modo=self.mode.get())
         self._summary("parada de emergencia")
-        self._set_status("⛔ Parada de emergencia. En pausa.")
+        try:
+            _dev = self._dev_cfg()
+            _dev["pausa_manual"] = True
+            _dev["motivo_pausa"] = "parada de emergencia (F9)"
+            self._persistir()
+        except Exception:
+            pass
+        self._set_status("⛔ Parada de emergencia (F9). En "
+                         "pausa hasta que des F8.")
 
     def _hotkeys(self):
         try:
@@ -3605,7 +3779,7 @@ class App:
             time.sleep(espera_s)
             try:
                 foto, _ = self._grab()
-                self._queue_annotated(foto, mode, "inicio-tras-clic", det)
+                self._queue_annotated(foto, mode, "tiro-resultado-inicio-tras-clic", det)
             except Exception:
                 log_error("captura tras clic de inicio")
         threading.Thread(target=_hilo, daemon=True).start()
@@ -3811,7 +3985,9 @@ class App:
                     cv2.line(img, (int(hx), int(hy)),
                              (int(det["rojo_cx"]), int(det["impacto_y"])), (255, 255, 0), 3)
                     cruz(det["rojo_cx"], det["impacto_y"], (255, 255, 0))
-                    texto(f"ang {det['angulo_deg']:+.1f} err {det['error_px']:+.0f}px "
+                    texto(f"ang {det['angulo_deg']:+.1f} "
+                          f"obj {det.get('angulo_objetivo') or 0:+.1f} "
+                          f"err {det['error_px']:+.0f}px "
                           f"viento {det['viento_mph']:.0f}mph", 30, 50)
             if mode == "hoops" and det.get("platform"):
                 for clave, color in (("plataforma", (0, 255, 0)), ("aro", (255, 0, 0))):
@@ -4086,9 +4262,10 @@ class App:
                                self, "_captura_envio_error", None),
                            "nota": "captura de pantalla de la PC "
                                    "al mandar el diagnóstico "
-                                   "(juego + programa); va en "
-                                   "capturas/captura-envio.jpg y "
-                                   "como imagen en el chat"},
+                                   "(juego + programa); va solo "
+                                   "dentro del zip en "
+                                   "capturas/captura-envio.jpg, "
+                                   "ya no como imagen en el chat"},
                        "sin_avance": self._sin_avance_info,
                        "loop": self._loop_info,
                        "parada": getattr(self, "_parada_info", None),
@@ -4435,6 +4612,21 @@ class App:
         # Modo desarrollo sigue activo.
         for var in self.checks_hacer.values():
             var.set(True)
+        if dev.get("pausa_manual"):
+            # Jose pauso a mano antes de actualizar: se respeta
+            # y se dice claro, no arranco solo a escondidas.
+            self._set_status(
+                "Actualicé y dejé Minar, Dardos y Canastas "
+                "marcados, pero NO arranco solo porque pausaste "
+                "tú antes de actualizar. Pulsa F8 y sigo.")
+            log("PAUSA_MOTIVO",
+                motivo="pausa manual de Jose antes de actualizar",
+                nota="autoarranque respetado: sigo en pausa "
+                     "hasta F8")
+            return
+        self._set_status(
+            "Actualicé en modo desarrollo: arranco solo con "
+            "Minar, Dardos y Canastas…")
         log("DESARROLLO_AUTOARRANQUE_TODAS",
             hacer=self._hacer(),
             nota="tras actualizar en modo desarrollo: Minar, "
@@ -4446,12 +4638,36 @@ class App:
         # arranco a ciegas: paro con motivo y mando diagnóstico.
         if not self._asegurar_idleon_al_frente(
                 "tras actualizar, para comenzar solo"):
+            if not getattr(self, "_autoarranque_reintento", False):
+                self._autoarranque_reintento = True
+                self._set_status(
+                    "Actualicé, pero IdleOn no llegó al frente: "
+                    "reintento en 5 s antes de quedarme en pausa.")
+                log("PAUSA_MOTIVO",
+                    motivo="IdleOn no llego al frente tras "
+                           "actualizar; reintento en 5 s")
+                self.root.after(5000, self._dev_autoarrancar)
+                return
+            dev["motivo_pausa"] = (
+                "no pude traer IdleOn al frente tras actualizar")
+            self._persistir()
             self._set_status(
-                "No pude traer IdleOn al frente tras actualizar: "
-                "me detuve y te mando el diagnóstico solo.")
+                "En pausa: no pude traer IdleOn al frente tras "
+                "actualizar. Deja el juego visible y pulsa F8.")
+            log("PAUSA_MOTIVO",
+                motivo="IdleOn no llego al frente tras actualizar",
+                nota="quedo en pausa con el motivo en ventana")
             return
         if not self.running:
             self.toggle("desarrollo")
+        if not self.running:
+            dev["motivo_pausa"] = "el autoarranque no pudo iniciar"
+            self._persistir()
+            self._set_status(
+                "En pausa: el autoarranque tras actualizar no "
+                "pudo iniciar. Pulsa F8 y sigo.")
+            log("PAUSA_MOTIVO",
+                motivo="autoarranque tras actualizar no inicio")
 
     def _traer_idleon_al_frente(self, contexto=""):
         """Trae la ventana DEL JUEGO («Legends Of Idleon») al
@@ -4852,9 +5068,10 @@ class App:
         self._dev_enviando_desde = time.time()
         resultado_envio = None
         try:
-            # Captura primero: queda dentro del diagnóstico y
-            # sale como imagen junto al archivo. Si falla, el
-            # error ya quedó en la Salida y se manda igual.
+            # Captura primero: queda SOLO dentro del
+            # diagnóstico (Jose: ya no mandarla como imagen
+            # en WhatsApp). Si falla, el error ya quedó en
+            # la Salida y se manda igual.
             captura_envio = self._captura_para_envio(
                 motivo=(parada["detalle"] if parada else motivo))
             ruta = self.create_diagnostic(
@@ -4883,11 +5100,7 @@ class App:
                     + ((" — me detuve: " + parada["detalle"])
                        if parada else ""),
                     registro=_reg, captura_ruta=captura,
-                    ruta_imagen=captura_envio,
-                    mensaje_imagen=(
-                        "captura de pantalla de mi PC al mandar "
-                        "el diagnóstico IdleOn v"
-                        + PROGRAMA_VERSION))
+                    ruta_imagen=None, mensaje_imagen=None)
             resultado_envio = resultado
             # Jose: si no logra mandarlo por WhatsApp, el detalle
             # va agregándose al diagnóstico en cada intento.
@@ -4927,8 +5140,9 @@ class App:
                 motivo=motivo)
             if resultado == "ok" and prueba:
                 self._dev_estado = (
-                    "Prueba de envío OK: el diagnóstico y la "
-                    "captura llegaron al chat «%s»." % nombre_chat)
+                    "Prueba de envío OK: el diagnóstico llegó "
+                    "al chat «%s» (sin captura suelta)."
+                    % nombre_chat)
                 self._dev_fallos = 0
             elif resultado == "ok":
                 if parada:
@@ -5063,8 +5277,23 @@ class App:
                     detiene=False)
             return
         dev = self._dev_cfg()
-        dev["autoarranque"] = True
+        # Autoarranque tras actualizar: en modo desarrollo
+        # siempre (salvo pausa manual de Jose, que se respeta
+        # y se dice al abrir); fuera de desarrollo, solo si
+        # estaba corriendo, para no quedar en pausa de la nada.
+        dev["autoarranque"] = bool(
+            (dev.get("activo") or self.running)
+            and not dev.get("pausa_manual"))
+        if dev.get("pausa_manual"):
+            dev["motivo_pausa"] = (
+                "pausaste tú antes de actualizar")
         self._persistir()
+        log("ACTUALIZACION_AUTOARRANQUE",
+            autoarranque=dev["autoarranque"],
+            pausa_manual=bool(dev.get("pausa_manual")),
+            nota="al reiniciar arranco solo con Minar, Dardos "
+                 "y Canastas" if dev["autoarranque"] else
+                 "al reiniciar quedo en pausa y digo el motivo")
         self._dev_estado = (
             "Actualizado a %s. Me reinicio solo…" % nueva.get(
                 "version"))
@@ -5073,7 +5302,9 @@ class App:
         self._soltar_mouse()
         script = os.path.join(BASE, "idleon_minijuegos.py")
         import subprocess as _sp
-        _sp.Popen([sys.executable, script, "--dev-autoarranque"],
+        _sp.Popen([sys.executable, script] +
+                  (["--dev-autoarranque"]
+                   if dev.get("autoarranque") else []),
                   cwd=EXE_DIR)
         log("DESARROLLO_REINICIO", version=nueva.get("version"))
         os._exit(0)
@@ -6712,10 +6943,14 @@ class App:
         """Intervalo eficiente guardado si la calibración fue
         confiable; si no, el 0.5 s de siempre."""
         cal = self._mineria_cal_cfg()
-        if cal.get("confianza") in ("alta", "media") \
-                and cal.get("elegido"):
+        if cal.get("elegido"):
             return max(MINERIA_CTRL_MIN_S,
                        min(MINERIA_CTRL_MAX_S, float(cal["elegido"])))
+        guardado = (getattr(self, "cfg", {}) or {}).get(
+            "mineria_ctrl_intervalo_s")
+        if guardado:
+            return max(MINERIA_CTRL_MIN_S,
+                       min(MINERIA_CTRL_MAX_S, float(guardado)))
         return MINERIA_CTRL_INTERVALO_S
 
 
@@ -9001,19 +9236,18 @@ try {
                 juego_elevado=adm.get("juego_elevado"),
                 decision=adm.get("decision"),
                 partes_con_error=adm.get("partes_con_error"),
-                nota="sin admin por defecto; la sonda de solo lectura "
-                     "no lo necesita")
+                nota="nunca pido administrador; la sonda de solo "
+                     "lectura no lo necesita")
             self._revisar_admin()
         except Exception:
             log_error("sonda de datos del juego")
 
     def _revisar_admin(self, clics_no_llegan=False):
-        """Pide administrador UNA sola vez y solo si hace falta: el
-        juego corre elevado (Windows bloquea clics/teclas de un
-        programa sin elevar) o los clics no llegan pese a foco. La
-        ventana de permiso es el UAC de Windows, no se puede saltar;
-        por eso no se pide sin necesidad. Si Jose dice que no, sigue
-        normal y no vuelve a pedir en esta sesión."""
+        """NUNCA pide administrador (Jose 2026-12-17: que no salga
+        la ventana de Windows). Si el juego corre elevado, los
+        clics no llegan o la sonda se bloquea por permisos, sigue
+        sin elevar y el motivo queda en Errores y en el
+        diagnostico (admin.bloqueos_por_permisos)."""
         adm = (self._sonda.get("admin") or {}) if self._sonda else {}
         es_admin = adm.get("programa_admin", _es_admin())
         juego_elevado = adm.get("juego_elevado")
@@ -9024,63 +9258,46 @@ try {
             "access denied", "permission denied", "permiso denegado"))
         decision = _decision_admin(
             es_admin, juego_elevado,
-            ya_pedido=getattr(self, "_admin_pedido", False),
             clics_no_llegan=clics_no_llegan,
             sonda_bloqueada=sonda_bloqueada)
+        bloqueos = decision.get("bloqueos_por_permisos") or []
         self._admin_info = dict(adm)
+        self._admin_info["nunca_pedir_admin"] = True
         self._admin_info["decision"] = decision
-        self._admin_info["ya_pedido_esta_sesion"] = bool(
-            getattr(self, "_admin_pedido", False))
+        self._admin_info["bloqueos_por_permisos"] = bloqueos
         log("ADMIN_DECISION", **decision, programa_admin=es_admin,
-            juego_elevado=juego_elevado, clics_no_llegan=clics_no_llegan,
-            sonda_bloqueada=sonda_bloqueada)
-        if decision["accion"] != "pedir_una_vez" or os.name != "nt":
-            return False
-        self._admin_pedido = True
-        self._admin_info["ya_pedido_esta_sesion"] = True
-        razon = {
+            juego_elevado=juego_elevado,
+            clics_no_llegan=clics_no_llegan,
+            sonda_bloqueada=sonda_bloqueada,
+            nota="nunca pido administrador; sigo sin elevar")
+        motivos = {
             "juego_elevado": "el juego corre como administrador y "
-                             "Windows bloquea mis clics/teclas",
+                             "Windows puede bloquear mis clics/teclas",
+            "clics_no_llegan": "los clics no estan llegando al juego",
             "sonda_bloqueada": "una parte de la lectura de datos del "
-                               "juego se bloqueó por permisos",
-        }.get(decision["razon"], "los clics no están llegando al juego")
-        self._set_status(
-            f"Necesito permiso de administrador una vez: {razon}. "
-            "Acepta la ventana de Windows; si dices que no, sigo "
-            "normal y no vuelvo a pedir.")
-        log("ADMIN_PEDIDO", razon=decision["razon"])
-        try:
-            import ctypes
-            if _EXE:
-                destino, params = _EXE, "--admin-pedido"
-            else:
-                destino = sys.executable
-                params = (f'"{os.path.abspath(__file__)}" '
-                          "--admin-pedido")
-            r = ctypes.windll.shell32.ShellExecuteW(
-                None, "runas", destino, params, EXE_DIR, 1)
-        except Exception:
-            log_error("pedir administrador")
-            r = 0
-        if r and int(r) > 32:
-            log("ADMIN_ACEPTADO",
-                nota="la copia con administrador sigue; esta se cierra")
-            self._set_status("Con permiso de administrador sigo en la "
-                             "otra ventana; esta se cierra.")
-            try:
-                self.stop("relevo admin")
-            except Exception:
-                pass
-            try:
-                self.root.after(300, self.root.destroy)
-            except Exception:
-                pass
-            return True
-        log("ADMIN_RECHAZADO",
-            nota="Jose dijo que no o Windows no lo permitió; sigo sin "
-                 "admin y no vuelvo a pedir esta sesión")
-        self._set_status("Sin administrador sigo normal; no te lo "
-                         "vuelvo a pedir en esta sesión.")
+                               "juego se bloqueo por permisos",
+        }
+        avisados = getattr(self, "_admin_bloqueos_avisados", None)
+        if avisados is None:
+            avisados = self._admin_bloqueos_avisados = set()
+        for bloqueo in bloqueos:
+            if bloqueo in avisados:
+                continue
+            avisados.add(bloqueo)
+            log("ADMIN_PERMISOS_BLOQUEADO", motivo=bloqueo,
+                detalle=motivos.get(bloqueo, bloqueo),
+                programa_admin=es_admin,
+                juego_elevado=juego_elevado,
+                nota="sigo sin administrador, no pido la ventana "
+                     "de Windows; si el juego corre como "
+                     "administrador, cerrarlo y abrirlo normal "
+                     "quita el bloqueo")
+            if bloqueo in ("juego_elevado", "clics_no_llegan"):
+                self._set_status(
+                    "Ojo: %s. Sigo sin pedir administrador; si "
+                    "abres el juego normal (sin administrador) "
+                    "los clics llegan seguro."
+                    % motivos.get(bloqueo, bloqueo))
         return False
 
     def _detectar_estado_completo(self, frame, half, full):
@@ -9248,28 +9465,18 @@ try {
         return despues
 
     def _resultado_auto(self, modo, resultado, detalle=None):
-        # Jose: captura bien sacada cuando no acierte. Antes del
-        # tiro, el clic y el resultado, anotadas con el resultado
-        # y el error; las de fallo no se descartan por parecerse.
-        if resultado != "acierto":
-            fotos = getattr(self, "_fotos_ultimo_tiro", {}) or {}
-            det_cap = {"motivo_captura":
-                       "tiro %s: resultado=%s error=%s" % (
-                           modo, resultado,
-                           (detalle or {}).get(
-                               "error_y",
-                               (detalle or {}).get("error_x")))}
-            if fotos.get("antes") is not None:
-                self._captura_fallo(
-                    "tiro-fallado-antes-" + str(resultado), modo,
-                    det_cap, frame=fotos["antes"])
-            if fotos.get("clic") is not None:
-                self._captura_fallo(
-                    "tiro-fallado-clic-" + str(resultado), modo,
-                    det_cap, frame=fotos["clic"])
-            self._captura_fallo(
-                "tiro-fallado-resultado-" + str(resultado), modo,
-                det_cap)
+        # Jose 2026-12-17: capturas de CADA tiro (antes y clic
+        # ya se guardaron al clicar; aqui el resultado, acierte
+        # o falle) dentro del diagnostico, nunca sueltas por
+        # WhatsApp, para ver que esta haciendo mal.
+        det_cap = {"motivo_captura":
+                   "tiro %s: resultado=%s error=%s" % (
+                       modo, resultado,
+                       (detalle or {}).get(
+                           "error_y",
+                           (detalle or {}).get("error_x")))}
+        self._captura_fallo(
+            "tiro-resultado-" + str(resultado), modo, det_cap)
         # Cerrar el tiro en la tabla del diagnóstico.
         detalle0 = detalle or {}
         for tiro in reversed(getattr(self, "_tiros_diag", [])):
@@ -9432,6 +9639,7 @@ try {
                     self._auto_diag("inicio-dardos-sin-disparo")
                     # 3 clics sin disparo pese a activar la ventana:
                     # puede ser el juego elevado bloqueando clics.
+                    # No se pide admin: se anota y se sigue.
                     self._revisar_admin(clics_no_llegan=True)
             else:
                 self._queue_annotated(frame, "darts",
@@ -9457,6 +9665,17 @@ try {
                      "y_cruce_tablero": round(y_cruce, 1),
                      "error_y": round(error_y, 1),
                      "angulo_objetivo_despues": nuevo})
+            self._captura_fallo(
+                "tiro-resultado-inicio-"
+                + ("en-tablero" if en_tablero else "fuera"),
+                "darts",
+                {"motivo_captura":
+                 "inicio dardos: primer acierto arranca la "
+                 "partida; en_tablero=%s error_y=%+.0f "
+                 "angulo=%s objetivo_despues=%s"
+                 % (en_tablero, error_y,
+                    det.get("angulo_deg"), nuevo)},
+                frame=frame)
             log("INICIO_OBSERVADO", lanzamiento=self._inicio_lanzamientos,
                 angulo_objetivo_despues=nuevo, **detalle,
                 nota="dardo observado en vuelo; ajusto el ángulo del "
@@ -10240,8 +10459,28 @@ try {
                                                     "det": dict(det), "observaciones": []}
                         self._fotos_ultimo_tiro = {
                             "antes": foto_previa, "clic": None}
+                        _pa = getattr(self, "_partidas", {}).get(mode) or {}
+                        _es_inicio = bool(
+                            (self._inicio_dardos and mode == "darts")
+                            or not (_pa.get("aciertos")
+                                    or _pa.get("fallos")))
+                        det["es_inicio"] = _es_inicio
+                        det["motivo_captura"] = (
+                            "%s %s: %s objetivo=%s error=%s"
+                            % ("inicio" if _es_inicio else "tiro",
+                               mode,
+                               ("angulo=%s" % det.get("angulo_deg")
+                                if mode == "darts" else
+                                "diferencia=%s" % det.get("diferencia")),
+                               det.get("angulo_objetivo")
+                               if mode == "darts"
+                               else det.get("objetivo"),
+                               det.get("error_px")))
                         if foto_previa is not None:
-                            self._queue_annotated(foto_previa, mode, "antes-del-tiro", det)
+                            self._queue_annotated(
+                                foto_previa, mode,
+                                "tiro-antes-inicio" if _es_inicio
+                                else "tiro-antes", det)
                         s["clicks"] += 1
                         if not (self._inicio_dardos and mode == "darts"):
                             reg = self.intentos.setdefault(
@@ -10267,17 +10506,18 @@ try {
                             "resultado": None})
                         del self._tiros_diag[:-60]
                         self._marcar_avance(f"tiro hecho ({mode})", forzar=True)
-                    if not (self._inicio_dardos and mode == "darts"
-                            and not self.test_mode.get()):
+                    if not self.test_mode.get():
                         try:
                             foto, _ = self._grab()
                             self._last_full = foto
                             if getattr(self, "_fotos_ultimo_tiro",
                                        None) is not None:
                                 self._fotos_ultimo_tiro["clic"] = foto
-                            self._queue_annotated(foto, mode,
-                                                  "clic-prueba" if self.test_mode.get() else "clic",
-                                                  det)
+                            self._queue_annotated(
+                                foto, mode,
+                                "tiro-clic-inicio"
+                                if det.get("es_inicio")
+                                else "tiro-clic", det)
                         except Exception:
                             log_error("captura anotada")
                     self.last_click = now; self.armed = False

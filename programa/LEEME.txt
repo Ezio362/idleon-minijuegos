@@ -7,13 +7,12 @@ LO ÚNICO QUE TIENES QUE HACER
    (SmartScreen, porque el exe no está firmado), dale «Más
    información» y «Ejecutar de todas formas».
    (El zip con iniciar.bat queda solo como respaldo.)
-   No pide permisos de administrador: no hacen falta para jugar
-   por pantalla ni para leer los datos del juego (esa lectura es
-   de solo lectura). La ventana de permiso es de Windows y no se
-   puede saltar, así que solo la verías si el juego corriera como
-   administrador y eso bloqueara los clics: en ese caso el
-   programa te lo pide una sola vez explicándote por qué, y si
-   dices que no, sigue normal y no vuelve a pedir en esa sesión.
+   Nunca pide permisos de administrador: no hacen falta para
+   jugar por pantalla ni para leer los datos del juego (esa
+   lectura es de solo lectura). Si el juego corriera como
+   administrador y eso bloqueara los clics, el programa sigue
+   sin pedir la ventana de Windows y deja el motivo en Errores
+   y en el diagnóstico; abrir el juego normal quita el bloqueo.
 2. Deja IdleOn abierto y visible. Ni el inventario tienes que abrir.
 3. Pulsa F8 y ya. F9 detiene todo al instante.
 

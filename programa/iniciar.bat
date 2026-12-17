@@ -1,9 +1,8 @@
 @echo off
 cd /d "%~dp0"
-rem Sin administrador por defecto: no hace falta para capturar,
-rem clicar ni para la sonda de solo lectura. El programa solo
-rem lo pide una vez si el juego corre elevado y Windows
-rem bloquea los clics/teclas.
+rem Nunca pide administrador: no hace falta para capturar,
+rem clicar ni para la sonda de solo lectura, y Jose pidio que
+rem no salga la ventana de permiso de Windows.
 :preparar
 set "VPY=.venv\Scripts\python.exe"
 set "LOG=instalacion.log"
