@@ -248,3 +248,14 @@ momento como imagen en el mismo chat (la ventana de IdleOn y la
 del programa). Esa captura también queda dentro del diagnóstico.
 Si la captura falla, el error sale en la Salida y el archivo se
 manda igual.
+
+Si el programa se detiene por cualquier razón que no seas tú
+(atasco, loop, error repetido, fallo al actualizar o que la
+ventana de IdleOn no llegue al frente porque otra ventana la
+tapa), en modo desarrollo manda solo el diagnóstico por WhatsApp
+Web con la captura y el motivo, sin esperar a recopilar datos,
+una vez por parada. Si pausas tú con F8, detienes con F9 o
+cierras la ventana, no manda nada: eso no es un error. Al
+arrancar, tras actualizar y tras mandar el archivo, trae la
+ventana de IdleOn al frente y verifica que quedó enfocada; si
+no puede, lo dice en la Salida y manda el diagnóstico.

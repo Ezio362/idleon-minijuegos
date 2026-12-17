@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-9"
+PROGRAMA_VERSION = "2026.12.17-10"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -2192,6 +2192,14 @@ class App:
         self._dev_estado = ""       # texto simple para la ventana
         self._dev_enviando = False
         self._dev_fallos = 0
+        # Parada no manual (atasco/error/ventana no al frente...):
+        # en modo desarrollo se manda el diagnóstico solo, una vez
+        # por parada, sin esperar recopilación (Jose 2026-12-17).
+        self._parada_info = None
+        self._parada_seq = 0
+        self._parada_enviada_id = None
+        self._frente_fallo_episodio = False
+        self._excepciones_bucle = []
         self._dev_proximo_intento = 0.0
         self.chat_whatsapp = tk.StringVar(
             value=str(_dev.get("chat_whatsapp") or ""))
@@ -2770,6 +2778,8 @@ class App:
         self.running = not self.running
         self.armed = True; self.prev = None
         if getattr(self, "running", False):
+            self._parada_info = None
+            self._frente_fallo_episodio = False
             # totales de minería desde que inicia la corrida
             self._stats_mineria = self._stats_mineria_nuevas()
             self._dev_corrida_desde = time.time()
@@ -2795,6 +2805,12 @@ class App:
                 self._set_status("Marca al menos uno: Minar, Dardos "
                                  "o Canastas, y sigo solo.")
             self._set_estado("aprendiendo", "F8: observo y aprendo solo")
+            # diag-c201: tras actualizar, Chrome tapaba el juego y
+            # el programa buscaba ITEMS sobre WhatsApp Web. Al
+            # arrancar, IdleOn al frente (verificado) primero.
+            threading.Thread(
+                target=lambda: self._traer_idleon_al_frente(
+                    "arranque"), daemon=True).start()
             threading.Thread(target=self._correr_sonda, daemon=True).start()
         elif self._active_since:
             self.stats["active_s"] += time.time() - self._active_since
@@ -2804,6 +2820,8 @@ class App:
         if not self.running:
             self._summary("pausa")
         if not self.running:
+            # pausa de Jose (F8/botón): no es error, no se manda nada
+            self._parada_info = None
             self._diag_periodico_si_toca(forzar=True)
             self._terminar_mineria("pausa manual")
             self._pausa_progreso_desde = None  # pausado por Jose: no cuenta
@@ -2811,6 +2829,8 @@ class App:
             self._set_status("En pausa.")
 
     def stop(self, fuente="boton"):
+        # F9 de Jose: no es error, no se manda diagnóstico solo
+        self._parada_info = None
         self._diag_periodico_si_toca(forzar=True)
         self._terminar_mineria("parada de emergencia")
         self._soltar_mouse()  # F9 suelta hasta una presión larga en curso
@@ -3104,6 +3124,7 @@ class App:
                 "aprendizaje_auto": self._feedback_counts, "sonda_juego": self._sonda,
                 "progreso": self._info_progreso(), "sin_avance": self._sin_avance_info,
                 "loop": self._loop_info,
+                "parada": getattr(self, "_parada_info", None),
                 "inicio_dardos": {"activo": getattr(self, "_inicio_dardos", False),
                                   "lanzamientos": getattr(self, "_inicio_lanzamientos", 0),
                                   "bbox": getattr(self, "_inicio_bbox", None),
@@ -3307,6 +3328,7 @@ class App:
                                    "como imagen en el chat"},
                        "sin_avance": self._sin_avance_info,
                        "loop": self._loop_info,
+                       "parada": getattr(self, "_parada_info", None),
                        "progreso": self._info_progreso(),
                        "estado_completo": self._estado_completo,
                        "ventana_juego": list(self._ventana) if self._ventana else None,
@@ -3552,8 +3574,14 @@ class App:
                  "sube la versión nueva")
         # Jose: en cuanto se manda, la pantalla de IdleOn
         # regresa al frente otra vez para seguir solo minando
-        # (WhatsApp Web se llevó el frente para mandar).
-        self._traer_idleon_al_frente()
+        # (WhatsApp Web se llevó el frente para mandar). Si no
+        # llega al frente es fallo: paro y mando diagnóstico.
+        if not self._asegurar_idleon_al_frente(
+                "tras mandar el diagnóstico, para seguir minando"):
+            self.running = False
+            self._terminar_mineria("IdleOn no llegó al frente")
+            self._set_estado(
+                "pausa", "IdleOn no llegó al frente: me detuve")
 
     def _dev_autoarrancar(self):
         dev = self._dev_cfg()
@@ -3566,41 +3594,179 @@ class App:
             for k, v in previo.items():
                 if k in self.checks_hacer:
                     self.checks_hacer[k].set(bool(v))
-        self._traer_idleon_al_frente()
         log("DESARROLLO_AUTOARRANQUE",
             nota="versión nueva: comienzo solo y sigo recopilando")
+        # diag-c201: arrancó con Chrome/WhatsApp tapando el juego
+        # y buscó ITEMS sobre el chat. Sin IdleOn al frente no
+        # arranco a ciegas: paro con motivo y mando diagnóstico.
+        if not self._asegurar_idleon_al_frente(
+                "tras actualizar, para comenzar solo"):
+            self._set_status(
+                "No pude traer IdleOn al frente tras actualizar: "
+                "me detuve y te mando el diagnóstico solo.")
+            return
         if not self.running:
             self.toggle("desarrollo")
 
-    def _traer_idleon_al_frente(self):
-        """Busca la ventana de IdleOn por título y la trae al
-        frente (solo Windows)."""
+    def _traer_idleon_al_frente(self, contexto=""):
+        """Trae la ventana DEL JUEGO («Legends Of Idleon») al
+        frente y VERIFICA que quedó enfocada. diag-c201: buscaba
+        «idleon» en el título y la primera coincidencia era la
+        ventana del propio programa («IdleOn minijuegos — ...»):
+        se traía a sí mismo al frente, devolvía True sin anotar
+        nada, y el juego seguía tapado por Chrome/WhatsApp Web
+        mientras buscaba ITEMS sobre el chat. Ahora: solo
+        ventanas Legends+IdleOn, nunca las de este proceso,
+        reintentos (restaurar, BringWindowToTop, AttachThreadInput,
+        tecla Alt contra el bloqueo de foco de Windows) y
+        verificación con GetForegroundWindow. Queda en el log."""
         if os.name != "nt":
-            return False
+            return True
         try:
             import ctypes
             from ctypes import wintypes
             user32 = ctypes.windll.user32
-            encontrados = []
-            CB = ctypes.WINFUNCTYPE(
-                ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-            def cb(hwnd, _):
-                if user32.IsWindowVisible(hwnd):
-                    n = user32.GetWindowTextLengthW(hwnd)
-                    buf = ctypes.create_unicode_buffer(n + 1)
-                    user32.GetWindowTextW(hwnd, buf, n + 1)
-                    if "idleon" in buf.value.lower():
-                        encontrados.append(hwnd)
-                return True
-            user32.EnumWindows(CB(cb), 0)
-            if encontrados:
-                self._ventana_hwnd = encontrados[0]
-                user32.ShowWindow(encontrados[0], 9)  # restaurar
-                user32.SetForegroundWindow(encontrados[0])
-                return True
-        except Exception:
+            kernel32 = ctypes.windll.kernel32
+            ventanas = _ventanas_juego().get("ventanas") or []
+            candidatos = []
+            for v in ventanas:
+                hwnd = int(v.get("hwnd") or 0)
+                if not hwnd:
+                    continue
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(
+                    hwnd, ctypes.byref(pid))
+                if pid.value == os.getpid():
+                    continue  # nunca la ventana del programa
+                x0, y0, x1, y1 = v["rect"]
+                candidatos.append(
+                    (bool(v.get("enfocada")),
+                     (x1 - x0) * (y1 - y0), hwnd, v.get("titulo")))
+            if not candidatos:
+                log("ERROR", contexto="idleon_al_frente",
+                    detalle="no encontré la ventana Legends Of "
+                            "Idleon (%s)" % contexto)
+                return False
+            candidatos.sort(reverse=True)
+            _, _, hwnd, titulo = candidatos[0]
+            self._ventana_hwnd = hwnd
+            for intento in range(1, 4):
+                if user32.GetForegroundWindow() == hwnd:
+                    break
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                else:
+                    user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                user32.BringWindowToTop(hwnd)
+                if intento == 2:
+                    # AttachThreadInput: compartir cola de entrada
+                    # con la ventana enfocada suelta el bloqueo
+                    fg = user32.GetForegroundWindow()
+                    hilo_fg = user32.GetWindowThreadProcessId(
+                        fg, None) if fg else 0
+                    hilo_mio = kernel32.GetCurrentThreadId()
+                    if hilo_fg and hilo_fg != hilo_mio:
+                        user32.AttachThreadInput(
+                            hilo_mio, hilo_fg, True)
+                        user32.SetForegroundWindow(hwnd)
+                        user32.AttachThreadInput(
+                            hilo_mio, hilo_fg, False)
+                elif intento == 3:
+                    # Alt pulsado: Windows deja pasar el cambio
+                    # de foco si hubo tecla reciente
+                    user32.keybd_event(0x12, 0, 0, 0)
+                    user32.SetForegroundWindow(hwnd)
+                    user32.keybd_event(0x12, 0, 2, 0)
+                else:
+                    user32.SetForegroundWindow(hwnd)
+                time.sleep(0.18)
+            ok = user32.GetForegroundWindow() == hwnd
+            foco = _ventanas_juego().get("foco_titulo")
+            log("IDLEON_AL_FRENTE", ok=ok, titulo=titulo,
+                foco=foco, contexto=contexto or "-",
+                nota="ventana del juego enfocada y verificada"
+                     if ok else
+                     "no pude traer IdleOn al frente")
+            if not ok:
+                log("ERROR", contexto="idleon_al_frente",
+                    detalle="IdleOn no llegó al frente (%s); el "
+                            "foco quedó en «%s»"
+                            % (contexto, foco))
+            return ok
+        except Exception as e:
             log_error("traer IdleOn al frente")
+            log("ERROR", contexto="idleon_al_frente",
+                detalle="error trayendo IdleOn al frente (%s): %s"
+                        % (contexto, e))
+            return False
+
+    def _asegurar_idleon_al_frente(self, contexto):
+        """True si IdleOn quedó al frente. Si no, es un fallo:
+        se anota, sale en la Salida y en modo desarrollo se
+        manda el diagnóstico con captura, una vez por episodio
+        (Jose 2026-12-17)."""
+        if self._traer_idleon_al_frente(contexto):
+            self._frente_fallo_episodio = False
+            return True
+        if not getattr(self, "_frente_fallo_episodio", False):
+            self._frente_fallo_episodio = True
+            self._registrar_parada(
+                "ventana_idleon_no_al_frente",
+                "la ventana de IdleOn no llegó al frente %s; "
+                "sin el juego visible no sigo a ciegas"
+                % contexto)
         return False
+
+    def _registrar_parada(self, motivo, detalle, detiene=True):
+        """Parada/fallo no manual: motivo en Salida y diagnóstico
+        y, en modo desarrollo, envío solo por WhatsApp Web con
+        captura, sin esperar recopilación, una vez por parada.
+        Pausa/F9/cierre de Jose NO pasan por aquí."""
+        self._parada_seq = getattr(self, "_parada_seq", 0) + 1
+        info = {"id": self._parada_seq, "motivo": motivo,
+                "detalle": detalle, "detiene": bool(detiene),
+                "hora": datetime.datetime.now().isoformat(
+                    timespec="seconds"),
+                "estado": getattr(self, "estado", None),
+                "actividad": getattr(self, "actividad", None),
+                "version": PROGRAMA_VERSION}
+        self._parada_info = info
+        log("ERROR", contexto="parada", motivo=motivo,
+            detalle=detalle,
+            nota="me detuve por esto; en modo desarrollo mando "
+                 "el diagnóstico solo con captura"
+                 if detiene else
+                 "fallo anotado; en modo desarrollo mando el "
+                 "diagnóstico solo con captura")
+        self._set_status("Me detuve: %s" % detalle)
+        dev = self._dev_cfg()
+        if dev.get("activo") and not getattr(
+                self, "_dev_enviando", False):
+            threading.Thread(
+                target=self._dev_enviar_parada, args=(info,),
+                daemon=True).start()
+        return info
+
+    def _dev_enviar_parada(self, info):
+        """Envío inmediato por parada (no espera el ciclo de
+        30 s ni la recopilación de 5 min)."""
+        if getattr(self, "_parada_enviada_id", None) == info["id"]:
+            return
+        if info.get("intentos_envio", 0) >= 10:
+            return  # ya lo intenté bastante; queda en el diagnóstico
+        if time.time() < getattr(self, "_dev_proximo_intento", 0):
+            return  # el ciclo de desarrollo reintenta al vencer
+        cal = {}
+        try:
+            cal = self._mineria_cal_cfg()
+        except Exception:
+            pass
+        log("DESARROLLO_ENVIO_POR_PARADA", motivo=info["motivo"],
+            detalle=info["detalle"],
+            nota="parada no manual: mando el diagnóstico ya, "
+                 "sin esperar recopilación")
+        self._dev_enviar("parada:" + info["motivo"], cal,
+                         parada=info)
 
     def _hilo_desarrollo(self):
         """Ciclo modo desarrollo, cada 30 s. Sin modo desarrollo
@@ -3646,25 +3812,17 @@ class App:
                 return
         atasco = bool(getattr(self, "_sin_avance_info", None)
                       or getattr(self, "_loop_info", None))
-        if atasco and not self._dev_enviando and \
+        # Cualquier parada no manual manda el diagnóstico solo
+        # (atasco, loop, error, ventana no al frente...), aunque
+        # la corrida ya se detuvo, una vez por parada; si el
+        # envío falló (p. ej. Chrome abierto sin acceso, como en
+        # diag-c201) se reintenta al vencer la espera.
+        parada = getattr(self, "_parada_info", None)
+        if parada and not self._dev_enviando and \
                 time.time() >= self._dev_proximo_intento and \
-                getattr(self, "_dev_atasco_mandado", None) is not \
-                (self._sin_avance_info or self._loop_info):
-            # diag-fa1a: el paro de emergencia pone running=False
-            # y el envío por atasco quedaba bloqueado por el gate
-            # de abajo: nunca mandaba. El atasco manda aunque la
-            # corrida ya se detuvo, una vez por atasco.
-            self._dev_atasco_mandado = (
-                self._sin_avance_info or self._loop_info)
-            cal = {}
-            try:
-                cal = self._mineria_cal_cfg()
-            except Exception:
-                pass
-            log("DESARROLLO_ENVIO_POR_ATASCO",
-                nota="atasco declarado: mando el diagnostico "
-                     "aunque la corrida se detuvo")
-            self._dev_enviar("atasco", cal)
+                getattr(self, "_parada_enviada_id", None) != \
+                parada["id"]:
+            self._dev_enviar_parada(parada)
             return
         if not self.running or dev.get("esperando_actualizacion"):
             return
@@ -3768,7 +3926,7 @@ class App:
                         "el archivo igual" % e)
             return None
 
-    def _dev_enviar(self, motivo, cal):
+    def _dev_enviar(self, motivo, cal, parada=None):
         """Manda el diagnóstico por WhatsApp Web desde esta PC.
         Solo se da por mandado si se verifica en el chat; si
         falla, sigue minando/corriendo y reintenta con espera."""
@@ -3811,7 +3969,9 @@ class App:
             resultado, detalle = \
                 _whatsapp.enviar_diagnostico_whatsapp(
                     EXE_DIR, nombre_chat, ruta,
-                    "diagnóstico IdleOn v" + PROGRAMA_VERSION,
+                    "diagnóstico IdleOn v" + PROGRAMA_VERSION
+                    + ((" — me detuve: " + parada["detalle"])
+                       if parada else ""),
                     registro=_reg, captura_ruta=captura,
                     ruta_imagen=captura_envio,
                     mensaje_imagen=(
@@ -3837,6 +3997,9 @@ class App:
             del intentos[:-20]
             self._persistir()
             if resultado != "ok":
+                if parada:
+                    parada["intentos_envio"] = parada.get(
+                        "intentos_envio", 0) + 1
                 log("DESARROLLO_ENVIO_FALLO_EN_DIAGNOSTICO",
                     resultado=resultado, detalle=detalle,
                     nota="detalle agregado al diagnóstico; "
@@ -3848,6 +4011,8 @@ class App:
                 resultado=resultado, detalle=detalle,
                 motivo=motivo)
             if resultado == "ok":
+                if parada:
+                    self._parada_enviada_id = parada["id"]
                 dev["ultimo_envio_t"] = time.time()
                 dev["aprendizaje_enviado"] = getattr(
                     self, "_aprendizaje_total", 0)
@@ -3855,25 +4020,35 @@ class App:
                     dev["ctrl_enviada"] = cal["elegido"]
                 self._persistir()
                 self._dev_fallos = 0
-                self._dev_estado = (
-                    "Diagnóstico mandado por WhatsApp. Ahora "
-                    "solo mino mientras Natalia sube la "
-                    "versión nueva.")
-                self._dev_solo_minar()
+                if parada:
+                    # Parada: ya mandé el motivo; no paso a minar
+                    # (estoy detenido). Traigo IdleOn al frente
+                    # para que Jose lo vea, sin re-disparar envío.
+                    self._dev_estado = (
+                        "Diagnóstico de la parada mandado por "
+                        "WhatsApp: %s" % parada["detalle"])
+                    self._traer_idleon_al_frente(
+                        "tras mandar el diagnóstico de la parada")
+                else:
+                    self._dev_estado = (
+                        "Diagnóstico mandado por WhatsApp. Ahora "
+                        "solo mino mientras Natalia sube la "
+                        "versión nueva.")
+                    self._dev_solo_minar()
             elif resultado == "chrome_abierto":
                 self._dev_estado = (
                     "Tu Chrome ya está abierto con WhatsApp y "
                     "no abro otra ventana encima. Ciérralo una "
                     "vez y yo lo abro en Chrome con tu sesión "
                     "ya iniciada. Sigo minando.")
-                self._dev_proximo_intento = time.time() + 300
+                self._dev_proximo_intento = time.time() + (120 if parada else 300)
             elif resultado == "qr":
                 self._dev_estado = (
                     "No pude usar tu sesión ya iniciada: "
                     "escanea el QR de la ventana que se abrió "
                     "una vez. Sigo minando y reintento en "
                     "unos minutos.")
-                self._dev_proximo_intento = time.time() + 300
+                self._dev_proximo_intento = time.time() + (120 if parada else 300)
             elif resultado == "chat_no_encontrado":
                 self._dev_estado = (
                     "No encontré el chat «%s» en tu WhatsApp. "
@@ -3899,6 +4074,16 @@ class App:
         finally:
             self._dev_enviando = False
             self._dev_reflejar()
+            # Una parada registrada DURANTE este envío (p. ej.
+            # IdleOn no llegó al frente tras mandar) no pudo
+            # disparar su envío porque este estaba en curso.
+            pendiente = getattr(self, "_parada_info", None)
+            if pendiente and getattr(
+                    self, "_parada_enviada_id", None) != \
+                    pendiente["id"] and pendiente is not parada:
+                threading.Thread(
+                    target=self._dev_enviar_parada,
+                    args=(pendiente,), daemon=True).start()
 
     def _dev_actualizar(self, cliente, nueva):
         if _EXE:
@@ -3924,6 +4109,19 @@ class App:
                 "Sigo con la actual y reviso de nuevo en 5 min."
                 % detalle)
             self._dev_reflejar()
+            # Fallo de actualización: también se manda el
+            # diagnóstico solo, una vez por versión que falló.
+            clave = "actualizacion:%s:%s" % (
+                nueva.get("version"), detalle)
+            if getattr(self, "_fallo_actualizacion_enviado",
+                       None) != clave:
+                self._fallo_actualizacion_enviado = clave
+                self._registrar_parada(
+                    "actualizacion_fallo",
+                    "no pude actualizar a %s (%s); sigo con la %s"
+                    % (nueva.get("version"), detalle,
+                       PROGRAMA_VERSION),
+                    detiene=False)
             return
         dev = self._dev_cfg()
         dev["autoarranque"] = True
@@ -4298,6 +4496,9 @@ class App:
             self._set_status("Me detuve por un loop y no pude crear el "
                             "diagnóstico; revisa el log y mándaselo a Natalia.")
         log("LOOP_DETENIDO", diagnostico=ruta)
+        self._registrar_parada(
+            "loop", "entré en un loop sin avanzar ni aprender "
+                    "nada nuevo")
         return True
 
     def _marcar_avance(self, tipo, nivel=0, forzar=False, reiniciar_nivel=False):
@@ -4567,6 +4768,10 @@ class App:
             self._set_status("Me detuve porque no avancé y no pude crear "
                             "el diagnóstico; revisa el log y mándaselo a Natalia.")
         log("SIN_AVANCE_DETENIDO", diagnostico=ruta)
+        self._registrar_parada(
+            motivo, detalle or
+            "no avancé ni aprendí nada nuevo en %d s"
+            % int(LIMITE_SIN_AVANCE_S))
         return True
 
     def _watchdog(self):
@@ -8452,6 +8657,24 @@ try {
                         # silencio). Ahora: conteo, tope de espera y
                         # a los 4 fallos seguidos recuperación o paro
                         # con motivo claro en la salida.
+                        # diag-c201: si el juego no está enfocado
+                        # puede estar tapado (Chrome encima) y
+                        # estaría buscando sobre otra ventana:
+                        # primero IdleOn al frente y re-detecto,
+                        # sin contar el ciclo.
+                        if not self._ventana_enfocada():
+                            if self._traer_idleon_al_frente(
+                                    "buscando item, el juego no "
+                                    "estaba enfocado"):
+                                self.estado_desde = time.time()
+                                self._items_intentos = 0
+                                self._next_try = time.time() + 0.5
+                                time.sleep(0.4); continue
+                            log("ERROR",
+                                contexto="idleon_al_frente",
+                                detalle="buscando item y no pude "
+                                        "traer IdleOn al frente; "
+                                        "cuento el ciclo")
                         self._item_fallos_seguidos = getattr(
                             self, "_item_fallos_seguidos", 0) + 1
                         log("ITEM_NO_ENCONTRADO_CICLO", actividad=modo,
@@ -8759,6 +8982,22 @@ try {
                     self._set_status(msg)
             except Exception as e:
                 log_error("bucle principal (watchdog reinicia el ciclo)")
+                self._excepciones_bucle = [
+                    t for t in getattr(self, "_excepciones_bucle", [])
+                    if time.time() - t < 60] + [time.time()]
+                if len(self._excepciones_bucle) >= 3:
+                    self._excepciones_bucle = []
+                    self.running = False
+                    self._soltar_mouse()
+                    self._set_estado(
+                        "pausa", "errores repetidos en el bucle")
+                    self.create_diagnostic(
+                        "excepciones_bucle", automatico=True)
+                    self._registrar_parada(
+                        "excepciones_bucle",
+                        "error repetido en el bucle principal "
+                        "(%s); me detuve" % e)
+                    continue
                 self._soltar_mouse()
                 sct = None
                 self._learn = {"modo": None, "buenos": 0, "muestras": []}

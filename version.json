@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-9",
- "fecha": "2026-12-17T11:39:44+00:00",
- "notas": "Prevencion anti-cache completa: revision con cache-busting unico y respaldo por API de GitHub si raw devuelve version menor/igual o falla; al aplicar, un archivo que raw sirva viejo (hash distinto) se baja por la API y solo se acepta con hash exacto. La Salida dice que version hay en GitHub y cual tienes tu.",
+ "version": "2026.12.17-10",
+ "fecha": "2026-12-17T11:42:07+00:00",
+ "notas": "Si el programa se detiene por cualquier razon no manual (atasco, loop, error repetido, fallo al actualizar o IdleOn no llega al frente) en modo desarrollo manda solo el diagnostico por WhatsApp Web con captura y motivo, una vez por parada; pausa F8/F9/cierre no manda. Traer IdleOn al frente corregido (diag-c201: se traia a si mismo y Chrome tapaba el juego): ventana Legends Of Idleon exacta, nunca la propia, verificada enfocada con reintentos.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "7f13f16285b6d699c7eb8b31c56c54c16bda6d36dbd443b9cfaf09f1308e4f7d"
+   "sha256": "3ccb4958577ad89c7ea236fce34f69ff358897ad0cd9dc6d4723d18ec04d11de"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "aa682e3daf236b5323e75951f30c83671c66e8f534ba560c0aaa36cc00317ec0"
+   "sha256": "0c025de85953af1b8157f0113166c8d60f8fca8ea37652a6884fd1ab04896321"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
