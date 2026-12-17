@@ -1,0 +1,224 @@
+IdleOn minijuegos — Throwy Darts + Swishy Hoops
+================================================
+
+LO ÚNICO QUE TIENES QUE HACER
+1. Doble clic en IdleOn-Minijuegos.exe (no necesitas instalar
+   Python ni nada). Si Windows avisa que no reconoce la app
+   (SmartScreen, porque el exe no está firmado), dale «Más
+   información» y «Ejecutar de todas formas».
+   (El zip con iniciar.bat queda solo como respaldo.)
+   No pide permisos de administrador: no hacen falta para jugar
+   por pantalla ni para leer los datos del juego (esa lectura es
+   de solo lectura). La ventana de permiso es de Windows y no se
+   puede saltar, así que solo la verías si el juego corriera como
+   administrador y eso bloqueara los clics: en ese caso el
+   programa te lo pide una sola vez explicándote por qué, y si
+   dices que no, sigue normal y no vuelve a pedir en esa sesión.
+2. Deja IdleOn abierto y visible. Ni el inventario tienes que abrir.
+3. Pulsa F8 y ya. F9 detiene todo al instante.
+
+No hay botones ni barras para que tú ajustes nada: el programa se
+ajusta solo viendo cómo pega cada tiro. Al dar F8 detecta en qué
+estado está todo (juego abierto o no, menú/inventario abierto o
+cerrado, minijuego iniciado o no, aviso de jugar, cooldown) y desde
+ahí llega solo a jugar: abre el inventario con ITEMS si hace falta,
+deja presionado el balón o los dardos 2 segundos, acepta el aviso,
+aprende, juega cuidando tus 3 fallos, detecta cuándo terminó o
+perdió, lee el cooldown, cambia a la otra actividad o espera y
+vuelve a iniciar. Puedes mover el mouse; si lo mueves, re-detecta
+y sigue sin pelear contigo.
+
+También investiga (solo lectura, sin tocar el juego) qué datos del
+juego se pueden leer directo para ser más preciso que mirando la
+pantalla: proceso, ventana, carpeta de instalación y tipo de
+tecnología, carpetas de datos y puertos locales. Eso queda anotado
+en el log y en el diagnóstico para que Natalia decida el siguiente
+paso. Mientras tanto juega mirando la pantalla como respaldo.
+
+SI TE AVISA QUE ACTUALIZÓ EL DIAGNÓSTICO
+Es UN solo archivo que se va actualizando: diagnostico-natalia.zip,
+siempre con ese nombre, en la misma carpeta donde está el exe (no
+dentro de data). Cada vez que se genera uno nuevo —solo o con el
+botón «Crear diagnóstico para Natalia»— se sobrescribe el mismo
+archivo, así que mándame siempre ese y trae lo último (el motivo y
+la hora van dentro). Los diagnósticos viejos con hora en el nombre
+ya no hacen falta; no se borran solos, pero ya no se crean más así.
+Tú eres la comunicación entre el programa y yo: con ese archivo veo
+qué estado no reconoció y le enseño en la siguiente versión. Lo
+actualiza solo si algo no reconoce o no puede ver cómo pegó un tiro.
+
+NOTAS
+- Es automatización: úsalo bajo tu responsabilidad, el juego podría
+  sancionarlo si lo detecta. Empieza con sesiones cortas.
+- Consume pocos recursos: solo revisa las franjas del juego, máximo
+  30 fps, y dormido durante los cooldowns. En el log van fps y cpu.
+
+Si el programa no avanza en 90 segundos, se detiene solo y actualiza diagnostico-natalia.zip: mándaselo a Natalia.
+
+Si entra en un loop repitiendo lo mismo sin avanzar, también se detiene solo y actualiza diagnostico-natalia.zip: mándaselo a Natalia.
+
+El programa mira solo la ventana de IdleOn, no toda tu pantalla:
+puedes dejar el juego en ventana, no hace falta pantalla completa.
+
+Si la cuenta de cooldown no baja, el programa sale solo a re-detectar
+y, si se repite, se detiene y actualiza diagnostico-natalia.zip para Natalia.
+
+Si al presionar el item el juego entra directo a la pantalla
+inicial de dardos (sin aviso), el programa reconoce el texto
+«Hit the board to start the game!» y lanza para pegarle al tablero
+(el clic es un lanzamiento: si no pega, no empieza), verifica que
+el texto desaparezca y sigue solo. Si jugando pasan 15 segundos sin
+poder clicar, lo anota con los valores, se ajusta solo y, si se
+repite, genera diagnóstico en vez de quedarse callado.
+
+El cooldown es por actividad: si dardos está en cooldown, prueba
+canastas de verdad aunque una corrida anterior creyera que también
+estaba en cooldown. Solo espera cuando el juego confirmó el cooldown
+de las dos en esta sesión, y los segundos que dice el aviso del juego
+son los que mandan.
+
+El aviso de cooldown solo cuenta para la actividad que se acaba de
+intentar: si el aviso de dardos sigue visible, no se lo atribuye a
+canastas sin presionar el balón. Y si no puede leer cuántos segundos
+dice el aviso, no inventa una espera larga: espera unos segundos y
+reintenta, diciéndolo en la ventana.
+
+En dardos el clic puede ser en cualquier parte de la ventana: lo
+que importa es el momento según el ángulo del brazo, que sube y baja
+y así se apunta. El programa clica en un punto seguro de la ventana
+justo cuando el brazo llega al ángulo objetivo, observa el vuelo del
+dardo y ajusta ese ángulo según dónde cruzó el tablero, hasta pegar
+en el centro. Ese ángulo aprendido queda guardado. La sonda de datos del juego sigue siendo de solo
+lectura: ahora también busca dentro del archivo interno del juego
+(app.asar) nombres de los minijuegos para ver si se pueden leer los
+datos exactos; no modifica ni inyecta nada.
+
+La carpeta data junto al exe guarda calibración, logs y capturas;
+no la borres al actualizar el exe o pierde lo aprendido.
+
+Si al presionar el balón sale el aviso «Wanna shoot some hoops?»,
+el programa clica solo la opción verde «You know it!» y verifica
+que entre a canastas. Ese aviso manda sobre cualquier cooldown:
+aunque el aviso de cooldown de dardos siga visible arriba, no se
+pone a esperar con el diálogo en pantalla ni se lo atribuye a
+canastas. La sonda de datos ahora también anota la configuración
+de Electron, busca nombres de clave de minijuegos en el guardado
+local (solo nombres, sin valores) y deja escrito qué vía de datos
+directos es viable y qué falta para activarla. Todo de solo
+lectura, sin modificar el juego.
+
+Si la partida sigue en pantalla, el programa nunca se pone a
+esperar cooldown: la partida visible manda y vuelve a jugarla.
+El icono de recompensa de arriba a la derecha ya no se confunde
+con el balón en vuelo (eso contaba fallos falsos).
+
+- Si la partida termina («Game over»), el programa sale solo con EXIT
+  para reclamar los puntos; no sigue clicando una partida acabada.
+- Un solo diagnóstico automático por motivo en cada corrida (F8).
+- El diagnóstico es un solo archivo, diagnostico-natalia.zip, que
+  se sobrescribe en cada generación: manda siempre ese. Abajo en
+  la ventana sale un check cuando ya hay uno listo: «✓ Diagnóstico
+  listo para Natalia» con la hora en que se actualizó.
+
+- Si ambas actividades están en cooldown, el programa se pone a
+  minar mientras espera: presiona Ctrl derecho y recoge los
+  minerales del suelo dándoles clic en el centro del item, uno a
+  la vez, verificando que desaparezcan; si uno sigue ahí reintenta
+  moviendo un poco el clic y luego sigue con los demás.
+  La primera vez que mina mide solo el cooldown real de Ctrl:
+  prueba intervalos de 0.15 a 0.7 s contando los golpes visibles
+  y se queda con el más eficiente (la tabla queda en el
+  diagnóstico); si no se puede medir confiable, deja medio segundo
+  y lo dice. Al vencer el primer cooldown deja de minar y va a
+  jugarlo. Si mueves el mouse, pausa la minería unos segundos sin
+  pelear. La ventana te dice cuánto va a minar: «Ambas en
+  cooldown, mino ~X s hasta que venza dardos/canastas».
+- Para saber ese tiempo lee mejor el aviso de cooldown: usa el OCR
+  que ya trae Windows (sin instalar nada) para leer el número
+  completo y si dice Darts o Basketball. Si el OCR no está
+  disponible en tu PC, sigue con el lector anterior y espera corta
+  re-verificando, diciéndolo en la ventana sin inventar tiempos.
+- La sonda de datos del juego (solo lectura, no toca el juego)
+  ahora trae evidencia nueva en cada diagnóstico: fragmentos más
+  amplios del código interno alrededor de los diálogos de
+  minijuego, los nombres internos de variables cercanos
+  (cooldown/puntos/vidas), si el juego ya corre con alguna opción
+  de depuración, y qué cambió desde la sonda anterior (claves
+  nuevas en el guardado, archivos de datos que cambiaron de
+  tamaño/fecha, solo metadatos sin valores). Con eso Natalia puede
+  decirte el avance real de leer los datos directo en cada
+  análisis. Relanzar el juego con depuración no se hace solo:
+  necesita tu permiso.
+
+APRENDIZAJE RÁPIDO
+El programa aprende de cada tiro según dónde pegó de verdad: si el
+dardo cruzó muy abajo del rojo o el balón quedó muy corto, la
+corrección es grande de un solo salto; si pegó cerca, el ajuste es
+fino. Lo aprendido se guarda y se usa desde el primer tiro de la
+siguiente sesión, pero un tiro muy malo no contamina lo guardado:
+solo se guarda cuando el tiro pegó cerca o acertó. Si el ángulo
+aprendido no se alcanza en partida, dispara cerca del punto más
+alto del brazo y aprende de ahí en vez de quedarse esperando.
+
+QUÉ QUIERES QUE HAGA (checkboxes)
+En la ventana marcas los que quieras: Minar, Dardos, Canastas.
+Cualquier combinación sirve y se guarda sola:
+- Los tres marcados: hace todo (juega ambos y mina en cooldown).
+- Solo Minar: mina continuo, no juega.
+- Dardos o Canastas con Minar: juega ese y mina en su cooldown.
+- Sin Minar: juega lo marcado y en cooldown espera sin minar.
+- Ninguno marcado: no hace nada hasta que marques al menos uno.
+Puedes cambiar las marcas con el programa corriendo: aplica al
+momento, sin reiniciar.
+
+COOLDOWNS, VELOCIDAD DE MINADO Y ESTADÍSTICAS EN LA VENTANA
+En la ventana ves en todo momento:
+- «Dardos: listo» o «Dardos: 8:09» (cuenta regresiva en vivo) y
+  lo mismo para Canastas. Si aún no lo ha leído dice «sin leer
+  aún» y si sabe que está en cooldown pero no el tiempo, lo dice
+  sin inventar. Se muestra aunque la actividad no esté marcada.
+- «Velocidad de minado: Ctrl cada X s» con los golpes por minuto
+  estimados. La primera minería la mide de verdad: localiza la
+  zona del golpe por el movimiento, prueba intervalos de 0.25 a
+  0.70 s contando la respuesta de cada pulsación, confirma el
+  mejor repitiéndolo y se queda con el más eficiente (la tabla
+  queda en el diagnóstico). Mientras mide dice «midiendo…».
+- Ores ganados desde que diste F8, por tipo (oro, gris, otro
+  color) y ores por hora; XP de minería ganada y XP por hora,
+  leída de la barra inferior. Las tasas cuentan solo el tiempo
+  minando. Si el número de XP trae un dígito que aún no conoce,
+  muestra el avance de la barra en % y lo sigue intentando.
+- Aprende a leer los cooldowns más rápido: ya conoce los dígitos
+  0,1,3,4,8,9 del aviso y deduce los que faltan porque el número
+  baja segundo a segundo; cada dígito aprendido queda guardado.
+  Lee con plantillas rápidas y caché; el OCR de Windows solo
+  entra si las plantillas no pueden, sin frenar el juego.
+
+Novedades: ores y XP se leen de los avisos de abajo a la izquierda
+(+23 EXP, +1 GOLD ORE). La velocidad de Ctrl se mide con esa EXP.
+El paro de emergencia solo sucede si se atasca sin aprender nada
+nuevo; mientras aprenda, sigue. El diagnostico se actualiza solo
+cada minuto y viene optimizado (sin capturas repetidas).
+
+MODO DESARROLLO (envío solo + actualización sola)
+Si marcas «Modo desarrollo» en la ventana:
+1. Escribe el nombre del chat de WhatsApp tal como aparece en tu
+   WhatsApp (el chat de Natalia).
+2. La primera vez se abre WhatsApp Web en una ventana: escanea
+   el QR con tu teléfono una sola vez. La sesión queda guardada
+   en tu PC, en la carpeta whatsapp-perfil junto al programa.
+3. Cuando el diagnóstico tenga datos suficientes (aprendió cosas
+   nuevas, midió la velocidad de Ctrl o se atascó), el programa
+   lo manda solo por WhatsApp Web a ese chat. Ya no necesitas
+   mandarlo tú por WhatsApp Web; si quieres, también puedes
+   seguir mandándolo por ahí como respaldo.
+4. En cuanto lo manda, pasa a SOLO MINAR (dardos y canastas se
+   desactivan solos) mientras Natalia sube la versión nueva.
+5. El programa revisa GitHub, descarga la versión nueva, verifica
+   que sea íntegra, se actualiza solo sin perder tu calibración
+   ni tu sesión de WhatsApp, se reinicia, trae IdleOn al frente
+   y sigue recopilando. Así se repite el ciclo.
+Si la sesión de WhatsApp expira, la ventana te dice «Escanea el
+QR de WhatsApp Web» y sigue minando, sin atorarse.
+Sin modo desarrollo no abre WhatsApp ni manda nada: solo genera
+y actualiza diagnostico-natalia.zip en esta carpeta, como siempre.
