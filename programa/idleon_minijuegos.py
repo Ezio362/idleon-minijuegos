@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-21"
+PROGRAMA_VERSION = "2026.12.17-22"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1055,6 +1055,135 @@ def _correccion_rapida(control_disparo, error, historial,
     delta = max(-delta_max, min(delta_max, delta))
     return control_disparo + delta, pendiente, amortiguado
 
+
+# ---------- modelo completo de tiro (Jose 2026-12-17) ----------
+# Auditoria de metodo: un solo angulo objetivo no dice si el dardo
+# va subiendo o bajando ni a que velocidad, y eso cambia el tiro.
+# Modelo: error_y = b0 + b1*(angulo_predicho+45) + b2*(omega/50)
+#   + b3*direccion + b4*((latencia_total_ms-105)/50)
+# angulo_predicho ya incluye omega*latencia (donde estara el dardo
+# cuando el clic presione); b2/b3/b4 aprenden el residuo que la
+# direccion, la velocidad y la latencia dejan sobre el impacto.
+# Error normalizado a dist=514 px para que el modelo sirva igual
+# con otra ventana. Ridge hacia el prior (objetivo aprendido,
+# pendiente 12 px/grado de la evidencia) para no dispararse con
+# pocos tiros; cada tiro observado entra al historial guardado.
+def _resolver_lineal(A, b):
+    n = len(b)
+    M = [list(A[i]) + [b[i]] for i in range(n)]
+    for c in range(n):
+        piv = max(range(c, n), key=lambda r: abs(M[r][c]))
+        if abs(M[piv][c]) < 1e-12:
+            return None
+        M[c], M[piv] = M[piv], M[c]
+        d = M[c][c]
+        M[c] = [v / d for v in M[c]]
+        for r in range(n):
+            if r != c and M[r][c]:
+                f = M[r][c]
+                M[r] = [v - f * w for v, w in zip(M[r], M[c])]
+    return [M[i][n] for i in range(n)]
+
+def _darts_features(pred_deg, omega_deg_s, lat_total_ms):
+    direccion = 1.0 if omega_deg_s > 10 else (-1.0 if omega_deg_s < -10 else 0.0)
+    return [1.0, float(pred_deg) + 45.0, float(omega_deg_s) / 50.0,
+            direccion, (float(lat_total_ms) - 105.0) / 50.0]
+
+def _darts_modelo_ajustar(hist, objetivo_deg):
+    """hist: [{pred_deg, omega, lat_ms, error_norm}] -> beta[5]."""
+    prior = [-12.0 * (float(objetivo_deg) + 45.0), 12.0, 0.0, 0.0, 0.0]
+    lam = [0.05, 1.0, 2.0, 2.0, 4.0]
+    A = [[0.0] * 5 for _ in range(5)]
+    b = [0.0] * 5
+    filas = [h for h in (hist or []) if isinstance(h, dict)]
+    for i, h in enumerate(filas):
+        try:
+            x = _darts_features(h["pred_deg"], h["omega"], h["lat_ms"])
+            y = float(h["error_norm"])
+        except Exception:
+            continue
+        if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 600:
+            continue
+        w = 0.97 ** (len(filas) - 1 - i)  # lo reciente manda mas
+        for r in range(5):
+            b[r] += w * x[r] * y
+            for c in range(5):
+                A[r][c] += w * x[r] * x[c]
+    for i in range(5):
+        A[i][i] += lam[i]
+        b[i] += lam[i] * prior[i]
+    beta = _resolver_lineal(A, b) or prior
+    topes = [(-600, 600), (4.0, 30.0), (-90, 90), (-90, 90), (-90, 90)]
+    return [max(lo, min(hi, float(v))) for v, (lo, hi) in zip(beta, topes)]
+
+def _darts_modelo_predecir(beta, pred_deg, omega_deg_s, lat_total_ms,
+                           dist_px=514.0):
+    x = _darts_features(pred_deg, omega_deg_s, lat_total_ms)
+    norm = sum(bi * xi for bi, xi in zip(beta, x))
+    return norm * float(dist_px or 514.0) / 514.0
+
+def _modelo_confianza(hist, residuos):
+    """Honesta: pocos tiros o residuos grandes = baja, aunque el
+    modelo ya dispare con el. Direcciones vistas cuentan."""
+    n = len(hist or [])
+    rmse = (math.sqrt(sum(r * r for r in residuos) / len(residuos))
+            if residuos else None)
+    dirs = set()
+    for h in hist or []:
+        try:
+            dirs.add(1 if float(h["omega"]) > 10 else
+                     (-1 if float(h["omega"]) < -10 else 0))
+        except Exception:
+            pass
+    if n < 5 or rmse is None:
+        nivel = "baja"
+    elif n >= 15 and rmse <= 35 and len(dirs - {0}) >= 2:
+        nivel = "alta"
+    elif rmse <= 60:
+        nivel = "media"
+    else:
+        nivel = "baja"
+    return {"nivel": nivel, "tiros": n,
+            "error_tipico_px": round(rmse, 1) if rmse is not None else None,
+            "direcciones_vistas": sorted(dirs)}
+
+# Canastas, mismo criterio: error_x = b0 + b1*dy_predicha
+#   + b2*(velocidad/100). dy_predicha ya incluye vel*latencia;
+# b2 aprende el residuo de velocidad (diag-0341: bajando rapido
+# quedaba corto aunque la dy predicha era la del objetivo).
+def _hoops_features(pred_dy, vel_px_s):
+    return [1.0, float(pred_dy), float(vel_px_s) / 100.0]
+
+def _hoops_modelo_ajustar(hist, objetivo_dy):
+    prior = [2.0 * float(objetivo_dy), -2.0, 0.0]
+    lam = [0.05, 0.5, 1.0]
+    A = [[0.0] * 3 for _ in range(3)]
+    b = [0.0] * 3
+    filas = [h for h in (hist or []) if isinstance(h, dict)]
+    for i, h in enumerate(filas):
+        try:
+            x = _hoops_features(h["pred_dy"], h["vel"])
+            y = float(h["error_x"])
+        except Exception:
+            continue
+        if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 300:
+            continue
+        w = 0.97 ** (len(filas) - 1 - i)
+        for r in range(3):
+            b[r] += w * x[r] * y
+            for c in range(3):
+                A[r][c] += w * x[r] * x[c]
+    for i in range(3):
+        A[i][i] += lam[i]
+        b[i] += lam[i] * prior[i]
+    beta = _resolver_lineal(A, b) or prior
+    topes = [(-300, 300), (-6.0, -0.5), (-120, 120)]
+    return [max(lo, min(hi, float(v))) for v, (lo, hi) in zip(beta, topes)]
+
+def _hoops_modelo_predecir(beta, pred_dy, vel_px_s):
+    x = _hoops_features(pred_dy, vel_px_s)
+    return sum(bi * xi for bi, xi in zip(beta, x))
+
 def _parsear_banner_ocr(texto):
     """(segundos|None, actividad|None) del texto OCR del banner.
     Lee el título (Darts/Basketball) y «wait another N seconds»
@@ -1116,6 +1245,9 @@ DEFAULTS = {
     # aprendido de la trayectoria observada de cada lanzamiento.
     # None = aún no aprendido: se parte de DARTS_ANGULO_OBJETIVO_INICIAL.
     "darts_angulo_objetivo": None,
+    # Historial del modelo completo (angulo/direccion/velocidad/
+    # latencia -> error) y del de canastas (dy/velocidad -> error).
+    "darts_modelo_hist": [], "hoops_modelo_hist": [],
     # Modo desarrollo (Jose 2026-12-17): manda el diagnóstico solo
     # al repo privado cuando hay datos suficientes, pasa a solo
     # minar y se actualiza solo con la versión nueva de GitHub.
@@ -1270,6 +1402,10 @@ def load_cfg():
         cfg["cooldown_hasta"] = {}
     cfg["cooldown_hasta"] = {k: float(v) for k, v in cfg["cooldown_hasta"].items()
                              if k in ("darts", "hoops") and _es_numero(v)}
+    for clave in ("darts_modelo_hist", "hoops_modelo_hist"):
+        v = cfg.get(clave)
+        cfg[clave] = [h for h in v if isinstance(h, dict)][-60:] \
+            if isinstance(v, list) else []
     if not isinstance(cfg.get("intentos"), dict):
         cfg["intentos"] = {}
     return cfg
@@ -3161,13 +3297,13 @@ class App:
             cab = "%s   sin partida en esta sesión" % nombre
         vidas = max(0, 3 - pa["fallos"])
         corazones = "♥" * vidas + "♡" * (3 - vidas)
-        objetivo = ("ángulo %.0f°" % self._angulo_objetivo_dardos()
+        objetivo = (self._texto_modelo_dardos()
                     if modo == "darts" else
-                    "diferencia %.0f" % self._objetivo_hoops())
+                    self._texto_modelo_hoops())
         return ("%s\nScore: %d (aciertos)\n"
                 "Acertad%s: %d    Fallad%s: %d\n"
                 "Vidas: %s  (queda%s %d de 3)\n"
-                "Objetivo aprendido: %s\nÚltimo tiro: %s" % (
+                "%s\nÚltimo tiro: %s" % (
                     cab, pa["aciertos"],
                     "os" if modo == "darts" else "as", pa["aciertos"],
                     "os" if modo == "darts" else "as", pa["fallos"],
@@ -4286,8 +4422,20 @@ class App:
                     cruz(det["rojo_cx"], det["impacto_y"], (255, 255, 0))
                     texto(f"ang {det['angulo_deg']:+.1f} "
                           f"obj {det.get('angulo_objetivo') or 0:+.1f} "
-                          f"err {det['error_px']:+.0f}px "
+                          f"err pred {det['error_px']:+.0f}px "
                           f"viento {det['viento_mph']:.0f}mph", 30, 50)
+                    if det.get("direccion"):
+                        conf = det.get("modelo_confianza") or {}
+                        texto(f"{det['direccion']} omega "
+                              f"{det.get('omega_deg_s') or 0:+.0f}/s "
+                              f"lat {det.get('latencia_total_ms') or 0:.0f}ms "
+                              f"modelo {conf.get('nivel', '?')} "
+                              f"({conf.get('tiros', 0)} tiros)"
+                              + (f"  error real "
+                                 f"{det['error_real_px']:+.0f}px"
+                                 if det.get("error_real_px") is not None
+                                 else ""), 30, 95,
+                              (0, 255, 255))
             if mode == "hoops" and det.get("platform"):
                 for clave, color in (("plataforma", (0, 255, 0)), ("aro", (255, 0, 0))):
                     x, y, w, h = det[clave]
@@ -4439,6 +4587,45 @@ class App:
                         self, "_aprendizaje_total", 0),
                     "ultimo_aprendizaje": getattr(
                         self, "_ultimo_aprendizaje", None)},
+                "modelo_dardos": {
+                    "metodo": "angulo+direccion+velocidad angular+"
+                              "latencia predicen error_y (ridge con "
+                              "prior del objetivo aprendido); se "
+                              "reajusta con cada tiro observado",
+                    "beta": [round(v, 3) for v in
+                             self._darts_modelo()[0]],
+                    "confianza": self._darts_modelo()[1],
+                    "historial": (self.cfg.get(
+                        "darts_modelo_hist") or [])[-20:]},
+                "modelo_canastas": {
+                    "metodo": "dy predicha+velocidad+latencia "
+                              "predicen error_x (ridge); se "
+                              "reajusta con cada tiro observado",
+                    "beta": [round(v, 3) for v in
+                             self._hoops_modelo()[0]],
+                    "confianza": self._hoops_modelo()[1],
+                    "historial": (self.cfg.get(
+                        "hoops_modelo_hist") or [])[-20:]},
+                "auditoria_metodo": {
+                    "cooldown": "banner del juego como autoridad + "
+                                "glifos/OCR + confirmacion de "
+                                "consistencia + cuenta local + "
+                                "re-verificacion al vencer; dato "
+                                "directo no disponible (Electron sin "
+                                "puerto de depuracion ni clave de "
+                                "cooldown en disco)",
+                    "mineria": "intervalo Ctrl elegido por golpes/s "
+                               "y EXP/s medidos, no por intervalo "
+                               "minimo; ores/XP de avisos abajo a "
+                               "la izquierda",
+                    "envio": "WhatsApp Web ya abierto de Jose "
+                             "(metodo que el eligio), chat exacto "
+                             "y mensaje nuevo verificado; solo zip",
+                    "actualizacion": "raw+API confirman version, "
+                                     "hashes, transaccion con "
+                                     "rollback y health-check; sin "
+                                     "firma (no hay llave que Jose "
+                                     "administre)"},
                 "cooldowns_ventana": {
                     m: _texto_cooldown(
                         NOMBRES_ACTIVIDAD.get(m, m).capitalize(),
@@ -9913,6 +10100,107 @@ try {
         del lista[:-12]
         return lista[:-1]  # historial previo a este tiro
 
+    def _darts_modelo(self):
+        hist = self.cfg.get("darts_modelo_hist") or []
+        beta = _darts_modelo_ajustar(hist, self._angulo_objetivo_dardos())
+        residuos = []
+        for h in hist:
+            try:
+                residuos.append(float(h["error_norm"]) -
+                                _darts_modelo_predecir(
+                                    beta, h["pred_deg"], h["omega"],
+                                    h["lat_ms"]))
+            except Exception:
+                pass
+        return beta, _modelo_confianza(hist, residuos)
+
+    def _hoops_modelo(self):
+        hist = self.cfg.get("hoops_modelo_hist") or []
+        beta = _hoops_modelo_ajustar(hist, self._objetivo_hoops())
+        residuos = []
+        for h in hist:
+            try:
+                residuos.append(float(h["error_x"]) -
+                                _hoops_modelo_predecir(
+                                    beta, h["pred_dy"], h["vel"]))
+            except Exception:
+                pass
+        # direcciones_vistas de canastas = signo de velocidad
+        hist_dir = [{"omega": (50 if float(h.get("vel", 0)) > 20 else
+                               -50 if float(h.get("vel", 0)) < -20 else 0)}
+                    for h in hist if isinstance(h, dict)]
+        return beta, _modelo_confianza(hist_dir, residuos)
+
+    def _texto_modelo_dardos(self):
+        _, conf = self._darts_modelo()
+        tip = ("±%.0fpx" % conf["error_tipico_px"]
+               if conf["error_tipico_px"] is not None else "sin medir")
+        return ("Modelo dardos (ángulo+dirección+velocidad+latencia): "
+                "obj %.0f° · confianza %s (%d tiros, %s)"
+                % (self._angulo_objetivo_dardos(), conf["nivel"],
+                   conf["tiros"], tip))
+
+    def _texto_modelo_hoops(self):
+        _, conf = self._hoops_modelo()
+        tip = ("±%.0fpx" % conf["error_tipico_px"]
+               if conf["error_tipico_px"] is not None else "sin medir")
+        return ("Modelo canastas (diferencia+velocidad+latencia): "
+                "obj %.0f · confianza %s (%d tiros, %s)"
+                % (self._objetivo_hoops(), conf["nivel"],
+                   conf["tiros"], tip))
+
+    def _registrar_modelo_dardos(self, det, error_y, dist_px):
+        """Cada tiro observado ensena al modelo completo y queda
+        prediccion vs impacto real en log/diagnostico."""
+        if det.get("pred_angulo_deg") is None or not dist_px:
+            return
+        hist = self.cfg.setdefault("darts_modelo_hist", [])
+        hist.append({
+            "pred_deg": round(float(det["pred_angulo_deg"]), 2),
+            "omega": round(float(det.get("omega_deg_s") or 0), 1),
+            "lat_ms": round(float(det.get("latencia_total_ms") or 105), 1),
+            "error_norm": round(float(error_y) * 514.0 / float(dist_px), 1),
+            "error_y": round(float(error_y), 1),
+            "prediccion_error_px": det.get("prediccion_error_px"),
+            "direccion": det.get("direccion")})
+        del hist[:-60]
+        beta, conf = self._darts_modelo()
+        log("MODELO_DARDOS", tiros=len(hist),
+            prediccion_error_px=det.get("prediccion_error_px"),
+            error_real_px=round(float(error_y), 1),
+            residuo_px=(round(float(error_y) -
+                              float(det["prediccion_error_px"]), 1)
+                        if det.get("prediccion_error_px") is not None
+                        else None),
+            direccion=det.get("direccion"),
+            omega_deg_s=det.get("omega_deg_s"),
+            latencia_total_ms=det.get("latencia_total_ms"),
+            beta=[round(v, 3) for v in beta], confianza=conf,
+            nota="angulo+direccion+velocidad+latencia predicen el "
+                 "impacto; el modelo se reajusta con cada tiro")
+        self._persistir()
+
+    def _registrar_modelo_hoops(self, detalle, error_x):
+        if detalle.get("prediccion") is None:
+            return
+        hist = self.cfg.setdefault("hoops_modelo_hist", [])
+        hist.append({
+            "pred_dy": round(float(detalle["prediccion"]), 1),
+            "vel": round(float(detalle.get("velocidad_px_s") or 0), 1),
+            "error_x": round(float(error_x), 1),
+            "prediccion_error_px": detalle.get(
+                "prediccion_error_px")})
+        del hist[:-60]
+        beta, conf = self._hoops_modelo()
+        log("MODELO_CANASTAS", tiros=len(hist),
+            prediccion_error_px=detalle.get("prediccion_error_px"),
+            error_real_px=round(float(error_x), 1),
+            velocidad_px_s=detalle.get("velocidad_px_s"),
+            beta=[round(v, 3) for v in beta], confianza=conf,
+            nota="dy+velocidad+latencia predicen el error; se "
+                 "reajusta con cada tiro observado")
+        self._persistir()
+
     def _ajustar_angulo_objetivo(self, error_y, dist_px, contexto,
                                  angulo_disparo=None,
                                  objetivo_efectivo=None):
@@ -10011,12 +10299,18 @@ try {
         # ya se guardaron al clicar; aqui el resultado, acierte
         # o falle) dentro del diagnostico, nunca sueltas por
         # WhatsApp, para ver que esta haciendo mal.
+        _d0 = detalle or {}
         det_cap = {"motivo_captura":
-                   "tiro %s: resultado=%s error=%s" % (
+                   "tiro %s: resultado=%s predicho=%s real=%s "
+                   "residuo=%s" % (
                        modo, resultado,
-                       (detalle or {}).get(
-                           "error_y",
-                           (detalle or {}).get("error_x")))}
+                       _d0.get("prediccion_error_px"),
+                       _d0.get("error_y", _d0.get("error_x")),
+                       _d0.get("residuo_px")),
+                   "error_real_px": _d0.get(
+                       "error_y", _d0.get("error_x")),
+                   "prediccion_error_px": _d0.get(
+                       "prediccion_error_px")}
         self._captura_fallo(
             "tiro-resultado-" + str(resultado), modo, det_cap)
         # Cerrar el tiro en la tabla del diagnóstico.
@@ -10027,6 +10321,11 @@ try {
                 tiro["resultado"] = resultado
                 tiro["error_resultado"] = detalle0.get(
                     "error_y", detalle0.get("error_x"))
+                if (tiro.get("prediccion_error_px") is not None
+                        and tiro["error_resultado"] is not None):
+                    tiro["residuo_px"] = round(
+                        float(tiro["error_resultado"]) -
+                        float(tiro["prediccion_error_px"]), 1)
                 tiro["hora_resultado"] = \
                     datetime.datetime.now().isoformat(
                         timespec="seconds")
@@ -10068,6 +10367,9 @@ try {
                     detalle.get("dist_px"), "acierto",
                     angulo_disparo=detalle.get("angulo_deg"),
                     objetivo_efectivo=detalle.get("angulo_objetivo_efectivo"))
+            if modo == "hoops" and detalle.get("error_x") is not None:
+                self._registrar_modelo_hoops(
+                    detalle, float(detalle["error_x"]))
             if modo == "hoops" and detalle.get("error_x") is not None \
                     and abs(float(detalle.get("velocidad_disparo")
                                   or 0)) <= 140:
@@ -10119,6 +10421,9 @@ try {
                 dist = abs(float(detalle.get("distancia_aro_px", 24) or 24))
                 error_x = -dist if resultado == "corto" else dist
             antes = self._objetivo_hoops()
+            # El modelo si aprende de tiros rapidos: la velocidad
+            # es una de sus entradas, no contaminacion.
+            self._registrar_modelo_hoops(detalle, float(error_x))
             # diag-0341: un tiro con la plataforma muy rápida no
             # enseña dy (quedó corto por la velocidad, no por el
             # objetivo) y contaminaba el aprendizaje hasta el tope.
@@ -10200,9 +10505,19 @@ try {
                                      {"observaciones": obs})
             return True
         error_y = y_cruce - y_rojo
+        self._registrar_modelo_dardos(det, error_y, dist)
         bbox = self._inicio_bbox
         en_tablero = bool(bbox and bbox[1] <= y_cruce <= bbox[3])
         detalle = {"error_y": round(error_y, 1), "dist_px": round(dist),
+                   "prediccion_error_px": det.get("prediccion_error_px"),
+                   "residuo_px": (round(error_y - float(
+                       det["prediccion_error_px"]), 1)
+                       if det.get("prediccion_error_px") is not None
+                       else None),
+                   "direccion": det.get("direccion"),
+                   "omega_deg_s": det.get("omega_deg_s"),
+                   "latencia_total_ms": det.get("latencia_total_ms"),
+                   "modelo_confianza": det.get("modelo_confianza"),
                    "y_cruce_tablero": round(y_cruce, 1),
                    "en_tablero": en_tablero,
                    "angulo_deg": det.get("angulo_deg"),
@@ -10321,6 +10636,10 @@ try {
                         detalle = {"observaciones": obs,
                                    "error_x": _error_cuantitativo_hoops(obs, aro),
                                    "velocidad_disparo": det.get("velocidad_px_s"),
+                                   "velocidad_px_s": det.get("velocidad_px_s"),
+                                   "prediccion": det.get("prediccion"),
+                                   "prediccion_error_px": det.get("prediccion_error_px"),
+                                   "modelo_confianza": det.get("modelo_confianza"),
                                    "control_disparo": det.get("prediccion")}
                         if dist:
                             detalle["distancia_aro_px"] = dist
@@ -10341,6 +10660,10 @@ try {
                                "error_x": _error_cuantitativo_hoops(
                                    tiro["observaciones"], det["aro"]),
                                "velocidad_disparo": det.get("velocidad_px_s"),
+                               "velocidad_px_s": det.get("velocidad_px_s"),
+                               "prediccion": det.get("prediccion"),
+                               "prediccion_error_px": det.get("prediccion_error_px"),
+                               "modelo_confianza": det.get("modelo_confianza"),
                                "control_disparo": det.get("prediccion")}
                     if dist:
                         detalle["distancia_aro_px"] = dist
@@ -11065,6 +11388,14 @@ try {
                             "error_px": det.get("error_px"),
                             "velocidad_px_s": det.get(
                                 "velocidad_px_s"),
+                            "direccion": det.get("direccion"),
+                            "omega_deg_s": det.get("omega_deg_s"),
+                            "latencia_total_ms": det.get(
+                                "latencia_total_ms"),
+                            "prediccion_error_px": det.get(
+                                "prediccion_error_px"),
+                            "modelo_confianza": det.get(
+                                "modelo_confianza"),
                             "resultado": None})
                         del self._tiros_diag[:-60]
                         self._marcar_avance(f"tiro hecho ({mode})", forzar=True)
@@ -11368,6 +11699,7 @@ try {
             self._angulos_recientes = []
             self._objetivo_ef_prev = None
             self._prev_pred_deg_dardos = None
+            self._prev_pred_err_dardos = None
         recientes = getattr(self, "_angulos_recientes", [])
         recientes.append((ahora_ang, angulo_deg))
         self._angulos_recientes = [(t, v) for t, v in recientes
@@ -11378,8 +11710,18 @@ try {
             self._angulo_min_obs = min_obs
         min_reciente = min(v for _, v in self._angulos_recientes)
         objetivo = self._angulo_objetivo_dardos()
-        objetivo_ef = objetivo
-        if (objetivo < min_reciente - 0.5
+        # Modelo completo: el angulo bueno depende de direccion,
+        # velocidad y latencia de ESTE frame, no es un numero fijo.
+        omega_deg = math.degrees(omega)
+        lat_total_ms = lat * 1000.0
+        beta_m, conf_m = self._darts_modelo()
+        pred_err = _darts_modelo_predecir(beta_m, pred_deg, omega_deg,
+                                          lat_total_ms, dist)
+        # angulo predicho donde el modelo dice error 0 ahora mismo
+        objetivo_modelo = pred_deg - (pred_err * 514.0 / dist) / beta_m[1]
+        objetivo_modelo = max(-64.0, min(-8.0, objetivo_modelo))
+        objetivo_ef = objetivo_modelo
+        if (objetivo_ef < min_reciente - 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
                 and len(self._angulos_recientes) >= 15):
             # En esta fase el dardo no llega tan arriba (ya se vio
@@ -11394,7 +11736,7 @@ try {
                     nota="el dardo no llega al objetivo: disparo cerca "
                          "de su punto más alto y aprendo del vuelo")
         max_reciente = max(v for _, v in self._angulos_recientes)
-        if (objetivo > max_reciente + 0.5
+        if (objetivo_ef > max_reciente + 0.5
                 and ahora_ang - self._angulo_fase_desde > 2.8
                 and len(self._angulos_recientes) >= 15):
             # diag-4fd8: objetivo -14.56° con el dardo llegando
@@ -11410,24 +11752,36 @@ try {
                          "cerca de su punto más bajo y aprendo")
         prev_pred = getattr(self, "_prev_pred_deg_dardos", None)
         self._prev_pred_deg_dardos = pred_deg
-        # Ventana ESTRECHA y solo subiendo (omega<0): la vieja
-        # aceptaba hasta 7° pasado el objetivo y en cualquier
-        # dirección en la recuperación. La tolerancia extra sin
-        # clic ensancha de verdad (antes era código muerto) con tope.
+        # Disparo por ERROR PREDICHO del modelo cruzando cero, en
+        # ambas direcciones (la direccion ya es entrada del
+        # modelo). Antes solo subiendo contra un angulo fijo.
         extra = min(2.0, max(0.0, getattr(self, "_tol_extra_dardos", 1.0) - 1.0))
-        subiendo = math.degrees(omega) < -10.0
-        fire = bool(subiendo and prev_pred is not None
-                    and prev_pred > objetivo_ef + 0.5
-                    and objetivo_ef - 2.5 - extra <= pred_deg <= objetivo_ef + 1.0)
-        if not fire and subiendo and prev_pred is not None \
-                and prev_pred > objetivo_ef >= pred_deg:
-            fire = True  # cruzó el objetivo entre frames
-        if not fire and subiendo and math.degrees(omega) < -25.0:
-            fire = objetivo_ef - 2.5 - extra <= pred_deg <= objetivo_ef + 1.0
-        if (not fire and subiendo
-                and getattr(self, "_sin_clic_desde", 0)
-                and ahora_ang - self._sin_clic_desde > 6.0):
-            fire = objetivo_ef - 3.5 - extra <= pred_deg <= objetivo_ef + 1.5
+        direccion = ("subiendo" if omega_deg < -10 else
+                     "bajando" if omega_deg > 10 else "quieto")
+        tol_fire = max(10.0, min(26.0, tol_ef)) * (1.0 + 0.5 * extra)
+        sin_clic_s = (ahora_ang - self._sin_clic_desde
+                      if getattr(self, "_sin_clic_desde", 0) else 0.0)
+        if sin_clic_s > 6.0:
+            tol_fire *= 1.8
+        prev_err = getattr(self, "_prev_pred_err_dardos", None)
+        self._prev_pred_err_dardos = pred_err
+        cruza = (prev_err is not None and prev_err * pred_err <= 0
+                 and abs(prev_err) <= 120 and abs(pred_err) <= 120)
+        # Al cruzar cero entre frames, este frame puede ser el mas
+        # cercano aunque quede fuera de tol_fire (salto por frame
+        # ~40px): disparar aqui es el mejor tiro disponible.
+        fire = bool(direccion != "quieto" and (
+            abs(pred_err) <= tol_fire * 0.6
+            or (cruza and abs(pred_err) <= tol_fire)
+            or (cruza and abs(pred_err) <= abs(prev_err)
+                and abs(pred_err) <= 45.0 * dist / 514.0)))
+        if not fire and sin_clic_s > 6.0 and abs(pred_err) <= tol_fire:
+            fire = True  # sin clic: mejor tiro disponible que loop
+        # objetivo inalcanzable topado: disparar en el extremo
+        if (not fire and objetivo_ef != objetivo_modelo
+                and abs(pred_deg - objetivo_ef) <= 1.2 + extra
+                and direccion != "quieto"):
+            fire = True
         bbox = self._inicio_bbox if getattr(self, "_inicio_dardos", False) else None
         det = {"red": True, "arm": True, "angulo_deg": round(angulo_deg, 2),
                "omega_deg_s": round(math.degrees(omega), 2),
@@ -11436,7 +11790,15 @@ try {
                "angulo_min_obs": round(self._angulo_min_obs, 2),
                "mano": [round(hand[0], 1), round(hand[1], 1)],
                "rojo_cx": round(red["cx"], 1), "rojo_cy": round(red["cy"], 1),
-               "impacto_y": round(impact, 1), "error_px": round(err, 1),
+               "impacto_y": round(red["cy"] + pred_err, 1),
+               "impacto_geometrico_y": round(impact, 1),
+               "error_px": round(pred_err, 1),
+               "prediccion_error_px": round(pred_err, 1),
+               "pred_angulo_deg": round(pred_deg, 2),
+               "direccion": direccion,
+               "latencia_total_ms": round(lat_total_ms, 1),
+               "objetivo_modelo_deg": round(objetivo_modelo, 2),
+               "modelo_confianza": conf_m,
                "tolerancia": round(tol_ef, 1), "viento_mph": cfg["wind_mph"],
                "viento_dir": cfg["wind_dir"], "viento_px": round(wind, 1),
                "caida_px": round(drop_ef, 1), "latencia_ms": cfg["latency_ms"],
@@ -11444,8 +11806,10 @@ try {
                "tablero_y": [round(bbox[1]), round(bbox[3])] if bbox else None}
         if not fire:
             det["razon_no_clic"] = "angulo_aun_no_llega_al_objetivo"
-        return (f"Dardos: ángulo {angulo_deg:+.1f}°  objetivo {objetivo_ef:+.1f}°  "
-                f"centro rojo y={red['cy']:.0f}  viento {cfg['wind_mph']:.0f}mph",
+        return (f"Dardos: ángulo {angulo_deg:+.1f}° {direccion} "
+                f"omega {omega_deg:+.0f}°/s  objetivo modelo "
+                f"{objetivo_ef:+.1f}°  error predicho {pred_err:+.0f}px "
+                f"(confianza {conf_m['nivel']}, {conf_m['tiros']} tiros)",
                 fire, det)
 
     def _step_hoops(self, frame, origin, esc, full, sct, mon):
@@ -11475,9 +11839,23 @@ try {
         vel = self._velocity(dy, "hoops")
         pred = dy + vel * (cfg["latency_ms"] / 1000.0 + 0.07)
         objetivo_h = self._objetivo_hoops()
+        # Modelo canastas: error predicho con dy+velocidad+latencia
+        # (pred ya trae vel*latencia; el modelo aprende el residuo
+        # de velocidad). Disparo cuando el error predicho cruza 0.
+        beta_h, conf_h = self._hoops_modelo()
+        pred_err_h = _hoops_modelo_predecir(beta_h, pred, vel)
         err = pred - objetivo_h
         tol_h = min(float(cfg.get("hoops_tol", 8) or 8), 8.0)
-        fire = abs(err) <= tol_h
+        tol_err_h = max(14.0, tol_h * 2.5)
+        prev_err_h = getattr(self, "_prev_pred_err_hoops", None)
+        self._prev_pred_err_hoops = pred_err_h
+        cruza_h = (prev_err_h is not None
+                   and prev_err_h * pred_err_h <= 0
+                   and abs(prev_err_h) <= 100 and abs(pred_err_h) <= 100)
+        fire = bool(abs(pred_err_h) <= tol_err_h * 0.6
+                    or (cruza_h and abs(pred_err_h) <= tol_err_h)
+                    or (cruza_h and abs(pred_err_h) <= abs(prev_err_h)
+                        and abs(pred_err_h) <= 40.0))
         # diag-0341: con la plataforma bajando rápido (+178 y
         # +259 px/s) los dos tiros quedaron cortos por ~80 px y
         # el aprendizaje se fue al tope -30; los que entraron
@@ -11487,6 +11865,10 @@ try {
         # 8 s sin tirar, se relaja la compuerta (y ese tiro no
         # enseña: ver _resultado_auto).
         vel_max = 140.0
+        # Con modelo entrenado la velocidad ya esta en la
+        # prediccion: se puede tirar mas rapido sin adivinar.
+        if conf_h["tiros"] >= 8 and (conf_h["error_tipico_px"] or 99) <= 35:
+            vel_max = 220.0
         if time.time() - getattr(self, "last_click", 0) > 8.0:
             vel_max = 280.0
         if fire and abs(vel) > vel_max:
@@ -11496,16 +11878,24 @@ try {
                "aro": [rim["x"], rim["y"], rim["w"], rim["h"]],
                "diferencia": round(dy, 1), "velocidad_px_s": round(vel, 1),
                "prediccion": round(pred, 1), "objetivo": objetivo_h,
-               "error_px": round(err, 1), "tolerancia": tol_h,
+               "error_px": round(pred_err_h, 1),
+               "prediccion_error_px": round(pred_err_h, 1),
+               "error_dy_px": round(err, 1),
+               "modelo_confianza": conf_h,
+               "latencia_total_ms": round(
+                   cfg["latency_ms"] + 70.0, 1),
+               "tolerancia": tol_h,
                "latencia_ms": cfg["latency_ms"]}
         if not fire:
             det["razon_no_clic"] = (
                 "plataforma_muy_rapida"
-                if abs(err) <= tol_h and abs(vel) > vel_max
+                if abs(pred_err_h) <= tol_err_h and abs(vel) > vel_max
                 else "error_fuera_de_tolerancia")
         det["vel_max_disparo"] = vel_max
-        return (f"Canastas: plataforma y={plat['y']}  aro y={rim['y']}  diferencia {dy:+.0f}px  "
-                f"objetivo {objetivo_h:+.0f}  error {err:+.0f}px", fire, det)
+        return (f"Canastas: diferencia {dy:+.0f}px vel {vel:+.0f}px/s "
+                f"objetivo {objetivo_h:+.0f}  error predicho "
+                f"{pred_err_h:+.0f}px (confianza {conf_h['nivel']}, "
+                f"{conf_h['tiros']} tiros)", fire, det)
 
 if __name__ == "__main__":
     def _hook(tipo, valor, tb):

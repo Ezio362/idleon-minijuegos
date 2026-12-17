@@ -322,3 +322,24 @@ VERSIÓN 2026.12.17-21 (auditoría completa, aprobada por Jose)
   puerto solo cuenta como vía si responde como depuración
   (CDP) verificada; relanzar con depuración sigue necesitando
   tu permiso.
+
+VERSIÓN 2026.12.17-22 (auditoría de método, Jose: «revisa si
+todo es correcto», no solo bugs)
+- Dardos: ya no dispara contra un ángulo fijo. Modelo completo:
+  ángulo del dardo + dirección (subiendo/bajando) + velocidad
+  angular + latencia del clic predicen dónde pega; dispara
+  cuando el error predicho cruza cero, en ambas direcciones, y
+  el modelo se reajusta con cada tiro observado. Historial
+  guardado; la ventana dice la confianza honesta (tiros y error
+  típico) y las capturas antes/clic/resultado traen predicción
+  vs impacto real.
+- Canastas: mismo criterio, diferencia + velocidad de la
+  plataforma + latencia predicen el error; con modelo
+  entrenado puede tirar con la plataforma más rápida.
+- Cooldown, minería, envío y actualización: revisado el método
+  y se quedan como están porque son el correcto con lo que hay
+  (banner del juego como autoridad; Ctrl elegido por golpes/s
+  medidos; tu WhatsApp Web ya abierto con chat exacto;
+  actualización con hashes, rollback y health-check). El dato
+  directo del juego sigue sin vía: sin puerto de depuración ni
+  clave de cooldown en disco.

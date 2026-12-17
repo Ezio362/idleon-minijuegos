@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-21",
- "fecha": "2026-12-17T13:00:28",
- "notas": "Auditoria completa aprobada por Jose: instancia unica, cfg atomica, ventana del programa no tapa el juego ni recibe sus clics y cada clic verifica foco/destino; dardos ventana estrecha subiendo con latencia en la prediccion; canastas desaparicion no es acierto, fallos registrados, 3 fallos no inventan cooldown con partida viva; cooldown espera corta no descarta lectura correcta ni marca listo, digitos etiquetado seguro y leidos honesto; mineria sin doble conteo y calibracion Ctrl termina sin perder lo aprendido; WhatsApp chat exacto, mensaje viejo no verifica, anti-duplicado, borrador protegido, prueba no pasa a solo-minar, solo zip sin captura suelta; autoactualizacion destinos saneados, transaccion con rollback y health-check; nunca UAC, juego elevado se degrada y lo dice; diagnostico consistente y sonda sin inflar conteos ni filtrar linea de comandos",
+ "version": "2026.12.17-22",
+ "fecha": "2026-12-17T13:04:08",
+ "notas": "Auditoria de metodo (Jose: revisar si todo es correcto): dardos modelo completo angulo+direccion+velocidad angular+latencia predicen el impacto, disparo al cruzar error predicho cero en ambas direcciones, reajuste con cada tiro, historial guardado, confianza honesta en ventana, capturas prediccion vs impacto real; canastas modelo dy+velocidad+latencia; cooldown/mineria/envio/actualizacion metodo revisado y correcto (banner autoridad, Ctrl por golpes/s, WhatsApp Web chat exacto solo zip, hashes+rollback+health-check); nunca UAC; sin romper auditoria -21",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "878f2009d1decef420d6fca8369ff597025b395c30e18286c96ec45577ee0ad4"
+   "sha256": "3b7c7350d8a3f9dc2e1a04ce0cacda15955cd4179b589362f67650a566aff86e"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "1fb7dde9f327e4987f30b2d94cb50162bfea05ea13cda9c1f3e1c08ac371cc21"
+   "sha256": "302336e14ad329f1b4c951d6cbae638b7bfe75335da7e6bfa4aada6be7f9afb2"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
