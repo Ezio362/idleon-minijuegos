@@ -221,7 +221,8 @@ Si marcas «Modo desarrollo» en la ventana:
 5. El programa revisa GitHub, descarga la versión nueva, verifica
    que sea íntegra, se actualiza solo sin perder tu calibración
    ni tu sesión de WhatsApp, se reinicia, trae IdleOn al frente
-   y sigue recopilando. Así se repite el ciclo.
+   y sigue recopilando con Minar, Dardos y Canastas
+   activadas. Así se repite el ciclo.
 Si no puede usar tu sesión ya iniciada, la ventana te lo dice
 en simple y sigue minando, sin atorarse.
 Sin modo desarrollo no abre WhatsApp ni manda nada: solo genera

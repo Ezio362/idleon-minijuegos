@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-10",
- "fecha": "2026-12-17T11:42:07+00:00",
- "notas": "Si el programa se detiene por cualquier razon no manual (atasco, loop, error repetido, fallo al actualizar o IdleOn no llega al frente) en modo desarrollo manda solo el diagnostico por WhatsApp Web con captura y motivo, una vez por parada; pausa F8/F9/cierre no manda. Traer IdleOn al frente corregido (diag-c201: se traia a si mismo y Chrome tapaba el juego): ventana Legends Of Idleon exacta, nunca la propia, verificada enfocada con reintentos.",
+ "version": "2026.12.17-11",
+ "fecha": "2026-12-17T11:43:11+00:00",
+ "notas": "Parada no manual manda diagnostico solo con captura y motivo (atasco, loop, error repetido, fallo al actualizar, IdleOn no al frente); pausa F8/F9/cierre no manda. IdleOn al frente verificado ventana Legends Of Idleon exacta (diag-c201: se traia a si mismo y Chrome tapaba el juego). Al autoarrancar tras actualizar en modo desarrollo inicia con Minar, Dardos y Canastas activadas.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "3ccb4958577ad89c7ea236fce34f69ff358897ad0cd9dc6d4723d18ec04d11de"
+   "sha256": "285a7580a9789cf8d7c89ed2aad924e146322e999e06aef986cd662478403353"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "0c025de85953af1b8157f0113166c8d60f8fca8ea37652a6884fd1ab04896321"
+   "sha256": "057d7c6a627234bd6ddcf0c681f095c8ed9a9004439e162c71e9f72604589e14"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

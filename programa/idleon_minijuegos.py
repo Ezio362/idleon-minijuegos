@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-10"
+PROGRAMA_VERSION = "2026.12.17-11"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -3587,13 +3587,18 @@ class App:
         dev = self._dev_cfg()
         dev["autoarranque"] = False
         dev["esperando_actualizacion"] = False
-        previo = dev.get("hacer_previo")
         dev["hacer_previo"] = None
         self._persistir()
-        if previo:
-            for k, v in previo.items():
-                if k in self.checks_hacer:
-                    self.checks_hacer[k].set(bool(v))
+        # Jose 2026-12-17: si tenía modo desarrollo activo y
+        # acaba de actualizar, inicia con TODAS activadas
+        # (Minar, Dardos y Canastas), no restaura lo previo.
+        # Modo desarrollo sigue activo.
+        for var in self.checks_hacer.values():
+            var.set(True)
+        log("DESARROLLO_AUTOARRANQUE_TODAS",
+            hacer=self._hacer(),
+            nota="tras actualizar en modo desarrollo: Minar, "
+                 "Dardos y Canastas activadas")
         log("DESARROLLO_AUTOARRANQUE",
             nota="versión nueva: comienzo solo y sigo recopilando")
         # diag-c201: arrancó con Chrome/WhatsApp tapando el juego
