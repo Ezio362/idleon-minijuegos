@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-25",
- "fecha": "2026-12-17T14:02:23",
- "notas": "Diag 2475fda4 tiro por tiro: dardos pegaba en tablero (Score 0->6) contado fallo_arriba y descontando vida; Score no se leia (fila desplazada +32px, digitos 5/6 sin plantilla) y corazones tampoco; modelo contaminado por 4 tiros viejos sin mano/distancia predecian centro pegando 120-170px arriba (ahora epoca con mano manda, recencia fuerte, objetivo hasta -8); segmento del tablero=acierto sin descontar (Bust sigue miss); solape resumen interior sin fantasma 4584; ventana no se reacomoda/loguea cada 5s si ya esta; captura anotada sin KeyError rojo_cx; envio todo detenido confirmado en log; nunca UAC, solo zip",
+ "version": "2026.12.17-26",
+ "fecha": "2026-12-17T17:53:04",
+ "notas": "Diag 0b326e50: sin tiros, se detuvo item_no_encontrado con ITEMS visible: ventana partida 960x1040 con bandas negras, barra a 0.74H y busqueda ITEMS desde 0.80H (conf 0.33 en el negro; ahora desde 0.45, conf 0.93 en (584,769)); XP/avisos/OCR-XP anclados al boton ITEMS no a fracciones de H (XP real 23762/33876 leida en captura); datos honestos: -12 datos nuevos -> 0, sonda constancia estructurada (sin puerto/clave, antes True por subcadena), golpes/min de tabla previa si remedicion insuficiente, digitos 'por confirmar en banner: 6'; envio por parada con todo detenido; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "57c0abcc063dfd8b79964c30417f1337a4c202b0eb1d84255e3ecb87586657a8"
+   "sha256": "31b4ee0f2c8e37a10cac1d9b90bde7bd438db6670e55df98f8492a3e109af1f7"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

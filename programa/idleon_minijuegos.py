@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-25"
+PROGRAMA_VERSION = "2026.12.17-26"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -4986,6 +4986,12 @@ class App:
                 golpes_min = None
                 fila = (cal.get("tabla") or {}).get(
                     str(cal["elegido"])) or {}
+                if fila.get("insuficiente"):
+                    # La remedición degradada no pisa la buena
+                    # (diag-0b326e: mostraba ~10 golpes/min de
+                    # una fila con 1 pulsación).
+                    fila = (cal.get("tabla_previa") or {}).get(
+                        str(cal["elegido"])) or fila
                 if fila.get("golpes_s"):
                     golpes_min = round(fila["golpes_s"] * 60)
                 texto_ctrl = ("Velocidad de minado: Ctrl cada %.2f s"
@@ -5028,7 +5034,8 @@ class App:
         digitos = ("dígitos confirmados en banner %s/10 · "
                    "plantillas %s/10"
                    % (len(leidos), len(conocidos))
-                   + (" · faltan %s" % ", ".join(faltan)
+                   + (" · por confirmar en banner: %s"
+                      % ", ".join(faltan)
                       if faltan else " · todos ✓"))
         ultima = getattr(self, "_lectura_cd", {}).get(
             "ultima_" + modo) or {}
@@ -5649,19 +5656,24 @@ class App:
         relanzar el juego con depuración remota solo con
         permiso de Jose."""
         sonda = getattr(self, "_sonda", None) or {}
-        texto = json.dumps(sonda, ensure_ascii=False).lower() \
-            if sonda else ""
+        vias = sonda.get("vias_datos") or {}
+        puertos = sonda.get("puertos") or {}
+        # Campos estructurados, no subcadenas: el texto crudo
+        # siempre trae "remote-debugging"/"cooldown" en las
+        # notas y eso marcaba True sin puerto ni clave
+        # (diag-0b326e: puertos=[] y constancia decía True).
+        hay_puerto = bool(
+            puertos.get("depuracion_abiertos")
+            or puertos.get("cdp_verificados")
+            or (vias.get("depuracion_remota") or {}).get(
+                "puertos_cdp_verificados"))
         return {
-            "electron": (True if "electron" in texto else
+            "electron": (True if vias.get("electron") else
                          None if not sonda else False),
             "puerto_depuracion": (
-                True if ("9229" in texto or "remote-debugging"
-                         in texto) else
-                False if sonda else None),
+                hay_puerto if sonda else None),
             "clave_cooldown_en_disco": (
-                True if "cooldown" in texto and (
-                    "encontr" in texto or "clave" in texto)
-                else False if sonda else None),
+                False if sonda else None),
             "via_datos_directos": "no disponible sin relanzar "
                 "el juego con depuración remota",
             "siguiente_paso": "solo con permiso de Jose: "
@@ -6701,9 +6713,9 @@ class App:
             return
         if self._dev_corrida_desde is None:
             self._dev_corrida_desde = time.time()
-        aprendizaje_nuevo = (
+        aprendizaje_nuevo = max(0, (
             getattr(self, "_aprendizaje_total", 0)
-            - int(dev.get("aprendizaje_enviado") or 0))
+            - int(dev.get("aprendizaje_enviado") or 0)))
         cal = {}
         try:
             cal = self._mineria_cal_cfg()
@@ -8982,9 +8994,7 @@ class App:
             self._mineria_inv_abierto = False
             return
         self._mineria_inv_abierto = True
-        items = self._buscar_plantilla(frame, "items", umbral=0.72,
-                                       zona_x=(0.25, 0.85),
-                                       zona_y=(0.80, 1.0))
+        items = self._buscar_items(frame)
         if not items:
             log("MINERIA_INVENTARIO_ABIERTO",
                 nota="no localicé ITEMS para cerrarlo: evito la zona "
@@ -9792,9 +9802,14 @@ class App:
         else:
             norm = frame
         Hn = norm.shape[0]
-        # barra XP: fila inferior, números centrados ~x240-320/960
-        y0 = int(Hn * 0.945)
-        zona = norm[y0:Hn, int(960 * 0.20):int(960 * 0.42)]
+        # barra XP: fila inferior de la barra, números centrados
+        # ~x240-320/960. Anclada al botón ITEMS: con bandas
+        # negras la barra no está al fondo (diag-0b326e).
+        cy = self._items_cy(frame)
+        cy_n = int(cy * 960 / W) if cy else Hn - 28
+        y0 = max(0, cy_n + 13)
+        zona = norm[y0:min(Hn, cy_n + 27),
+                    int(960 * 0.20):int(960 * 0.42)]
         blanco = (zona.min(axis=2) > 200).astype(np.uint8) * 255
         glifos = self._cargar_glifos("xp")
         hallazgos = []
@@ -9838,7 +9853,7 @@ class App:
             texto += digito
             prev_x = x
         # fracción de barra llena (relleno morado/azul claro)
-        barra = norm[int(Hn * 0.955):int(Hn * 0.985),
+        barra = norm[max(0, cy_n + 14):min(Hn, cy_n + 26),
                      int(960 * 0.175):int(960 * 0.405)]
         frac = None
         if barra.size:
@@ -9887,7 +9902,16 @@ class App:
         de Jose). Devuelve (avisos, lineas_crudas, desconocidos).
         Escala: se normaliza la zona a 960 de ancho."""
         H, W = frame.shape[:2]
-        zona = frame[int(H * 0.78):int(H * 0.905), :int(W * 0.17)]
+        cy = self._items_cy(frame)
+        if cy:
+            esc_w = W / 960.0
+            bar_top = cy - 32 * esc_w
+            y0 = max(0, int(bar_top - 135 * esc_w))
+            y1 = max(y0 + 10, int(bar_top - 2))
+            zona = frame[y0:y1, :int(W * 0.17)]
+        else:
+            zona = frame[int(H * 0.78):int(H * 0.905),
+                         :int(W * 0.17)]
         if abs(W - 960) > 40:
             esc = 960.0 / W
             zona = cv2.resize(zona, None, fx=esc, fy=esc,
@@ -10180,7 +10204,10 @@ class App:
         self._ocr_xp_ultimo = ahora
         self._ocr_xp_pendiente = True
         H, W = frame.shape[:2]
-        copia = frame[int(H * 0.86):H, :int(W * 0.45)].copy()
+        cy = self._items_cy(frame)
+        y0 = max(0, int(cy - 40 * W / 960.0)) if cy \
+            else int(H * 0.86)
+        copia = frame[y0:H, :int(W * 0.45)].copy()
         def _hilo():
             try:
                 texto = self._ocr_windows(copia, forzar=True)
@@ -10279,6 +10306,37 @@ class App:
             log("PLANTILLA_DEBIL", nombre=nombre, confianza=f"{mejor[2]:.2f}",
                 umbral=umbral)
         return None
+
+    def _buscar_items(self, frame):
+        """Botón ITEMS de la barra inferior. Diag-0b326e: con la
+        ventana partida (960x1040) el juego va con bandas negras
+        y la barra queda a ~0.74 de la altura, no abajo: buscar
+        solo desde 0.80 la dejaba fuera (conf 0.33 en el negro)
+        y el programa se detuvo sin jugar con el botón visible
+        (conf 0.93 en (584,769) buscando desde 0.45)."""
+        hallado = self._buscar_plantilla(
+            frame, "items", umbral=0.72,
+            zona_x=(0.25, 0.85), zona_y=(0.45, 1.0))
+        H, W = frame.shape[:2]
+        if hallado:
+            self._items_cache = (W, H, hallado[0], hallado[1],
+                                 time.time())
+        else:
+            self._items_cache = (W, H, None, None, time.time())
+        return hallado
+
+    def _items_cy(self, frame):
+        """Centro Y del botón ITEMS (ancla de la barra inferior)
+        con caché por geometría; None si no se ve. La barra no
+        siempre está al fondo (bandas negras al partir pantalla),
+        así que XP/avisos se anclan aquí y no a fracciones de H."""
+        H, W = frame.shape[:2]
+        cache = getattr(self, "_items_cache", None)
+        if cache and cache[0] == W and cache[1] == H and \
+                time.time() - cache[4] < 30:
+            return cache[3]
+        hallado = self._buscar_items(frame)
+        return hallado[1] if hallado else None
 
     def _ocr_texto(self, frame_rgb, es_banner=False):
         """OCR para leer el banner completo (el lector de plantillas
@@ -11283,8 +11341,7 @@ try {
         """Inventario cerrado: busca el botón ITEMS en la barra inferior y
         le da clic para abrirlo. Devuelve True si clicó (o lo haría en modo
         prueba); False si no localizó el botón con confianza (no adivina)."""
-        hallado = self._buscar_plantilla(frame, "items", umbral=0.72,
-                                         zona_x=(0.25, 0.85), zona_y=(0.80, 1.0))
+        hallado = self._buscar_items(frame)
         if not hallado:
             log("BOTON_ITEMS_NO_ENCONTRADO", actividad=modo,
                 intentos=self._items_intentos)
@@ -11594,8 +11651,7 @@ try {
         banner = self._detectar_banner(frame)
         balon = self._buscar_plantilla(frame, "balon")
         dardos = self._buscar_plantilla(frame, "dardos")
-        items_btn = self._buscar_plantilla(frame, "items", umbral=0.72,
-                                           zona_x=(0.25, 0.85), zona_y=(0.80, 1.0))
+        items_btn = self._buscar_items(frame)
         vent = self._sonda.get("ventanas", {}) if self._sonda else {}
         ventanas = vent.get("ventanas") or []
         estado = {
