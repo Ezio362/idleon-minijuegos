@@ -10,6 +10,7 @@ nada ni se actualiza solo.
 import hashlib
 import json
 import os
+import time
 import urllib.request
 
 REPO = "Ezio362/idleon-minijuegos"
@@ -49,6 +50,11 @@ class GitHubLectura:
         self.transporte = transporte or self._real
 
     def _real(self, url):
+        # Sin caché: raw.githubusercontent cachea y devolvió el
+        # version.json anterior (diag-fa1a: programa en -5, la
+        # revisión vio -4 y trató de «actualizar» hacia atrás,
+        # con hashes que ya no coincidían con los archivos).
+        url = url + "?t=%d" % int(time.time())
         req = urllib.request.Request(
             url, headers={"User-Agent": "idleon-minijuegos"})
         try:
@@ -61,7 +67,20 @@ class GitHubLectura:
         return self.transporte(RAW + ruta_repo)
 
 
+def _clave_version(version):
+    """«2026.12.17-5» -> (2026, 12, 17, 5) para comparar."""
+    try:
+        fecha, _, seq = str(version).partition("-")
+        partes = [int(p) for p in fecha.split(".")]
+        partes.append(int(seq) if seq else 0)
+        return tuple(partes)
+    except Exception:
+        return (0,)
+
+
 def hay_version_nueva(cliente, version_actual):
+    """Solo versión MAYOR que la actual. Una menor o igual (caché
+    vieja de raw, diag-fa1a) no es actualización: ignorarla."""
     raw = cliente.leer_archivo("version.json")
     if not raw:
         return None
@@ -69,7 +88,9 @@ def hay_version_nueva(cliente, version_actual):
         datos = json.loads(raw)
     except Exception:
         return None
-    if datos.get("version") and datos["version"] != version_actual:
+    version = datos.get("version")
+    if version and _clave_version(version) > \
+            _clave_version(version_actual):
         return datos
     return None
 
@@ -103,7 +124,13 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
         if contenido is None:
             return False, "no se pudo bajar " + item["ruta_repo"]
         if sha256_hex(contenido) != item.get("sha256"):
-            return False, "hash no coincide: " + item["ruta_repo"]
+            # Puede ser caché a mitad de subida (version.json de
+            # una versión y archivo de otra): reintentar una vez
+            # antes de declarar el error.
+            contenido = cliente.leer_archivo(item["ruta_repo"])
+            if contenido is None or \
+                    sha256_hex(contenido) != item.get("sha256"):
+                return False, "hash no coincide: " + item["ruta_repo"]
         descargados.append((destino, contenido))
     if not descargados:
         return False, "version.json sin archivos actualizables"
