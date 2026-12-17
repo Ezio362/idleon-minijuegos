@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-3",
- "fecha": "2026-12-17 11:10",
- "notas": "Ventana completa sin cortarse (se dimensiona al contenido, recuerda el tamaño), WhatsApp Web solo en Chrome reutilizando la ventana ya abierta, y velocidad de Ctrl elegida 0.3 s por EXP/s medido.",
+ "version": "2026.12.17-4",
+ "fecha": "2026-12-17 11:13",
+ "notas": "Autoactualización arreglada: calibracion.json ya no va en la lista y un archivo protegido en la lista se ignora en vez de bloquear toda la actualización. Velocidad de Ctrl elegida 0.3 s por EXP/s medido.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -9,19 +9,14 @@
    "sha256": "3e7ce1f3f1cf42685f9d6126a56966a4487bdcd00fcc27b41b6f433427c3ba60"
   },
   {
-   "ruta_repo": "programa/calibracion.json",
-   "destino": "calibracion.json",
-   "sha256": "513f76f1282e51f2447ede0746f6acfb422528600b248af549051563038bb9c3"
-  },
-  {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "2c61c4a09b34957701fe710e92595d207c451fe12fb1506a6fa958905535e300"
+   "sha256": "25df4bb4c87f8dc9c6eabfa25b3481432e5f20d8b4069787b14648ba56cf8300"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "c7b21bd5db9fd3dd825d8cee2e3a96a67732483b704ac8359946661da5268013"
+   "sha256": "ceb3b56267c6ffd0ce4e3de1eb18ed8d7cb6aeae20cf5850b14c4c767491a16a"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
