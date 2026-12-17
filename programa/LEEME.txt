@@ -402,3 +402,40 @@ VERSIÓN 2026.12.17-28 (diagnósticos 1e716141, 9be10998 y 4bf55d26)
   al cambiar a canastas. Ahora tras 2 avisos no vistos
   seguidos en una actividad cambia a la otra marcada, con
   gracia anti-loop para que el intento nuevo se complete.
+
+VERSIÓN 2026.12.17-29 (diagnóstico 61170143, corrida con la -28)
+- La -28 sí autoarrancó sola al abrir con desarrollo marcado,
+  entró a dardos y mandó el diagnóstico sola al atascarse.
+  Score final 12 (pegó en segmentos), pero 7 tiros quedaron
+  no_observable y nunca salió del Game over.
+- EXIT: el clic fijo caía en la banda negra bajo el juego
+  (0.95 de la ventana; el botón real está al 0.75 con
+  bandas). Ahora detecta el botón EXIT beige del contenido
+  a cualquier resolución, reintenta a los 4 s variando el
+  punto y registra cada intento (EXIT_CLIC).
+- Dardos, objetivo el ROJO: el fallback disparaba con
+  predicción de -90 a -137 px y la pendiente del modelo
+  había colapsado a ~0 (predicción constante -130). Ya no
+  se tira con predicción mala; con pendiente no sana manda
+  la recta física anclada al ángulo objetivo, y se dispara
+  al cruzar el objetivo aprendido de impactos confirmados.
+- Resultado confirmado por cola clavada: si el vuelo no se
+  ve, el dardo clavado nuevo junto al tablero (contra el
+  snapshot previo al clic) es el impacto y enseña al modelo.
+- Rendimiento: el tablero no se re-detecta cada frame
+  (solo si falta el rojo o cada 2 s).
+- Reglas de Jose leídas de capturas/video: tras unos tiros
+  la leyenda +1 cambia a «Bust» (salmon) y el segmento gris
+  ya no cuenta acierto, cuenta error; se lee visualmente de
+  la pantalla, no solo por OCR. +1 Life = 3 aciertos al
+  rojo. El arranque vale en cualquier segmento; los tiros
+  de partida van al rojo. Viento, plataforma y Score los
+  calcula el programa.
+- Items (Jose): quedan siempre en el inventario, sin
+  limite diario, pueden cambiar de lugar, sin scroll y el
+  los deja ahi: se buscan por plantilla en todo el
+  inventario cada vez, sin asumir posicion ni limite.
+- EXIT siempre para reclamar los puntos al terminar.
+- Diag b670581c: misma corrida -28 que 61170143 (reintento
+  de envio 11:30 tras fallo de verificacion WhatsApp; el
+  archivo si llego). Sin datos nuevos de juego.

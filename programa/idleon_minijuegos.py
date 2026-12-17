@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-28"
+PROGRAMA_VERSION = "2026.12.17-29"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1477,8 +1477,9 @@ def _limpiar_trayectoria(obs, modo):
 _CONFIRMACIONES = {
     "score", "aro_teletransporte", "segmento", "vidas",
     "trayectoria_completa", "trayectoria_desaparicion",
-    "rebote", "caida_fuera", "cruce_fiable"}
-_ERRORES_MEDIDOS = {"cruce_aro", "max_x", "cruce_tablero"}
+    "rebote", "caida_fuera", "cruce_fiable", "cola_clavada"}
+_ERRORES_MEDIDOS = {"cruce_aro", "max_x", "cruce_tablero",
+                   "cola_clavada"}
 
 def _aprendizaje_permitido(resultado, detalle):
     """(confirmado, error_medido, motivo) para un resultado."""
@@ -1857,6 +1858,31 @@ def _direccion_flecha_viento(frame):
                             int(flecha["y"]),
                             int(flecha["w"]), int(flecha["h"])]}
 
+def _bust_visual(frame, rojo_cy=None, dist_px=None):
+    """Leyenda «Bust» leida de la pantalla (Jose 2026-12-17:
+    tras unos tiros el gris ya no cuenta acierto, cuenta
+    error). En el video la leyenda +1 (blanca) cambia a
+    «Bust» salmon bajo el icono gris al llegar a Score 27,
+    con banner «now counts as a missed shot!». El OCR casi
+    nunca lo leia y el gris se contaba acierto. Zona anclada
+    al tablero: x 24-33% y 0.30-0.42*distancia sobre el
+    rojo; pixeles salmon del texto (sin bust: <=7 en el diag
+    61170143; con bust: 55 en el video)."""
+    if frame is None or not rojo_cy or not dist_px:
+        return False
+    H, W = frame.shape[:2]
+    esc = _escala_juego(W)
+    y0 = int(rojo_cy - 0.42 * dist_px)
+    y1 = int(rojo_cy - 0.30 * dist_px)
+    z = frame[max(0, y0):max(0, y1),
+              int(W * 0.24):int(W * 0.33)].astype(int)
+    if z.size == 0:
+        return False
+    R, G, B = z[:, :, 0], z[:, :, 1], z[:, :, 2]
+    salmon = ((R > 175) & (R < 245) & (G > 105) & (G < 180)
+              & (B > 95) & (B < 175) & (R - G > 40))
+    return int(salmon.sum()) >= 25 * esc * esc
+
 def _banner_gris_dardos(frame, hud_y=None):
     """Banner gris-azulado bajo la barra («The wind has
     changed...» / «...now counts as a missed shot»). Solo
@@ -1997,8 +2023,7 @@ def _clasificar_resultado_dardos(segmento, bust_activo,
              "score_subio": bool(score_subio),
              "vidas_subio": bool(vidas_subio),
              "suma_vida": False, "descuenta_vida": False}
-    if segmento == "azul" and bust_activo and not score_subio \
-            and not vidas_subio:
+    if segmento == "azul" and bust_activo and not vidas_subio:
         extra.update(descuenta_vida=True,
                      motivo="segmento Bust: cuenta como miss")
         return "bust_miss", extra
@@ -2189,9 +2214,16 @@ def _darts_modelo_ajustar(hist, objetivo_deg):
     clavada en el tope 4.0 en diag-2475/1e716141). Prior
     débil +6 y mano relativa con prior físico (~0.5 px de
     impacto por px de plataforma)."""
-    prior = [-6.0 * (float(objetivo_deg) + 45.0), 6.0, 0.0,
-             0.0, 0.0, 2.9, 0.0, 75.0, 0.0]
-    lam = [0.05, 0.35, 3.0, 3.0, 4.0, 1.0, 2.0, 1.5, 4.0]
+    # diag-61170143: beta quedo [-105, -0.019, ...] y la
+    # prediccion era -130 px constante a cualquier angulo:
+    # el prior +6 (signo contrario a la evidencia: mas
+    # tendido = impacto mas ARRIBA, pendiente negativa
+    # ~-3.7 px/grado en el historial) y la feature de mano
+    # absorbieron la pendiente. Prior -3.5 con lam fuerte y
+    # mano con prior chico: la pendiente manda.
+    prior = [3.5 * (float(objetivo_deg) + 45.0), -3.5, 0.0,
+             0.0, 0.0, 2.9, 0.0, 20.0, 0.0]
+    lam = [0.05, 15.0, 3.0, 3.0, 4.0, 1.0, 2.0, 6.0, 4.0]
     A = [[0.0] * 9 for _ in range(9)]
     b = [0.0] * 9
     filas = [h for h in (hist or [])
@@ -4110,6 +4142,104 @@ def detect_dart_vuelo_candidatos(frame):
     return [c for c in _components(mask)
             if 22 * sj * sj <= c["area"] <= 700 * sj * sj
             and c["w"] <= 48 * sj and c["h"] <= 48 * sj]
+
+def _detectar_boton_exit(frame):
+    """Centro (x, y) del boton EXIT beige abajo a la derecha
+    del CONTENIDO, o None. diag-61170143: el clic fijo
+    (0.965W, 0.95H) caia en la banda negra bajo el juego
+    (ventana 960x1040, EXIT real en (924, 778) = 0.75H) y la
+    partida nunca salia: PARTIDA_TERMINADA x13, loop 90 s y
+    parada. El boton es ancho y bajo (56x18 a escala 960);
+    los segmentos beige del tablero son angostos y altos
+    (22x54): se distinguen por forma, a cualquier resolucion
+    o banda negra."""
+    if frame is None:
+        return None
+    H, W = frame.shape[:2]
+    sj = _escala_juego(W)
+    hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
+    mask = cv2.inRange(hsv, np.array([10, 40, 140]),
+                       np.array([38, 190, 255]))
+    mejor = None
+    for c in _components(mask):
+        if not (0.80 * W <= c["cx"] <= 0.995 * W
+                and c["cy"] > 0.35 * H
+                and 34 * sj <= c["w"] <= 110 * sj
+                and 10 * sj <= c["h"] <= 42 * sj
+                and c["w"] >= 1.8 * c["h"]
+                and c["area"] >= 260 * sj * sj):
+            continue
+        if mejor is None or c["cy"] > mejor["cy"]:
+            mejor = c
+    if mejor is None:
+        return None
+    return (round(float(mejor["cx"]), 1),
+            round(float(mejor["cy"]), 1))
+
+
+def _punto_exit(frame, intento=0):
+    """Punto de clic EXIT: boton detectado; si no se ve,
+    anclado al fondo del contenido (ultima fila no oscura),
+    nunca a 0.95H de la ventana con bandas. Intentos
+    siguientes varian el punto unos px por si el primero
+    no respondio."""
+    H, W = frame.shape[:2]
+    sj = _escala_juego(W)
+    det = _detectar_boton_exit(frame)
+    if det is not None:
+        x, y = det
+    else:
+        gris = frame.mean(axis=2)
+        filas = np.where(gris[:, int(W * 0.6):].mean(axis=1)
+                         > 28)[0]
+        fondo = float(filas.max()) if len(filas) else H * 0.95
+        x, y = W * 0.9625, fondo - 14 * sj
+    dx, dy = [(0, 0), (-14, 0), (14, 0), (0, -6),
+              (0, 6)][min(int(intento) % 5, 4)]
+    return [min(max(x + dx * sj, 4), W - 4),
+            min(max(y + dy * sj, 4), H - 4)]
+
+
+def _colas_clavadas_dardos(frame, rojo_cx=None):
+    """Colas amarillas de dardos CLAVADOS junto al tablero:
+    [(cx, cy), ...] ordenadas por y. diag-61170143: el vuelo
+    casi no se ve (1 punto por tiro a 5.7-15 fps) y 7 tiros
+    quedaron no_observable, pero el dardo clavado nuevo se ve
+    perfecto junto al tablero y el Score subio 8 -> 12. La
+    cola nueva contra el snapshot previo al clic ES el
+    impacto confirmado."""
+    if frame is None:
+        return []
+    H, W = frame.shape[:2]
+    sj = _escala_juego(W)
+    x_tab = float(rojo_cx) if rojo_cx else W * 0.967
+    out = []
+    for c in detect_dart_vuelo_candidatos(frame):
+        if (x_tab - 105 * sj <= c["cx"] <= x_tab - 25 * sj
+                and c["area"] >= 55 * sj * sj):
+            out.append((round(float(c["cx"]), 1),
+                        round(float(c["cy"]), 1)))
+    return sorted(out, key=lambda q: q[1])
+
+
+def _cola_nueva_dardos(previas, actuales, sj=1.0):
+    """La cola actual que no estaba antes del clic (la mas
+    alejada de cualquier previa), o None. Tolerancia amplia:
+    el mismo dardo clavado se detecta a +-7 px entre frames;
+    uno nuevo en el mismo sitio exacto que otro es raro y
+    el Score lo respalda."""
+    nuevas = []
+    for cx, cy in actuales or []:
+        dmin = min((abs(cx - px) + abs(cy - py)
+                    for px, py in (previas or [])),
+                   default=999.0)
+        if dmin > 16 * sj:
+            nuevas.append((dmin, cx, cy))
+    if not nuevas:
+        return None
+    nuevas.sort(reverse=True)
+    return (nuevas[0][1], nuevas[0][2])
+
 
 def detect_dart_vuelo(frame, cerca_de=None):
     cands = detect_dart_vuelo_candidatos(frame)
@@ -8837,7 +8967,12 @@ class App:
         if term is None:
             term = self._terminada_sin_cd = {}
         term[modo] = time.time()
-        self._game_over_bloqueo_hasta = time.time() + 15
+        # diag-61170143: bloqueo de 15 s con el clic en la
+        # banda negra = 13 reintentos identicos y loop.
+        # Reintento a los 4 s variando el punto detectado.
+        self._game_over_bloqueo_hasta = time.time() + 4
+        intento_exit = getattr(self, "_exit_intentos", 0)
+        self._exit_intentos = intento_exit + 1
         self._partida_cerrar(modo, "Game over → EXIT")
         log("PARTIDA_TERMINADA", actividad=modo, origen=origen,
             game_over=det.get("game_over"), intentos=reg,
@@ -8845,8 +8980,15 @@ class App:
                  "y volver al flujo, no sigo clicando la partida")
         self._marcar_avance(f"partida terminada detectada ({modo})",
                             forzar=True, reiniciar_nivel=True)
+        punto_exit = _punto_exit(frame, intento_exit)
+        log("EXIT_CLIC", actividad=modo, intento=intento_exit + 1,
+            punto=[round(punto_exit[0]), round(punto_exit[1])],
+            ventana=[W, H],
+            detectado=_detectar_boton_exit(frame) is not None,
+            nota="EXIT anclado al boton/contenido, no a 0.95H "
+                 "de la ventana con bandas negras")
         if not self._es_prueba():
-            self._click([W * 0.965, H * 0.95])
+            self._click(punto_exit)
         self._learn = {"modo": None, "buenos": 0, "muestras": []}
         self._set_estado("aprendiendo",
                          "partida terminada, salí con EXIT")
@@ -8875,8 +9017,7 @@ class App:
         if det.get("game_over"):
             # Partida terminada visible: salir, no retomarla. Si ya
             # clicqué EXIT y sigue ahí, esperar el bloqueo sin ciclar.
-            if time.time() < getattr(self, "_game_over_bloqueo_hasta", 0) \
-                    and origen != "jugando":
+            if time.time() < getattr(self, "_game_over_bloqueo_hasta", 0):
                 # EXIT ya clicado y la pantalla sigue: esperar el
                 # bloqueo aqui, nunca caer a buscar ITEMS dentro
                 # del minijuego (loop diag-769d).
@@ -12358,17 +12499,33 @@ try {
             self._clic_bloqueado("item bajo la ventana del programa")
             self._next_try = time.time() + 2
             return
+        # Jose 2026-12-17: si la presion larga no abre, la
+        # pantalla queda igual con el inventario abierto (la
+        # presion no registro). Reintento variando punto dentro
+        # del item y duracion mas larga, no el mismo clic.
+        intento_press = getattr(self, "_aviso_fallos_seguidos",
+                                {}).get(modo, 0)
+        offsets = [(0, 0), (-6, 4), (6, -4), (0, 8)]
+        ox, oy = offsets[min(intento_press, len(offsets) - 1)]
+        pantalla = (pantalla[0] + ox, pantalla[1] + oy)
+        duracion_press = 2.0 + 0.6 * min(intento_press, 2)
         from pynput.mouse import Button, Controller
         mouse = Controller()
         mouse.position = pantalla
         time.sleep(0.15)
         log("PRESION_LARGA_INICIO", actividad=modo, pos=[int(pos[0]), int(pos[1])],
-            pos_pantalla=list(mouse.position))
+            pos_pantalla=list(mouse.position),
+            intento=intento_press + 1,
+            duracion_s=round(duracion_press, 1),
+            nota="reintento varia punto/duracion si la pantalla "
+                 "quedo igual con inventario abierto"
+                 if intento_press else None)
         mouse.press(Button.left)
         self._mouse_down = True
         self._mouse_esperado = mouse.position
         self._set_estado("presion_larga", f"presionando item {modo}")
-        self._press_until = time.time() + 2.0 + (hash(str(pos)) % 30) / 100.0
+        self._press_until = time.time() + duracion_press \
+            + (hash(str(pos)) % 30) / 100.0
 
     def _buscar_boton_dialogo(self, frame):
         """Opción afirmativa del aviso tras la presión larga. Primero el
@@ -13645,6 +13802,25 @@ try {
                 nota="error imposible: no ajusto el objetivo")
             y_cruce = None
             cruce_fiable = False
+        if y_cruce is None and frame is not None and x_tab:
+            # diag-61170143: sin trayectoria pero con dardo
+            # clavado nuevo junto al tablero: ese es el
+            # impacto. La punta queda ~18 px (escala 960)
+            # bajo la cola; el segmento se lee en el tablero.
+            sj_c = max(float(x_tab) / 928.0, 0.3)
+            cola = _cola_nueva_dardos(
+                tiro.get("colas_previas"),
+                _colas_clavadas_dardos(frame, x_tab), sj_c)
+            if cola is not None:
+                y_cruce = cola[1] + 18.0 * sj_c
+                cruce_fiable = True
+                cruce_info = dict(cruce_info or {},
+                                  cola_clavada=list(cola),
+                                  fuente="cola_clavada")
+                log("RESULTADO_COLA_CLAVADA", cola=list(cola),
+                    y_impacto=round(y_cruce, 1),
+                    nota="dardo clavado nuevo: impacto "
+                         "confirmado sin trayectoria")
         if y_cruce is None or y_rojo is None:
             if inicio:
                 self._inicio_sin_disparo = \
@@ -13686,6 +13862,13 @@ try {
             self._viento_refrescar(frame)
         segmento = (_segmento_dardos_en(frame, x_tab, y_cruce)
                     if cruce_fiable else None)
+        if frame is not None and _bust_visual(frame, y_rojo, dist):
+            if not self._darts_bust_activo:
+                log("BUST_VISUAL", segmento=segmento,
+                    nota="leyenda Bust leida de la pantalla: "
+                         "el gris cuenta error, no acierto")
+            self._darts_bust_activo = True
+            self.cfg["darts_bust_activo"] = True
         vidas_antes = det.get("vidas_est",
                               self._darts_vidas_est)
         vidas_vistas = _contar_vidas_dardos(frame)
@@ -13717,10 +13900,26 @@ try {
             elif cruce_fiable:
                 extra_res.setdefault("error_fuente",
                                      "cruce_tablero")
+            if cruce_info.get("fuente") == "cola_clavada":
+                extra_res["confirmacion"] = "cola_clavada"
+                extra_res["error_fuente"] = "cola_clavada"
+            # Jose 2026-12-17: +1 Life = 3 aciertos al rojo.
+            if segmento == "rojo" and resultado == "acierto":
+                self._darts_rojos_partida = getattr(
+                    self, "_darts_rojos_partida", 0) + 1
+                extra_res["rojos_partida"] = \
+                    self._darts_rojos_partida
+                if self._darts_rojos_partida % 3 == 0:
+                    extra_res["suma_vida"] = True
+                    extra_res["motivo"] = (
+                        "3 aciertos al rojo: +1 Life")
+                    log("MAS_UNA_VIDA_ROJOS",
+                        rojos=self._darts_rojos_partida,
+                        nota="+1 Life por 3 aciertos al rojo")
             if vidas_vistas is not None:
                 vidas_despues = vidas_vistas
             elif extra_res.get("suma_vida"):
-                vidas_despues = min(3, (vidas_antes or 3) + 1)
+                vidas_despues = min(5, (vidas_antes or 3) + 1)
             elif extra_res.get("descuenta_vida"):
                 vidas_despues = max(0, (vidas_antes or 3) - 1)
             else:
@@ -14238,7 +14437,13 @@ try {
                                 log("SALIR_MINIJUEGO_NO_MARCADO",
                                     actividad=modo_visto,
                                     nota="clic en EXIT y sigo a minar")
-                                self._click([full[0] * 0.965, full[1] * 0.95])
+                                _fr_exit = getattr(
+                                    self, "_last_full", None)
+                                self._click(
+                                    _punto_exit(_fr_exit)
+                                    if _fr_exit is not None else
+                                    [full[0] * 0.9625,
+                                     full[1] * 0.75])
                             time.sleep(0.5); continue
                         self._set_status(
                             f"Veo {NOMBRES_ACTIVIDAD.get(modo_visto, modo_visto)} "
@@ -14414,8 +14619,20 @@ try {
                             limite_aviso = max(
                                 7, self._dialogo_clic_t - self.estado_desde + 10)
                         if time.time() - self.estado_desde > limite_aviso:
+                            # Jose: pantalla igual, inventario
+                            # abierto = presion sin efecto.
+                            _nombre_item = ("balon"
+                                            if self.actividad == "hoops"
+                                            else "dardos")
+                            _item_sigue = self._buscar_plantilla(
+                                frame, _nombre_item)
                             log("AVISO_NO_DETECTADO", actividad=self.actividad,
-                                clics_dialogo=getattr(self, "_dialogo_clics", 0))
+                                clics_dialogo=getattr(self, "_dialogo_clics", 0),
+                                inventario_sigue_abierto=bool(_item_sigue),
+                                nota="pantalla igual con inventario "
+                                     "abierto: presion sin efecto, "
+                                     "reintento varia punto/duracion"
+                                     if _item_sigue else None)
                             self._registrar_aviso_no_detectado()
                             self._auto_diag("aviso-no-detectado")
                             self._set_status("No vi el aviso de jugar. Diagnóstico "
@@ -14837,6 +15054,12 @@ try {
                                         detect_dart_vuelo_candidatos(
                                             foto_previa)
                                         if c["cx"] > full[0] * 0.78]
+                                    self._tiro_pendiente[
+                                        "colas_previas"] = [
+                                        list(q) for q in
+                                        _colas_clavadas_dardos(
+                                            foto_previa,
+                                            det.get("rojo_cx"))]
                                 else:
                                     self._tiro_pendiente[
                                         "clavados_previos"] = [
@@ -15237,9 +15460,18 @@ try {
         det_info = {}
         if frame is not None:  # búsqueda amplia: frame reducido completo
             red = detect_red(frame, cfg.get("darts_red"), origin, esc, full)
-            tablero = detect_tablero_dardos(frame, origin, esc, full)
-            if tablero is not None:
-                red = tablero["red"]
+            # diag-61170143: step_dardos 64 ms/frame (15 fps,
+            # 5.7 amplio) y tablero+rojo redundantes cada
+            # frame (~24 ms en local). El tablero no se mueve
+            # en partida: se re-detecta solo si falta el rojo
+            # o cada 2 s (cambio de resolucion/ventana).
+            if red is None or time.time() - getattr(
+                    self, "_tablero_ultimo_t", 0) > 2.0:
+                self._tablero_ultimo_t = time.time()
+                tablero = detect_tablero_dardos(
+                    frame, origin, esc, full)
+                if tablero is not None:
+                    red = tablero["red"]
             arm, det_info = detect_dart_angle_detalle(
                 frame, cfg.get("darts_hand"), origin, esc, full,
                 excluir_deg=excluidos)
@@ -15379,6 +15611,16 @@ try {
             beta_m, pred_deg, omega_deg, lat_total_ms, dist,
             viento_mph=viento_mph, viento_dir=viento_dir,
             mano=hand, rojo_cy=red["cy"], mano_vy=mano_vy)
+        if not (-9.0 <= beta_m[1] <= -1.2):
+            # diag-61170143: pendiente colapsada (~0) =
+            # prediccion constante -130 px y fallback
+            # disparando a -105 px del rojo. Con pendiente
+            # no sana manda la recta fisica anclada al
+            # objetivo: error ~ -3.5 px/grado desde el
+            # objetivo (mas tendido = mas arriba). Objetivo:
+            # el ROJO, no un segmento cualquiera.
+            pred_err = (-3.5 * (pred_deg - objetivo)
+                        * dist / 514.0)
         if abs(beta_m[1]) >= 0.8:
             objetivo_modelo = pred_deg \
                 - (pred_err * 514.0 / dist) / beta_m[1]
@@ -15461,23 +15703,73 @@ try {
             or (cruza and abs(pred_err) <= abs(prev_err)
                 and abs(pred_err) <= 45.0 * dist / 514.0)
             or cruza_antes))
-        # Fallback por tiempo: >4 s sin tirar y estamos cerca
-        # del mejor momento visto en esta oscilacion (o >8 s
-        # con prediccion razonable): tirar ya y aprender del
-        # resultado, aunque falle. Esperar mas no mejora.
+        # Fallback por tiempo SOLO con prediccion razonable:
+        # diag-61170143 el fallback por "mejor visto" disparo
+        # 9 tiros a -90..-137 px predichos (mejor visto era
+        # -90 y el 1.25x lo dejaba pasar): vidas gastadas sin
+        # chance de rojo. Si la mejor prediccion de la
+        # oscilacion sigue lejos, no se tira: se sigue
+        # observando y el objetivo se recalibra con el
+        # impacto confirmado siguiente.
         if not fire and direccion != "quieto":
             if sin_clic_s > 4.0 and abs(pred_err) <= max(
-                    tol_fire, mejor[0] * 1.25 + 6.0):
-                fire = True
-            elif sin_clic_s > 8.0 and abs(pred_err) <= 70.0 * dist / 514.0:
+                    tol_fire, 45.0 * dist / 514.0):
                 fire = True
         if fire:
             self._mejor_pred_dardos = None
-        # objetivo inalcanzable topado: disparar en el extremo
+        # Objetivo topado al extremo alcanzable: disparar ahi
+        # solo si la prediccion no es desastrosa; en el
+        # extremo correcto el error predicho es el minimo de
+        # la oscilacion y ese tiro si ensena (cola clavada).
         if (not fire and objetivo_ef != objetivo_modelo
                 and abs(pred_deg - objetivo_ef) <= 1.2 + extra
+                and abs(pred_err) <= 80.0 * dist / 514.0
                 and direccion != "quieto"):
             fire = True
+        # Cruce del angulo objetivo (predicho con latencia):
+        # la mecanica de Jose manda el angulo; si el modelo
+        # de error discrepa pero el dardo cruza el objetivo
+        # aprendido de impactos confirmados, se tira.
+        prev_pred_deg = getattr(self, "_prev_pred_deg_fire", None)
+        self._prev_pred_deg_fire = pred_deg
+        if (not fire and direccion != "quieto"
+                and prev_pred_deg is not None
+                and (prev_pred_deg - objetivo_ef)
+                * (pred_deg - objetivo_ef) <= 0
+                and abs(pred_deg - objetivo_ef) <= 4.0):
+            fire = True
+        # Jose 2026-12-17: el arranque vale en CUALQUIER
+        # segmento; los tiros de partida van al ROJO. En
+        # pantalla inicial se tira en cuanto el impacto
+        # predicho cae dentro del tablero (segmentos
+        # +-215 px escala 514), sin esperar el rojo.
+        # Viento/plataforma/Score los calcula el programa
+        # (flecha+OCR, mano relativa/velocidad, glifos).
+        if (not fire and fase == "inicio"
+                and direccion != "quieto"
+                and abs(pred_err) <= 175.0 * dist / 514.0):
+            fire = True
+        # Compuerta dura (diag-61170143, Jose: tiros al ROJO):
+        # en partida ningun camino (cruce de objetivo, extremo,
+        # fallback) gasta una vida si la prediccion cae fuera
+        # de la zona del rojo. Si en esta geometria el rojo es
+        # inalcanzable, se declara y se sigue observando hasta
+        # que plataforma/viento lo hagan alcanzable; el tiro
+        # de calibracion queda pendiente de decision de Jose.
+        compuerta_rojo_px = 60.0 * dist / 514.0
+        if (fire and fase != "inicio"
+                and abs(pred_err) > compuerta_rojo_px):
+            fire = False
+            if getattr(self, "_compuerta_log_t", 0) < ahora_ang - 5.0:
+                self._compuerta_log_t = ahora_ang
+                log("COMPUERTA_ROJO_DARDOS",
+                    prediccion_error_px=round(pred_err, 1),
+                    compuerta_px=round(compuerta_rojo_px, 1),
+                    objetivo_deg=round(objetivo_ef, 2),
+                    nota="no se tira: prediccion fuera del rojo, "
+                         "no se gasta vida; objetivo inalcanzable "
+                         "en esta geometria hasta que cambie "
+                         "plataforma/viento")
         bbox = self._inicio_bbox if getattr(self, "_inicio_dardos", False) else None
         det = {"red": True, "arm": True, "angulo_deg": round(angulo_deg, 2),
                "omega_deg_s": round(math.degrees(omega), 2),

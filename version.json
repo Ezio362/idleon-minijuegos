@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-28",
- "fecha": "2026-12-17T18:15:22",
- "notas": "Diag 1e716141 fallos inventados eliminados, diag 9be10998 sin tiros, diag 4bf55d26 aviso dardos x4 sin banner y loop al cambiar (2 avisos no vistos seguidos cambian a la otra actividad con gracia anti-loop): modo desarrollo autoarranca al abrir sin F8 con Minar/Dardos/Canastas (pausa en corrida se respeta hasta reabrir), tras enviar desmarca dardos/canastas y sigue solo mineria; dardos/canastas HUD anclado Score/vidas/viento con bandas, cruce fiable, aprendizaje solo de acierto/fallo confirmados (no_observable/ambiguo no cuenta ni ensena), resolucion/escala normalizada con recalibracion al cambiar ventana, latencia real por clic; tras zip WhatsApp escribe diagnostico v2026.12.17-28; mineria velocidad Ctrl por impactos visuales del pico/s y recogida drops cada 10s sin pausar Ctrl; nunca UAC, solo zip",
+ "version": "2026.12.17-29",
+ "fecha": "2026-12-17T18:34:31",
+ "notas": "Diag 61170143/b670581c: EXIT detectado en boton real (no banda negra), compuerta dura al rojo en partida (no gasta vidas con prediccion fuera del rojo; arranque vale cualquier segmento), resultado confirmado por cola clavada nueva, Bust leido de pantalla (gris cuenta error), +1 Life cada 3 rojos, items quedan siempre sin limite diario y se buscan en todo el inventario sin scroll; presion larga sin efecto (pantalla igual, inventario abierto) reintenta variando punto y duracion y tras 2 cambia de actividad; nunca UAC, solo zip + texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "5431e899e1e5646514b3cad24a5099e905fb5ab7323df8bd7d2273dc92b9b4ba"
+   "sha256": "53db11cd61b393723b3757d4642e910d4a5bc59c2390459f9a8c080841c41c20"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "1d5195e8c627500c5d2c39531ab1f2fc04ed32c62087edaa70a671c0ad3c1317"
+   "sha256": "373263f7230b7d663a69318c85638ac94e903979c4ea59796e9d8cf2345ed653"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
