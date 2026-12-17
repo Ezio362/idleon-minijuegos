@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-6"
+PROGRAMA_VERSION = "2026.12.17-7"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -549,6 +549,37 @@ def _sin_nulos(obj):
 # ancho. Drops reales 0.81/0.88, sintético recolocado 0.74,
 # negativos (minijuegos, pilas de lingotes, inventario) <=0.36.
 MINERAL_UMBRAL = 0.45
+
+
+def _componer_captura_envio(partes, ancho_max=1280):
+    """Jose 2026-12-17: al mandar el archivo, también una captura
+    de pantalla de su PC. Apila ventana del juego y ventana del
+    programa con etiqueta, sin capturar el resto del escritorio
+    más de lo necesario. partes=[(titulo, imagen RGB numpy)].
+    Devuelve PIL.Image."""
+    from PIL import Image, ImageDraw
+    bloques = []
+    ancho = 0
+    for titulo, img in partes:
+        im = Image.fromarray(img)
+        if im.width > ancho_max:
+            im = im.resize((ancho_max,
+                            max(1, int(im.height * ancho_max
+                                       / im.width))))
+        ancho = max(ancho, im.width)
+        bloques.append((titulo, im))
+    alto_barra = 30
+    alto = sum(im.height + alto_barra for _, im in bloques)
+    lienzo = Image.new("RGB", (ancho, alto), (24, 24, 28))
+    dibujo = ImageDraw.Draw(lienzo)
+    y = 0
+    for titulo, im in bloques:
+        dibujo.text((10, y + 7), titulo, fill=(255, 220, 120))
+        y += alto_barra
+        lienzo.paste(im, (0, y))
+        y += im.height
+    return lienzo
+
 
 def _texto_check_diagnostico(existe, mtime=None):
     """Indicador inferior de la ventana: check cuando ya hay un
@@ -2647,6 +2678,14 @@ class App:
             pass
 
     def _revisar_check_diagnostico(self):
+        # Posición de la ventana del programa (hilo UI) para la
+        # captura que acompaña al envío en modo desarrollo.
+        try:
+            self._rect_programa = (
+                self.root.winfo_rootx(), self.root.winfo_rooty(),
+                self.root.winfo_width(), self.root.winfo_height())
+        except Exception:
+            pass
         self._actualizar_check_diagnostico()
         self._actualizar_etiquetas()
         try:
@@ -3253,6 +3292,19 @@ class App:
                                    "diagnóstico por WhatsApp Web: "
                                    "vía, paso donde falló, error, "
                                    "hora y reintentos"},
+                       "captura_envio": {
+                           "archivo": (os.path.basename(
+                               self._captura_envio_ruta)
+                               if getattr(self,
+                                          "_captura_envio_ruta",
+                                          None) else None),
+                           "error": getattr(
+                               self, "_captura_envio_error", None),
+                           "nota": "captura de pantalla de la PC "
+                                   "al mandar el diagnóstico "
+                                   "(juego + programa); va en "
+                                   "capturas/captura-envio.jpg y "
+                                   "como imagen en el chat"},
                        "sin_avance": self._sin_avance_info,
                        "loop": self._loop_info,
                        "progreso": self._info_progreso(),
@@ -3317,7 +3369,8 @@ class App:
                 # viejas en una corrida solo de dardos).
                 caps = [c for c in sorted(os.listdir(self._capture_dir))
                         if os.path.getmtime(os.path.join(
-                            self._capture_dir, c)) >= _SESION_DESDE - 5]
+                            self._capture_dir, c)) >= _SESION_DESDE - 5
+                        and not c.startswith("captura-envio-")]
                 # casi identicas fuera (hash perceptual), una
                 # por tipo de evento salvo fallos, tope 14, JPG
                 # calidad 82 a 960 de ancho: digitos/drops se
@@ -3365,6 +3418,14 @@ class App:
                         buf, format="JPEG", quality=82)
                     z.writestr("capturas/" + cap[:-4] + ".jpg",
                                buf.getvalue())
+                # La captura del envío siempre dentro, sin que
+                # la optimización la descarte por repetida.
+                ruta_cap_envio = getattr(
+                    self, "_captura_envio_ruta", None)
+                if ruta_cap_envio and os.path.exists(ruta_cap_envio):
+                    with open(ruta_cap_envio, "rb") as fh:
+                        z.writestr("capturas/captura-envio.jpg",
+                                   fh.read())
                 if self._last_full is not None:
                     from PIL import Image
                     import io
@@ -3620,6 +3681,77 @@ class App:
                 % (lleva // 60, lleva % 60, aprendizaje_nuevo))
             self._dev_reflejar()
 
+    def _captura_para_envio(self):
+        """Captura de pantalla de la PC para mandar junto al
+        diagnóstico (Jose 2026-12-17): ventana del juego +
+        ventana del programa apiladas; pantalla completa solo si
+        no se conocen las ventanas o el juego la ocupa casi toda.
+        Si falla: error en Salida y diagnóstico, y el archivo se
+        manda igual sin captura. Devuelve ruta o None."""
+        try:
+            import mss
+            partes = []
+            with getattr(mss, "MSS", mss.mss)() as sct:
+                mon = sct.monitors[1]
+                self._mon = mon
+                self._actualizar_ventana(mon)
+                def _grab_rect(rect):
+                    x, y, w, h = [int(v) for v in rect]
+                    x = max(mon["left"], x)
+                    y = max(mon["top"], y)
+                    w = min(w, mon["left"] + mon["width"] - x)
+                    h = min(h, mon["top"] + mon["height"] - y)
+                    if w < 80 or h < 80:
+                        return None
+                    img = np.array(sct.grab(
+                        {"left": x, "top": y, "width": w,
+                         "height": h}))[:, :, :3][:, :, ::-1]
+                    return np.ascontiguousarray(img)
+                juego = self._ventana
+                juego_casi_todo = bool(juego) and (
+                    juego[2] >= mon["width"] * 0.95
+                    and juego[3] >= mon["height"] * 0.95)
+                if juego and not juego_casi_todo:
+                    img = _grab_rect(juego)
+                    if img is not None:
+                        partes.append(("IdleOn", img))
+                rect_prog = getattr(self, "_rect_programa", None)
+                if rect_prog and not juego_casi_todo:
+                    img = _grab_rect(rect_prog)
+                    if img is not None:
+                        partes.append(("Programa IdleOn minijuegos",
+                                       img))
+                if not partes:
+                    img = _grab_rect(
+                        (mon["left"], mon["top"], mon["width"],
+                         mon["height"]))
+                    if img is not None:
+                        partes.append(
+                            ("Pantalla completa de mi PC", img))
+            if not partes:
+                raise RuntimeError("no pude capturar ninguna ventana")
+            imagen = _componer_captura_envio(partes)
+            os.makedirs(self._capture_dir, exist_ok=True)
+            ruta = os.path.join(
+                self._capture_dir,
+                "captura-envio-%s.jpg" % datetime.datetime.now(
+                ).strftime("%Y%m%d-%H%M%S"))
+            imagen.save(ruta, quality=85)
+            self._captura_envio_ruta = ruta
+            self._captura_envio_error = None
+            log("CAPTURA_ENVIO", archivo=os.path.basename(ruta),
+                partes="+".join(t for t, _ in partes),
+                tamano="%dx%d" % imagen.size)
+            return ruta
+        except Exception as e:
+            self._captura_envio_ruta = None
+            self._captura_envio_error = str(e)
+            log_error("captura de pantalla para el envio")
+            log("ERROR", contexto="captura_envio",
+                detalle="no pude tomar la captura (%s); mando "
+                        "el archivo igual" % e)
+            return None
+
     def _dev_enviar(self, motivo, cal):
         """Manda el diagnóstico por WhatsApp Web desde esta PC.
         Solo se da por mandado si se verifica en el chat; si
@@ -3638,6 +3770,10 @@ class App:
             return
         self._dev_enviando = True
         try:
+            # Captura primero: queda dentro del diagnóstico y
+            # sale como imagen junto al archivo. Si falla, el
+            # error ya quedó en la Salida y se manda igual.
+            captura_envio = self._captura_para_envio()
             ruta = self.create_diagnostic(
                 "envio_desarrollo", automatico=True)
             if not ruta or not os.path.exists(ruta):
@@ -3660,7 +3796,12 @@ class App:
                 _whatsapp.enviar_diagnostico_whatsapp(
                     EXE_DIR, nombre_chat, ruta,
                     "diagnóstico IdleOn v" + PROGRAMA_VERSION,
-                    registro=_reg, captura_ruta=captura)
+                    registro=_reg, captura_ruta=captura,
+                    ruta_imagen=captura_envio,
+                    mensaje_imagen=(
+                        "captura de pantalla de mi PC al mandar "
+                        "el diagnóstico IdleOn v"
+                        + PROGRAMA_VERSION))
             # Jose: si no logra mandarlo por WhatsApp, el detalle
             # va agregándose al diagnóstico en cada intento.
             intentos = dev.setdefault("envio_intentos", [])
@@ -3672,6 +3813,10 @@ class App:
                 "motivo": motivo,
                 "captura": (os.path.basename(captura)
                             if os.path.exists(captura) else None),
+                "captura_envio": (os.path.basename(captura_envio)
+                                  if captura_envio else None),
+                "captura_envio_error": getattr(
+                    self, "_captura_envio_error", None),
                 "version": PROGRAMA_VERSION})
             del intentos[:-20]
             self._persistir()

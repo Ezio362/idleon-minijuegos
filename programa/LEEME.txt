@@ -241,3 +241,10 @@ desarrollo, manda el archivo por WhatsApp aunque lleve poco
 tiempo corriendo. La actualización solo baja versiones más
 nuevas que la tuya; si una verificación falla, sale el error en
 la Salida y reintenta en 5 minutos.
+
+Cuando el programa manda el diagnóstico por WhatsApp Web en modo
+desarrollo, también manda una captura de pantalla de tu PC de ese
+momento como imagen en el mismo chat (la ventana de IdleOn y la
+del programa). Esa captura también queda dentro del diagnóstico.
+Si la captura falla, el error sale en la Salida y el archivo se
+manda igual.
