@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-32"
+PROGRAMA_VERSION = "2026.12.17-33"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -12565,6 +12565,15 @@ try {
                     # Cuenta anterior firme: mantenerla y
                     # re-leer en 20 s sin salir de cooldown/
                     # minería; jamás placeholder que reintente.
+                    # diag-00fcca33: banner fijo 888 de canastas
+                    # que el juego no actualiza en pantalla; es
+                    # el mismo banner aceptado, no ilegible de
+                    # la otra actividad. Marcar estancado para
+                    # que el caller no escale a 600 s.
+                    _acept = (getattr(self, "_banner_aceptada", {})
+                              or {}).get(actividad) or {}
+                    if _acept.get("segundos") == segundos:
+                        self._banner_estancado = (actividad, t0)
                     self._mantener_cuenta_y_releer(
                         actividad,
                         "lectura sospechosa %s vs esperado %s"
@@ -13867,6 +13876,18 @@ try {
                 error_x=round(float(error_x), 1), contexto=contexto,
                 nota="error imposible: objetivo e historial "
                      "quedan como estaban")
+            return self._objetivo_hoops()
+        # diag-00fcca33: aciertos confirmados por Score con
+        # error medido -81/+70 px (aro teletransportado): el
+        # acierto cuenta, pero ese error no enseña (un balon
+        # que entra no pasa a 70 px del centro).
+        if (detalle or {}).get("resultado") == "acierto" \
+                and abs(error_norm) > 45.0:
+            log("APRENDIZAJE_HOOPS_ACIERTO_SIN_ERROR_FIABLE",
+                error_x=round(float(error_x), 1),
+                contexto=contexto,
+                nota="acierto confirmado, error no fiable: "
+                     "objetivo sin mover por este tiro")
             return self._objetivo_hoops()
         antes = self._objetivo_hoops()
         control = detalle.get("control_norm",
@@ -15265,7 +15286,12 @@ try {
                         if modo_cd:
                             self._registrar_banner_cooldown(modo_cd, segundos)
                             continue
+                        _estanc = getattr(self, "_banner_estancado", None)
                         if segundos is None and act_banner and \
+                                _estanc and _estanc[0] == act_banner \
+                                and time.time() - _estanc[1] < 120:
+                            pass  # banner fijo ya aceptado: cuenta mantenida
+                        elif segundos is None and act_banner and \
                                 estado != "aviso":
                             # diag-66fc80ca: banner que NOMBRA la
                             # actividad (Basketball) visible pero

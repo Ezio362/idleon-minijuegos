@@ -1,59 +1,267 @@
 {
- "version": "2026.12.17-32",
- "fecha": "2026-12-17T18:52:03",
- "notas": "diag66fc80ca (-30) mejoras por modulo: COOLDOWN banner Basketball 425 leido (plantillas 2b/5b), digitos aprendidos mal etiquetados saneados al cargar, banner nombrado ilegible=cooldown corto sin loop, sin aviso x2 bloquea aunque unica actividad y escala; RECOPILACION modulo con 3min completos deja de recopilar ese modulo y pasa al que falta; CANASTAS aro cambia de lugar adoptado, aro lateral nivel alto en modelo (vx, distancia a llegada), vidas pantalla confirman y ultima vida tiro fino; DARDOS vidas pantalla confirman fallo/acierto, ultima vida compuerta rojo 35px; DIAGNOSTICO recorte banner 42%, capturas sesion no podadas, loop recuperacion no se autodispara; prioridad canastas>dardos>mineria; nunca UAC solo zip+texto version",
- "archivos": {
-  "programa/LEEME.txt": "b3843a5563ca0d0542aa99793e1d6ad3db48b1e8a15b9718de63b77a9986e612",
-  "programa/desarrollo.py": "40b46a17d1049863619a40292a727e15c98d2a2cb171bc58215f587ba0878d72",
-  "programa/idleon_minijuegos.py": "23138e910d109639a5453e9de8bbbf5fb931b5b1929e98a7648cee6d422e0821",
-  "programa/iniciar.bat": "2957e1860da3b3054314c92a5f9c37dbc413c08511ae1b437a1b5ff5f8e6320f",
-  "programa/requirements.txt": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23",
-  "programa/whatsapp_envio.py": "4f3d5ce836e5950bb8dd9454142f701b8ad53e45ac4af4b506033acfb5ab6a97",
-  "programa/whatsapp_ventana.py": "7389ec67cccd835a416abf1e293fa1398443cfe82e49cee63f91c1c79351b29e",
-  "programa/plantillas/aviso-1.png": "e018f52c85880fabd7a55d226ed760e5f9e6258f06971c9bf87825d9222ccee6",
-  "programa/plantillas/aviso-2.png": "0ffd95a4631411d26ed77b1d402294e4a1a48cb6aa78c4835ae2e2822229ecbb",
-  "programa/plantillas/aviso-3.png": "b7c166674a1d9b8bef70195f0eae7473175a088143a98443130a81daa4582311",
-  "programa/plantillas/aviso-6.png": "348ed454f71bec9036d265381d60d89e8e8bc734284c1c9ea7e1c96b8ed6b08c",
-  "programa/plantillas/aviso-8.png": "10fda25a25b6ae156f2c731335eb4507d6e16b3e2f55b28283642bd84bc8dc5e",
-  "programa/plantillas/aviso-D.png": "b6a606a367bb8dfc373f763827d5776f68805fb99ebdf6898f18f1d19898c202",
-  "programa/plantillas/aviso-E.png": "3c6ea65966b818582178bbd68b66f63b50480050a8be29c084de81235eb5fac9",
-  "programa/plantillas/aviso-G.png": "74b7b2624bd157ef74f50f08958d224d1d1ef85733cf18c7d6d6ade0d28261f1",
-  "programa/plantillas/aviso-L.png": "3ebc255933b37e5302e1f9b1a40e30ed985a6edc9f26ba50703ef1d4dc6cd5ee",
-  "programa/plantillas/aviso-O.png": "80d648ec79215227b6ba633a0eb839e878895a523c73710244303a32d41fc992",
-  "programa/plantillas/aviso-P.png": "7bd63a558b7bcaa4aeeb70bc7667402643b1fba44f1d9b492ee72ba11219b1a4",
-  "programa/plantillas/aviso-R.png": "6a2a6d6248a024d85cb54f02d5568cd46d98c50a111eaab1ef7d34a8ebaf6b57",
-  "programa/plantillas/aviso-X.png": "c1268a9c57c6979792ad83d9ded87e1a731b73932168d2a0c14dfbd051c50e7a",
-  "programa/plantillas/aviso-mas.png": "e2a4ac00e8cf6f0395d96fd9a53383a8ddabd0df12535e8b3b017a39d998ca23",
-  "programa/plantillas/balon.png": "68c224ac53bf4d54bc43540f4962d9bf62526184ee8f0f76d1d7f69417d3f0ac",
-  "programa/plantillas/banner19.png": "5e13158defafcda6f0c20a564cd157bfb0593195d01109cbba47cdba43f43493",
-  "programa/plantillas/banner300.png": "0a65bec01fdffb6107512b517c3811ec0408d00a499422af3225fd0aa77d5db3",
-  "programa/plantillas/dardos.png": "adfa6cf70e44770fa3f832f374c667af2648b799aa25f219a2101b3e98817bd2",
-  "programa/plantillas/digito-banner-0.png": "b9126ea7c1425f67b90037f2682a20558b8a37bbb23ddc77c769eb49ea6a9a63",
-  "programa/plantillas/digito-banner-1.png": "95a49d550e958a5d0a9c7c79f0ec9eb1423a3312be56f985dfaad8fd00a287da",
-  "programa/plantillas/digito-banner-2.png": "bf3af235ac31590a21e0b111cede91fcb0f717e338565d11f011c95acf71a661",
-  "programa/plantillas/digito-banner-2b.png": "83c3c27e7b286b6955551862d35a867d7c1a30d539972687a1e9bf9c8b00abec",
-  "programa/plantillas/digito-banner-3.png": "0a74be6f0a82b3147eb9e474ce980805c377d00517434f88f8848a036fafbc86",
-  "programa/plantillas/digito-banner-3b.png": "69c2010aa3b9e787475855752660c41fac7baf6a541be936b3e93f553c38f697",
-  "programa/plantillas/digito-banner-4.png": "c5fadb9596b6f10faa8b2a6593bd8f03820a6c474bc16739a02dcf97d3612852",
-  "programa/plantillas/digito-banner-5.png": "5c0109c6e9bd3536a1f571d45262b3548c296392da45893083e63707d43e263e",
-  "programa/plantillas/digito-banner-5b.png": "87206580614314e35f58e9de67e55a9cb09a5dcb7b316e0080685110ed968c6a",
-  "programa/plantillas/digito-banner-6.png": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f",
-  "programa/plantillas/digito-banner-7.png": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422",
-  "programa/plantillas/digito-banner-8.png": "c73ba420373aab75fd8f3957e80217a56ffd76c577610a05e3a3071e4268ab49",
-  "programa/plantillas/digito-banner-9.png": "75220e846b1d045cba738779571efb2328d00361c5f59f700a854463a0f78347",
-  "programa/plantillas/digito-xp-0.png": "59ac9780e946498f8697ffe9a0c55b3479b7a0b9625f6c15bd10576f80b8ff70",
-  "programa/plantillas/digito-xp-1.png": "ffd8a9d0de8980030dd06ee5922acf30e7f3407fe5156e8a77799cf99751e87f",
-  "programa/plantillas/digito-xp-2.png": "bf3af235ac31590a21e0b111cede91fcb0f717e338565d11f011c95acf71a661",
-  "programa/plantillas/digito-xp-3.png": "7e223a2467ed5319cc724faf5d1831c8cb8a609e223d9af96f69e51a648626de",
-  "programa/plantillas/digito-xp-4.png": "60fa5aeceddbc908f743fc1fc184590b20ed10881dc5d6db7b6b6e644f8ccd46",
-  "programa/plantillas/digito-xp-5.png": "5c0109c6e9bd3536a1f571d45262b3548c296392da45893083e63707d43e263e",
-  "programa/plantillas/digito-xp-6.png": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f",
-  "programa/plantillas/digito-xp-7.png": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422",
-  "programa/plantillas/digito-xp-8.png": "af0fc03a2ac542e521210d0fcca4a84a2594a3bb8dc9bcb6de3dfe2e97d520fa",
-  "programa/plantillas/digito-xp-9.png": "1a6018f322acc801e5a3165ebdcc733ea03940129bdac8989cf8dda1554f34ea",
-  "programa/plantillas/digito-xp-slash.png": "dfd910181103a16fabcdc8a9d5c1e98ff11dd5f304320aecbab31e71f90b5627",
-  "programa/plantillas/items.png": "9525c14e8f06d19ae4eac44c544c3f21c1b4d78fb8b1def7af347bbdcfc65840",
-  "programa/plantillas/mineral-gris.png": "fa0db7792a808923fb9627c71050b73a11390f7ab3ec10f250d64206c9a24b82",
-  "programa/plantillas/mineral-oro.png": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
- }
+ "version": "2026.12.17-33",
+ "fecha": "2026-12-17T19:11:25",
+ "notas": "diag00fcca33 (-31): CRITICO version.json vuelve a lista compatible (la -32 dict rompia actualizador -31) y actualizador acepta dict+lista; cooldown banner fijo estancado no escala 600s; canastas acierto Score error>45 no ensena; nunca UAC solo zip+texto version",
+ "archivos": [
+  {
+   "ruta_repo": "programa/LEEME.txt",
+   "destino": "LEEME.txt",
+   "sha256": "b3843a5563ca0d0542aa99793e1d6ad3db48b1e8a15b9718de63b77a9986e612"
+  },
+  {
+   "ruta_repo": "programa/desarrollo.py",
+   "destino": "desarrollo.py",
+   "sha256": "8246f116dd8cea4730abfa3b77dc49569293545d9ef93617825cc1e0f1b49c48"
+  },
+  {
+   "ruta_repo": "programa/idleon_minijuegos.py",
+   "destino": "idleon_minijuegos.py",
+   "sha256": "2767033b9efcd7dd4ebb747a2627f53fff76c4822caee484b655fc1b60a583c3"
+  },
+  {
+   "ruta_repo": "programa/iniciar.bat",
+   "destino": "iniciar.bat",
+   "sha256": "2957e1860da3b3054314c92a5f9c37dbc413c08511ae1b437a1b5ff5f8e6320f"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "4f3d5ce836e5950bb8dd9454142f701b8ad53e45ac4af4b506033acfb5ab6a97"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_ventana.py",
+   "destino": "whatsapp_ventana.py",
+   "sha256": "7389ec67cccd835a416abf1e293fa1398443cfe82e49cee63f91c1c79351b29e"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-1.png",
+   "destino": "plantillas/aviso-1.png",
+   "sha256": "e018f52c85880fabd7a55d226ed760e5f9e6258f06971c9bf87825d9222ccee6"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-2.png",
+   "destino": "plantillas/aviso-2.png",
+   "sha256": "0ffd95a4631411d26ed77b1d402294e4a1a48cb6aa78c4835ae2e2822229ecbb"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-3.png",
+   "destino": "plantillas/aviso-3.png",
+   "sha256": "b7c166674a1d9b8bef70195f0eae7473175a088143a98443130a81daa4582311"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-6.png",
+   "destino": "plantillas/aviso-6.png",
+   "sha256": "348ed454f71bec9036d265381d60d89e8e8bc734284c1c9ea7e1c96b8ed6b08c"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-8.png",
+   "destino": "plantillas/aviso-8.png",
+   "sha256": "10fda25a25b6ae156f2c731335eb4507d6e16b3e2f55b28283642bd84bc8dc5e"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-D.png",
+   "destino": "plantillas/aviso-D.png",
+   "sha256": "b6a606a367bb8dfc373f763827d5776f68805fb99ebdf6898f18f1d19898c202"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-E.png",
+   "destino": "plantillas/aviso-E.png",
+   "sha256": "3c6ea65966b818582178bbd68b66f63b50480050a8be29c084de81235eb5fac9"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-G.png",
+   "destino": "plantillas/aviso-G.png",
+   "sha256": "74b7b2624bd157ef74f50f08958d224d1d1ef85733cf18c7d6d6ade0d28261f1"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-L.png",
+   "destino": "plantillas/aviso-L.png",
+   "sha256": "3ebc255933b37e5302e1f9b1a40e30ed985a6edc9f26ba50703ef1d4dc6cd5ee"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-O.png",
+   "destino": "plantillas/aviso-O.png",
+   "sha256": "80d648ec79215227b6ba633a0eb839e878895a523c73710244303a32d41fc992"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-P.png",
+   "destino": "plantillas/aviso-P.png",
+   "sha256": "7bd63a558b7bcaa4aeeb70bc7667402643b1fba44f1d9b492ee72ba11219b1a4"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-R.png",
+   "destino": "plantillas/aviso-R.png",
+   "sha256": "6a2a6d6248a024d85cb54f02d5568cd46d98c50a111eaab1ef7d34a8ebaf6b57"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-X.png",
+   "destino": "plantillas/aviso-X.png",
+   "sha256": "c1268a9c57c6979792ad83d9ded87e1a731b73932168d2a0c14dfbd051c50e7a"
+  },
+  {
+   "ruta_repo": "programa/plantillas/aviso-mas.png",
+   "destino": "plantillas/aviso-mas.png",
+   "sha256": "e2a4ac00e8cf6f0395d96fd9a53383a8ddabd0df12535e8b3b017a39d998ca23"
+  },
+  {
+   "ruta_repo": "programa/plantillas/balon.png",
+   "destino": "plantillas/balon.png",
+   "sha256": "68c224ac53bf4d54bc43540f4962d9bf62526184ee8f0f76d1d7f69417d3f0ac"
+  },
+  {
+   "ruta_repo": "programa/plantillas/banner19.png",
+   "destino": "plantillas/banner19.png",
+   "sha256": "5e13158defafcda6f0c20a564cd157bfb0593195d01109cbba47cdba43f43493"
+  },
+  {
+   "ruta_repo": "programa/plantillas/banner300.png",
+   "destino": "plantillas/banner300.png",
+   "sha256": "0a65bec01fdffb6107512b517c3811ec0408d00a499422af3225fd0aa77d5db3"
+  },
+  {
+   "ruta_repo": "programa/plantillas/dardos.png",
+   "destino": "plantillas/dardos.png",
+   "sha256": "adfa6cf70e44770fa3f832f374c667af2648b799aa25f219a2101b3e98817bd2"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-0.png",
+   "destino": "plantillas/digito-banner-0.png",
+   "sha256": "b9126ea7c1425f67b90037f2682a20558b8a37bbb23ddc77c769eb49ea6a9a63"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-1.png",
+   "destino": "plantillas/digito-banner-1.png",
+   "sha256": "95a49d550e958a5d0a9c7c79f0ec9eb1423a3312be56f985dfaad8fd00a287da"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-2.png",
+   "destino": "plantillas/digito-banner-2.png",
+   "sha256": "bf3af235ac31590a21e0b111cede91fcb0f717e338565d11f011c95acf71a661"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-2b.png",
+   "destino": "plantillas/digito-banner-2b.png",
+   "sha256": "83c3c27e7b286b6955551862d35a867d7c1a30d539972687a1e9bf9c8b00abec"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-3.png",
+   "destino": "plantillas/digito-banner-3.png",
+   "sha256": "0a74be6f0a82b3147eb9e474ce980805c377d00517434f88f8848a036fafbc86"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-3b.png",
+   "destino": "plantillas/digito-banner-3b.png",
+   "sha256": "69c2010aa3b9e787475855752660c41fac7baf6a541be936b3e93f553c38f697"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-4.png",
+   "destino": "plantillas/digito-banner-4.png",
+   "sha256": "c5fadb9596b6f10faa8b2a6593bd8f03820a6c474bc16739a02dcf97d3612852"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-5.png",
+   "destino": "plantillas/digito-banner-5.png",
+   "sha256": "5c0109c6e9bd3536a1f571d45262b3548c296392da45893083e63707d43e263e"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-5b.png",
+   "destino": "plantillas/digito-banner-5b.png",
+   "sha256": "87206580614314e35f58e9de67e55a9cb09a5dcb7b316e0080685110ed968c6a"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-6.png",
+   "destino": "plantillas/digito-banner-6.png",
+   "sha256": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-7.png",
+   "destino": "plantillas/digito-banner-7.png",
+   "sha256": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-8.png",
+   "destino": "plantillas/digito-banner-8.png",
+   "sha256": "c73ba420373aab75fd8f3957e80217a56ffd76c577610a05e3a3071e4268ab49"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-9.png",
+   "destino": "plantillas/digito-banner-9.png",
+   "sha256": "75220e846b1d045cba738779571efb2328d00361c5f59f700a854463a0f78347"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-0.png",
+   "destino": "plantillas/digito-xp-0.png",
+   "sha256": "59ac9780e946498f8697ffe9a0c55b3479b7a0b9625f6c15bd10576f80b8ff70"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-1.png",
+   "destino": "plantillas/digito-xp-1.png",
+   "sha256": "ffd8a9d0de8980030dd06ee5922acf30e7f3407fe5156e8a77799cf99751e87f"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-2.png",
+   "destino": "plantillas/digito-xp-2.png",
+   "sha256": "bf3af235ac31590a21e0b111cede91fcb0f717e338565d11f011c95acf71a661"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-3.png",
+   "destino": "plantillas/digito-xp-3.png",
+   "sha256": "7e223a2467ed5319cc724faf5d1831c8cb8a609e223d9af96f69e51a648626de"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-4.png",
+   "destino": "plantillas/digito-xp-4.png",
+   "sha256": "60fa5aeceddbc908f743fc1fc184590b20ed10881dc5d6db7b6b6e644f8ccd46"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-5.png",
+   "destino": "plantillas/digito-xp-5.png",
+   "sha256": "5c0109c6e9bd3536a1f571d45262b3548c296392da45893083e63707d43e263e"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-6.png",
+   "destino": "plantillas/digito-xp-6.png",
+   "sha256": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-7.png",
+   "destino": "plantillas/digito-xp-7.png",
+   "sha256": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-8.png",
+   "destino": "plantillas/digito-xp-8.png",
+   "sha256": "af0fc03a2ac542e521210d0fcca4a84a2594a3bb8dc9bcb6de3dfe2e97d520fa"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-9.png",
+   "destino": "plantillas/digito-xp-9.png",
+   "sha256": "1a6018f322acc801e5a3165ebdcc733ea03940129bdac8989cf8dda1554f34ea"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-slash.png",
+   "destino": "plantillas/digito-xp-slash.png",
+   "sha256": "dfd910181103a16fabcdc8a9d5c1e98ff11dd5f304320aecbab31e71f90b5627"
+  },
+  {
+   "ruta_repo": "programa/plantillas/items.png",
+   "destino": "plantillas/items.png",
+   "sha256": "9525c14e8f06d19ae4eac44c544c3f21c1b4d78fb8b1def7af347bbdcfc65840"
+  },
+  {
+   "ruta_repo": "programa/plantillas/mineral-gris.png",
+   "destino": "plantillas/mineral-gris.png",
+   "sha256": "fa0db7792a808923fb9627c71050b73a11390f7ab3ec10f250d64206c9a24b82"
+  },
+  {
+   "ruta_repo": "programa/plantillas/mineral-oro.png",
+   "destino": "plantillas/mineral-oro.png",
+   "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
+  }
+ ]
 }

@@ -290,6 +290,17 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
 
 def _aplicar_locked(cliente, version_datos, carpeta_programa):
     archivos = version_datos.get("archivos") or []
+    # diag-00fcca33: la -32 publico archivos como dict
+    # {ruta_repo: sha256} y el actualizador de la -31 trueno
+    # ('str' object has no attribute 'get') cada 30 s sin
+    # actualizar nunca. Aceptar ambos formatos; destino =
+    # ruta sin el prefijo programa/.
+    if isinstance(archivos, dict):
+        archivos = [{"ruta_repo": r, "sha256": h,
+                     "destino": r[len("programa/"):]
+                     if r.startswith("programa/") else r}
+                    for r, h in archivos.items()]
+    archivos = [a for a in archivos if isinstance(a, dict)]
     if not archivos:
         return False, "version.json sin archivos"
     descargados = []
