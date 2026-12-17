@@ -187,9 +187,11 @@ En la ventana ves en todo momento:
   leída de la barra inferior. Las tasas cuentan solo el tiempo
   minando. Si el número de XP trae un dígito que aún no conoce,
   muestra el avance de la barra en % y lo sigue intentando.
-- Aprende a leer los cooldowns más rápido: ya conoce los dígitos
-  0,1,3,4,8,9 del aviso y deduce los que faltan porque el número
-  baja segundo a segundo; cada dígito aprendido queda guardado.
+- Aprende a leer los cooldowns más rápido: deduce los dígitos
+  que faltan porque el número baja segundo a segundo; cada
+  dígito aprendido queda guardado. La ventana distingue dígitos
+  realmente leídos de plantillas disponibles (no dice 10/10
+  si nunca los leyó en vivo).
   Lee con plantillas rápidas y caché; el OCR de Windows solo
   entra si las plantillas no pueden, sin frenar el juego.
 
@@ -245,9 +247,8 @@ nuevas que la tuya; si una verificación falla, sale el error en
 la Salida y reintenta en 5 minutos.
 
 Cuando el programa manda el diagnóstico por WhatsApp Web en modo
-desarrollo, también manda una captura de pantalla de tu PC de ese
-momento como imagen en el mismo chat (la ventana de IdleOn y la
-del programa). Esa captura también queda dentro del diagnóstico.
+desarrollo, la captura de pantalla de tu PC de ese momento va
+SOLO dentro del diagnóstico, no como imagen suelta en el chat.
 Si la captura falla, el error sale en la Salida y el archivo se
 manda igual.
 
@@ -295,3 +296,29 @@ VERSIÓN 2026.12.17-14
   y resultado, y el fallo de WhatsApp con la pantalla donde se
   quedó (lista de chats difuminada, chat destino visible). Esas
   capturas nunca se descartan por parecerse a otra.
+
+VERSIÓN 2026.12.17-21 (auditoría completa, aprobada por Jose)
+- Una sola instancia: abrirlo dos veces no abre dos programas.
+- La ventana del programa ya no tapa el juego ni recibe los
+  clics del juego; cada clic verifica foco y destino.
+- Dardos: dispara solo subiendo y en ventana estrecha, con la
+  latencia real del clic en la predicción.
+- Canastas: 3 fallos ya no inventan un cooldown de 10 minutos
+  con la partida viva; espera el Game over real.
+- Cooldown: la espera corta de relectura no descarta la lectura
+  correcta ni marca «listo» al vencer; lo visto en banner sin
+  confirmar se dice así y no bloquea.
+- Minería: la calibración de Ctrl termina aunque falte foco y
+  el intervalo aprendido (0.30/0.45) no se pierde.
+- WhatsApp: chat exacto (no parecido), un mensaje viejo no
+  verifica el envío, tu borrador sin enviar no se toca, la
+  prueba de envío no pasa a solo-minar y tu pausa se respeta.
+- Actualización: destinos seguros, todo verificado antes de
+  reemplazar, rollback si falla a mitad y health-check antes
+  de reiniciar. Como exe avisa una vez por versión, sin bucle.
+- Si el juego corre como administrador y el programa no, no
+  clica en loop ni pide permisos: se degrada y lo dice claro.
+- Sonda de datos: línea de comandos redactada completa y un
+  puerto solo cuenta como vía si responde como depuración
+  (CDP) verificada; relanzar con depuración sigue necesitando
+  tu permiso.

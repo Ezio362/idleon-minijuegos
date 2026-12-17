@@ -27,17 +27,19 @@ Resultados posibles (texto simple para la ventana):
 """
 import datetime
 import os
+import threading
 import subprocess
 import time
 import urllib.request
 import json as _json
 
 URL = "https://web.whatsapp.com/"
+_LOCK_ENVIO = threading.Lock()  # anti-duplicado entre hilos
 PERFIL_NOMBRE = "whatsapp-perfil"
 
 # Selectores con alternativas: WhatsApp Web cambia su HTML seguido.
 SEL_QR = ["canvas[aria-label*='Scan']", "canvas[aria-label*='scan']",
-          "div[data-ref] canvas", "canvas"]
+          "canvas[aria-label*='Escanea']", "div[data-ref] canvas"]
 SEL_BUSCAR = ["div[contenteditable='true'][data-tab='3']",
               "div[aria-label='Search input textbox']",
               "div[aria-label='Cuadro de texto para buscar']",
@@ -90,7 +92,7 @@ def _captura_fallo(page, captura_ruta, motivo=""):
                          ImageFont)
         img = Image.open(captura_ruta).convert("RGB")
         w, h = img.size
-        x1, y0 = int(w * 0.34), min(90, int(h * 0.12))
+        x1, y0 = int(w * 0.42), min(90, int(h * 0.12))
         if x1 > 40 and h - y0 > 40:
             zona = img.crop((0, y0, x1, h)).filter(
                 ImageFilter.GaussianBlur(18))
@@ -155,6 +157,17 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
                        es_imagen=False):
     """Adjunta un archivo en el chat ya abierto, pone el texto y
     envía verificando que apareció. (ok, detalle)."""
+    def _conteo(texto):
+        try:
+            loc = page.locator("text=%s" % texto)
+            n = loc.count()
+            if n:
+                return n
+            return 1 if loc.first.is_visible() else 0
+        except Exception:
+            return 0
+    base_mensaje = _conteo(mensaje) if mensaje else 0
+    base_archivo = _conteo(os.path.basename(ruta))
     adjuntar = _primero(page, SEL_ADJUNTAR)
     if adjuntar is None:
         _captura_fallo(page, captura_ruta, "paso adjuntar: no vi el botón")
@@ -181,6 +194,14 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     caption = _primero(page, SEL_CAPTION, timeout_ms=5000)
     if caption is not None and mensaje:
         try:
+            previo = ""
+            try:
+                previo = (caption.inner_text() or "").strip()
+            except Exception:
+                pass
+            if previo and previo != mensaje:
+                _captura_fallo(page, captura_ruta, "paso caption: borrador protegido")
+                return False, "hay un borrador sin enviar; no lo toco"
             caption.click()
             caption.fill(mensaje)
         except Exception:
@@ -194,11 +215,9 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     limite = time.time() + 30
     while time.time() < limite:
         try:
-            if mensaje and page.locator(
-                    "text=%s" % mensaje).first.is_visible():
+            if mensaje and _conteo(mensaje) > base_mensaje:
                 return True, mensaje
-            if page.locator(
-                    "text=%s" % nombre_archivo).first.is_visible():
+            if _conteo(nombre_archivo) > base_archivo:
                 return True, nombre_archivo
         except Exception:
             pass
@@ -222,23 +241,30 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         if _primero(page, SEL_BUSCAR, timeout_ms=2000) is not None:
             break
         if time.time() > limite:
-            _captura_fallo(page, captura_ruta, "paso sesión: QR visible")
-            return "qr", "Escanea el QR de WhatsApp Web"
+            if _hay_qr(page):
+                _captura_fallo(page, captura_ruta, "paso sesión: QR visible")
+                return "qr", "Escanea el QR de WhatsApp Web"
+            _captura_fallo(page, captura_ruta, "paso sesión: sin buscador ni QR")
+            return "fallo", "WhatsApp Web no cargó (sin buscador ni QR)"
         page.wait_for_timeout(2000)
     buscar = _primero(page, SEL_BUSCAR)
     buscar.click()
     buscar.fill(nombre_chat)
     page.wait_for_timeout(1500)
     chat = None
-    for sel in ("span[title='%s']" % nombre_chat.replace("'", "\'"),
-                "span:has-text('%s')" % nombre_chat.replace("'", "\'")):
+    sel = "span[title='%s']" % nombre_chat.replace("'", "\'")
+    try:
+        loc = page.locator(sel).first
+        loc.wait_for(state="visible", timeout=4000)
+        titulo = None
         try:
-            loc = page.locator(sel).first
-            loc.wait_for(state="visible", timeout=4000)
-            chat = loc
-            break
+            titulo = loc.get_attribute("title")
         except Exception:
-            continue
+            titulo = nombre_chat  # selector ya es title exacto
+        if titulo == nombre_chat:
+            chat = loc
+    except Exception:
+        chat = None
     if chat is None:
         _captura_fallo(page, captura_ruta, "paso abrir chat: no encontrado %s" % nombre_chat)
         return "chat_no_encontrado", nombre_chat
@@ -419,6 +445,19 @@ def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                 registro(via, detalle)
             except Exception:
                 pass
+    if not _LOCK_ENVIO.acquire(blocking=False):
+        return "fallo", "ya hay un envío en curso; no duplico"
+    try:
+        return _enviar_diagnostico_locked(
+            carpeta_programa, nombre_chat, ruta_zip, mensaje,
+            espera_sesion_s, _reg, captura_ruta, ruta_imagen,
+            mensaje_imagen)
+    finally:
+        _LOCK_ENVIO.release()
+
+def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
+                               mensaje, espera_sesion_s, _reg,
+                               captura_ruta, ruta_imagen, mensaje_imagen):
     try:
         from playwright.sync_api import sync_playwright
     except Exception:

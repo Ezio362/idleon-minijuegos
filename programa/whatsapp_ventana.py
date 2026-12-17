@@ -91,10 +91,11 @@ class _Vista:
             y_min=self.alto * 0.75)
         textos = [_norm(l.get("texto")) for l in self.lineas]
         self.es_qr = any(
-            ("escanea" in t or "scan" in t) and "whatsapp" in t
-            for t in textos) or any(
-            "para usar whatsapp" in t or "to use whatsapp" in t
-            for t in textos)
+            ("escanea" in t or "scan" in t) and "codigo" in t or
+            "escanea el codigo" in t or "scan the code" in t or
+            "para usar whatsapp" in t or "to use whatsapp" in t or
+            "inicia sesion" in t and "whatsapp" in t
+            for t in textos) and not self.caja_mensaje
         self.es_whatsapp = bool(
             (self.buscador and self.caja_mensaje)
             or (self.buscador and any("chats" == t or
@@ -110,8 +111,7 @@ class _Vista:
         objetivo = _norm(nombre)
         for linea in self.lineas:
             texto = _norm(linea.get("texto"))
-            if texto != objetivo and \
-                    not texto.startswith(objetivo + " "):
+            if texto != objetivo:  # EXACTO: "Natalia Perez" no es "Natalia"
                 continue
             cx, cy = _centro(linea)
             if cy <= y_tope and cx > self.panel_izq - 60:
@@ -137,6 +137,27 @@ class _Vista:
             cx, cy = _centro(linea)
             if cy > y_desde and cx < self.panel_izq + 40:
                 return linea
+        return None
+
+    def contar(self, fragmento, solo_derecha=True):
+        frag = _norm(fragmento)
+        n = 0
+        for linea in self.lineas:
+            if frag and frag in _norm(linea.get("texto")):
+                if solo_derecha and _centro(linea)[0] < self.panel_izq - 60:
+                    continue
+                n += 1
+        return n
+
+    def borrador(self):
+        """Texto sin enviar en la caja de mensaje (protegido)."""
+        for linea in self.lineas:
+            cx, cy = _centro(linea)
+            t = _norm(linea.get("texto"))
+            if cy > self.alto * 0.82 and cx > self.panel_izq and t \
+                    and "escribe un mensaje" not in t \
+                    and "type a message" not in t:
+                return linea.get("texto")
         return None
 
     def contiene(self, fragmento, solo_derecha=True):
@@ -273,10 +294,13 @@ def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
         lineas = pantalla.ocr_todo()
         etiqueta = _buscar_linea(
             lineas, ["nombre de archivo", "file name"])
-        if etiqueta is not None:
-            ex, ey = _centro(etiqueta)
-            pantalla.clic_abs(ex + 220, ey)
-            pantalla.dormir(0.3)
+        if etiqueta is None:
+            registro("ventana_sin_dialogo_archivo",
+                     "no vi el diálogo de archivo: no tecleo la ruta a ciegas")
+            return None
+        ex, ey = _centro(etiqueta)
+        pantalla.clic_abs(ex + 220, ey)
+        pantalla.dormir(0.3)
         pantalla.tecla(hwnd, "ctrl+a")
         pantalla.escribir(hwnd, os.path.abspath(ruta))
         pantalla.dormir(0.4)
@@ -305,6 +329,14 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
     """Adjunta (pegar, o botón adjuntar), pone el texto, envía y
     verifica que apareció en el chat. (ok, detalle)."""
     vista = pantalla.vista(hwnd)
+    pantalla._base_conteo_envio = {
+        f: vista.contar(f) for f in (
+            _norm(mensaje)[:60], "diagnostico idleon",
+            os.path.splitext(os.path.basename(ruta))[0]) if f}
+    borrador = vista.borrador() if hasattr(vista, "borrador") else None
+    if borrador:
+        return False, ("paso borrador: tienes un mensaje sin enviar "
+                       "en el chat; no lo toco ni mando nada")
     if vista.caja_mensaje:
         cx, cy = _centro(vista.caja_mensaje)
         pantalla.clic(hwnd, cx, cy)
@@ -374,10 +406,10 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
     # previa se cerro y volvio la caja de mensaje, eso tambien
     # confirma: sin Esc de por medio, la previa solo se cierra
     # enviando.
-    fragmentos = ["diagnostico idleon", "diagnostico natalia",
-                  "captura de pantalla de mi pc",
-                  os.path.splitext(os.path.basename(ruta))[0],
-                  "diagnostico"]
+    fragmentos = [f for f in (
+        _norm(mensaje)[:60], "diagnostico idleon",
+        os.path.splitext(os.path.basename(ruta))[0]) if f]
+    base_conteo = getattr(pantalla, "_base_conteo_envio", None) or {}
     limite = time.time() + 30
     intentos_enviar = 0
     previa_cerrada = 0
@@ -385,7 +417,7 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
         pantalla.dormir(1.6)
         vista = pantalla.vista(hwnd)
         for frag in fragmentos:
-            if frag and vista.contiene(frag):
+            if frag and vista.contar(frag) > base_conteo.get(frag, 0):
                 registro("paso_verificado", frag)
                 return True, frag
         if vista.caption() is None and vista.caja_mensaje:
@@ -463,12 +495,15 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
         # Otra pestaña al frente: recorrer pestañas con Ctrl+Tab
         # (sin abrir ninguna) hasta dar con WhatsApp Web.
         titulo_inicial = pantalla.titulo(hwnd)
+        pasos_tab = 0
         for _ in range(12):
-            pantalla.tecla(hwnd, "ctrl+tab")
+            pantalla.tecla(hwnd, "ctrl+tab"); pasos_tab += 1
             pantalla.dormir(0.8)
             vista = pantalla.vista(hwnd)
             if vista.es_whatsapp:
                 hwnd_wa = hwnd
+                pantalla._pasos_tab_restaurar = pasos_tab
+                pantalla._titulo_tab_inicial = titulo_inicial
                 break
             if pantalla.titulo(hwnd) == titulo_inicial:
                 break  # dio la vuelta completa: no está
@@ -488,6 +523,26 @@ def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
                          "Web en esa ventana; no abrí otra ni "
                          "mandé nada")
     _reg("ventana_chrome_abierta", pantalla.titulo(hwnd_wa))
+    try:
+        return _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat,
+                                        ruta_zip, mensaje, ruta_imagen,
+                                        mensaje_imagen, _reg, captura_ruta)
+    finally:
+        pasos = getattr(pantalla, "_pasos_tab_restaurar", 0)
+        if pasos:
+            try:
+                for _ in range(pasos):
+                    pantalla.tecla(hwnd_wa, "ctrl+shift+tab")
+                    pantalla.dormir(0.4)
+                _reg("ventana_pestana_restaurada",
+                     pantalla.titulo(hwnd_wa))
+            except Exception:
+                pass
+            pantalla._pasos_tab_restaurar = 0
+
+def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
+                             mensaje, ruta_imagen, mensaje_imagen,
+                             _reg, captura_ruta):
     fallo, _vista = _abrir_chat_exacto(pantalla, hwnd_wa,
                                        nombre_chat, _reg)
     if fallo is not None:
@@ -626,6 +681,11 @@ def _declarar_prototipos(user32, kernel32, ctypes):
     decl(user32, "ShowWindow", B, [wintypes.HWND, ctypes.c_int])
     decl(user32, "BringWindowToTop", B, [wintypes.HWND])
     decl(user32, "IsIconic", B, [wintypes.HWND])
+    decl(user32, "EnumWindows", B, [ctypes.c_void_p, wintypes.LPARAM])
+    decl(user32, "AttachThreadInput", B, [D, D, B])
+    decl(kernel32, "GetCurrentThreadId", D, [])
+    decl(kernel32, "QueryFullProcessImageNameW", B,
+         [H, D, wintypes.LPWSTR, ctypes.POINTER(D)])
 
 
 class PantallaWindows:
@@ -641,6 +701,7 @@ class PantallaWindows:
         self.ultimo_error_pegar = None
         self._rects = {}
         self._portapapeles_texto = None
+        self._portapapeles_archivos = None
         self._portapapeles_guardado = False
 
     # -- ventanas -------------------------------------------------
@@ -829,7 +890,7 @@ class PantallaWindows:
         w, h = img.size
         # Solo la lista de chats (izquierda, bajo la barra
         # superior): el encabezado del chat destino se lee.
-        x1, y0 = int(w * 0.34), min(90, int(h * 0.12))
+        x1, y0 = int(w * 0.42), min(90, int(h * 0.12))
         if x1 > 40 and h - y0 > 40:
             zona = img.crop((0, y0, x1, h)).filter(
                 ImageFilter.GaussianBlur(18))
@@ -874,7 +935,7 @@ class PantallaWindows:
         self.user32.keybd_event(vk, 0, 2 if subir else 0, 0)
 
     def tecla(self, hwnd, combo):
-        vks = {"ctrl": 0x11, "tab": 0x09, "esc": 0x1B,
+        vks = {"ctrl": 0x11, "shift": 0x10, "tab": 0x09, "esc": 0x1B,
                "backspace": 0x08,
                "enter": 0x0D, "a": 0x41, "v": 0x56}
         partes = combo.lower().split("+")
@@ -926,7 +987,22 @@ class PantallaWindows:
             return
         self._portapapeles_guardado = True
         self._portapapeles_texto = None
+        self._portapapeles_archivos = None
         try:
+            if self.user32.OpenClipboard(None):
+                try:
+                    if self.user32.IsClipboardFormatAvailable(15):
+                        handle = self.user32.GetClipboardData(15)
+                        ptr = self.kernel32.GlobalLock(handle) if handle else None
+                        if ptr:
+                            # DROPFILES: cabecera 20 bytes + rutas UTF-16
+                            crudo = self.ctypes.string_at(ptr, 65536)
+                            rutas = crudo[20:].decode("utf-16-le", "ignore")
+                            self._portapapeles_archivos = [
+                                r for r in rutas.split("\x00") if r]
+                            self.kernel32.GlobalUnlock(handle)
+                finally:
+                    self.user32.CloseClipboard()
             if self.user32.IsClipboardFormatAvailable(13) and \
                     self.user32.OpenClipboard(None):
                 try:
@@ -951,7 +1027,15 @@ class PantallaWindows:
                 return
             try:
                 self.user32.EmptyClipboard()
-                if self._portapapeles_texto:
+                if self._portapapeles_archivos:
+                    cabecera = (20).to_bytes(4, "little") + b"\x00" * 8 + (0).to_bytes(4, "little") + (1).to_bytes(4, "little")
+                    datos = cabecera + "\x00".join(self._portapapeles_archivos).encode("utf-16-le") + b"\x00\x00\x00\x00"
+                    handle = self.kernel32.GlobalAlloc(0x0042, len(datos))
+                    ptr = self.kernel32.GlobalLock(handle)
+                    self.ctypes.memmove(ptr, datos, len(datos))
+                    self.kernel32.GlobalUnlock(handle)
+                    self.user32.SetClipboardData(15, handle)
+                elif self._portapapeles_texto:
                     datos = (self._portapapeles_texto
                              .encode("utf-16-le") + b"\x00\x00")
                     handle = self.kernel32.GlobalAlloc(

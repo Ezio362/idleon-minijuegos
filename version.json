@@ -1,22 +1,22 @@
 {
- "version": "2026.12.17-20",
- "fecha": "2026-12-17T12:40:59",
- "notas": "Pulido visual bonito como el mockup aprobado (tarjetas blancas, colores de estado, salidas sin barra visible); motivo de pausa visible y autoarranque tras actualizar en desarrollo con Minar/Dardos/Canastas salvo pausa manual de Jose; NUNCA pide administrador/UAC (bloqueos por permisos en Errores y diagnostico); ya no manda la captura suelta por WhatsApp, solo el diagnostico; capturas anotadas dentro del diagnostico de cada intento de inicio y cada tiro en dardos y canastas (antes, clic con angulo/diferencia y objetivo, resultado); diag-142a: ARRANQUE ya no cae en Errores, Ctrl recupera lo aprendido (mejor medido 0.45 confianza baja, no 0.50 sin medir)",
+ "version": "2026.12.17-21",
+ "fecha": "2026-12-17T13:00:28",
+ "notas": "Auditoria completa aprobada por Jose: instancia unica, cfg atomica, ventana del programa no tapa el juego ni recibe sus clics y cada clic verifica foco/destino; dardos ventana estrecha subiendo con latencia en la prediccion; canastas desaparicion no es acierto, fallos registrados, 3 fallos no inventan cooldown con partida viva; cooldown espera corta no descarta lectura correcta ni marca listo, digitos etiquetado seguro y leidos honesto; mineria sin doble conteo y calibracion Ctrl termina sin perder lo aprendido; WhatsApp chat exacto, mensaje viejo no verifica, anti-duplicado, borrador protegido, prueba no pasa a solo-minar, solo zip sin captura suelta; autoactualizacion destinos saneados, transaccion con rollback y health-check; nunca UAC, juego elevado se degrada y lo dice; diagnostico consistente y sonda sin inflar conteos ni filtrar linea de comandos",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "4e8eb99e0bed1878561fef589d3e139cfaebf6f59a88c0ecb485f043b8160a5f"
+   "sha256": "878f2009d1decef420d6fca8369ff597025b395c30e18286c96ec45577ee0ad4"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "f12c1e44002a52612854f9d9c40aad21807e6e597610b3cd1e6297a28fe5bf88"
+   "sha256": "072432a9fc75da1e83963f1d5a45cd27c3975af3dbcc1fe4427d9d4f4ed6e0f4"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "ce9a71cb562d18aa91db5cef97b649b6304bff99a341271de642dde2ebb03ca6"
+   "sha256": "1fb7dde9f327e4987f30b2d94cb50162bfea05ea13cda9c1f3e1c08ac371cc21"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -231,12 +231,12 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "df62465c4efa17fc4363d500750bb31a06c1e3ffe6446bbecddc831acf95cf2b"
+   "sha256": "8e05e7066a40eb92dc5d9c8eb35504c52ec9d14600dd0b71a131acd1c9d003e4"
   },
   {
    "ruta_repo": "programa/whatsapp_ventana.py",
    "destino": "whatsapp_ventana.py",
-   "sha256": "70eb6ca4aeeb8ce6f2292c5047c57cab6d98c7f7b292eaecaf8df9fb82854b1c"
+   "sha256": "ee2cff8c168f00332a1cd5fb0ba7e14c4018161c7591771cba9fb058ee3d58e3"
   }
  ]
 }

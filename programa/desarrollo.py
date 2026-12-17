@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import time
+import threading
 import urllib.request
 
 REPO = "Ezio362/idleon-minijuegos"
@@ -68,7 +69,11 @@ class GitHubLectura:
         return "%s%st=%d-%d" % (url, sep, time.time_ns(),
                                 cls._contador)
 
+    _api_bloqueada_hasta = 0.0  # backoff 403/429 cuota API
+
     def _real(self, url):
+        if "api.github.com" in url and time.time() < GitHubLectura._api_bloqueada_hasta:
+            return None
         headers = {"User-Agent": "idleon-minijuegos",
                    "Cache-Control": "no-cache",
                    "Pragma": "no-cache"}
@@ -79,7 +84,10 @@ class GitHubLectura:
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return resp.read()
-        except Exception:
+        except Exception as e:
+            codigo = getattr(e, "code", None)
+            if codigo in (403, 429) and "api.github.com" in url:
+                GitHubLectura._api_bloqueada_hasta = time.time() + 900
             return None
 
     def leer_archivo(self, ruta_repo):
@@ -177,9 +185,63 @@ PROTEGIDOS = ("calibracion.json", "diagnostico-natalia.zip",
               "whatsapp-perfil")
 
 
+_LOCK_ACTUALIZACION = threading.Lock()
+
+
+def _destino_seguro(destino, carpeta_programa):
+    """Ruta absoluta dentro de carpeta_programa o None. Rechaza
+    absolutas, .., backslashes y cualquier salida de la carpeta
+    (anti path-traversal desde un version.json manipulado)."""
+    if not destino or not isinstance(destino, str):
+        return None
+    if "\\" in destino or destino.startswith("/") or ":" in destino.split("/")[0]:
+        return None
+    partes = [x for x in destino.split("/") if x not in ("", ".")]
+    if not partes or any(x == ".." for x in partes):
+        return None
+    base = os.path.abspath(carpeta_programa)
+    ruta = os.path.abspath(os.path.join(base, *partes))
+    if os.path.commonpath([base, ruta]) != base or ruta == base:
+        return None
+    return ruta
+
+
+def _ruta_repo_segura(ruta_repo):
+    if not ruta_repo or not isinstance(ruta_repo, str):
+        return False
+    if "\\" in ruta_repo or ruta_repo.startswith("/") or ".." in ruta_repo.split("/"):
+        return False
+    return all(c.isalnum() or c in "._-/+" for c in ruta_repo)
+
+
+def verificar_salud(carpeta_programa, archivos_py):
+    """Health-check: cada .py nuevo compila antes de reiniciar.
+    Devuelve (ok, detalle)."""
+    for rel in archivos_py:
+        ruta = _destino_seguro(rel, carpeta_programa)
+        if ruta is None or not os.path.exists(ruta):
+            return False, "falta %s" % rel
+        try:
+            with open(ruta, "rb") as fh:
+                compile(fh.read(), ruta, "exec")
+        except Exception as e:
+            return False, "%s no compila: %s" % (rel, e)
+    return True, "compila"
+
+
 def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
-    """Descarga y verifica el hash de TODOS los archivos antes de
-    reemplazar ninguno; respalda .bak. (ok, detalle)."""
+    """Transacción: descarga+verifica TODO antes de tocar nada;
+    reemplaza con respaldo y rollback completo si algo falla a
+    mitad. Lock anti-solape manual/automática. (ok, detalle)."""
+    if not _LOCK_ACTUALIZACION.acquire(blocking=False):
+        return False, "ya hay una actualización en curso"
+    try:
+        return _aplicar_locked(cliente, version_datos, carpeta_programa)
+    finally:
+        _LOCK_ACTUALIZACION.release()
+
+
+def _aplicar_locked(cliente, version_datos, carpeta_programa):
     archivos = version_datos.get("archivos") or []
     if not archivos:
         return False, "version.json sin archivos"
@@ -188,17 +250,13 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
         destino = item.get("destino") or ""
         if any(destino.split("/")[0] == p or
                os.path.basename(destino) == p for p in PROTEGIDOS):
-            # Protegido en la lista (pasó en 2026.12.17-3 con
-            # calibracion.json): se ignora ese archivo, no se
-            # bloquea toda la actualización.
             continue
+        ruta_final = _destino_seguro(destino, carpeta_programa)
+        if ruta_final is None:
+            return False, "destino inseguro rechazado: %r" % destino
+        if not _ruta_repo_segura(item.get("ruta_repo")):
+            return False, "ruta_repo insegura rechazada: %r" % item.get("ruta_repo")
         contenido = None
-        # raw primero; si el CDN sirve una copia vieja del
-        # archivo (hash distinto: verificado 2026-12-17, raw
-        # devolvió -6/-7/-8 alternando aun con cache-busting),
-        # reintentar raw una vez y luego bajarlo por la API,
-        # que no pasa por ese caché. Solo se acepta con el
-        # hash exacto de version.json.
         for leer in (cliente.leer_archivo, cliente.leer_archivo,
                      cliente.leer_archivo_api):
             try:
@@ -212,23 +270,47 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
         if contenido is None:
             return False, ("hash no coincide ni por raw ni por "
                            "API: " + item["ruta_repo"])
-        descargados.append((destino, contenido))
+        descargados.append((destino, ruta_final, contenido))
     if not descargados:
         return False, "version.json sin archivos actualizables"
-    for destino, contenido in descargados:
-        ruta = os.path.join(carpeta_programa, destino)
-        os.makedirs(os.path.dirname(ruta) or carpeta_programa,
-                    exist_ok=True)
-        if os.path.exists(ruta):
+    # Health-check en memoria ANTES de reemplazar: si un .py no
+    # compila, no se toca nada.
+    for destino, _ruta, contenido in descargados:
+        if destino.endswith(".py"):
             try:
-                with open(ruta, "rb") as fh:
-                    viejo = fh.read()
-                with open(ruta + ".bak", "wb") as fh:
-                    fh.write(viejo)
+                compile(contenido, destino, "exec")
+            except Exception as e:
+                return False, "%s no compila: %s" % (destino, e)
+    respaldos = {}  # ruta -> bytes viejos o None si no existía
+    try:
+        for destino, ruta, contenido in descargados:
+            os.makedirs(os.path.dirname(ruta) or carpeta_programa,
+                        exist_ok=True)
+            if ruta not in respaldos:
+                respaldos[ruta] = None
+                if os.path.exists(ruta):
+                    with open(ruta, "rb") as fh:
+                        respaldos[ruta] = fh.read()
+                    with open(ruta + ".bak", "wb") as fh:
+                        fh.write(respaldos[ruta])
+            tmp = ruta + ".tmp-actualizacion-%d" % os.getpid()
+            with open(tmp, "wb") as fh:
+                fh.write(contenido)
+                fh.flush(); os.fsync(fh.fileno())
+            os.replace(tmp, ruta)
+    except Exception as e:
+        # Rollback completo: restaurar todo lo ya cambiado.
+        for ruta, viejo in respaldos.items():
+            try:
+                if viejo is None:
+                    if os.path.exists(ruta):
+                        os.remove(ruta)
+                else:
+                    tmp = ruta + ".tmp-rollback-%d" % os.getpid()
+                    with open(tmp, "wb") as fh:
+                        fh.write(viejo)
+                    os.replace(tmp, ruta)
             except Exception:
                 pass
-        tmp = ruta + ".tmp-actualizacion"
-        with open(tmp, "wb") as fh:
-            fh.write(contenido)
-        os.replace(tmp, ruta)
+        return False, "falló a mitad y restauré todo: %s" % e
     return True, "%d archivos actualizados" % len(descargados)
