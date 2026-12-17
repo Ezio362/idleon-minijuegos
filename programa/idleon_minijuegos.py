@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-3"
+PROGRAMA_VERSION = "2026.12.17-4"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
