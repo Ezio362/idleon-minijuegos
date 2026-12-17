@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-26",
- "fecha": "2026-12-17T17:53:04",
- "notas": "Diag 0b326e50: sin tiros, se detuvo item_no_encontrado con ITEMS visible: ventana partida 960x1040 con bandas negras, barra a 0.74H y busqueda ITEMS desde 0.80H (conf 0.33 en el negro; ahora desde 0.45, conf 0.93 en (584,769)); XP/avisos/OCR-XP anclados al boton ITEMS no a fracciones de H (XP real 23762/33876 leida en captura); datos honestos: -12 datos nuevos -> 0, sonda constancia estructurada (sin puerto/clave, antes True por subcadena), golpes/min de tabla previa si remedicion insuficiente, digitos 'por confirmar en banner: 6'; envio por parada con todo detenido; nunca UAC, solo zip",
+ "version": "2026.12.17-27",
+ "fecha": "2026-12-17T17:57:22",
+ "notas": "Diag f601629d (v-25): envio por parada OK verificado en WhatsApp, solo minar 46 drops oro, F9+boton; sin tiros (ITEMS zona, ya -26). XP glifos 0/9 cosechados (23830/24285/25922 de 33876 exactos), avisos por template-match (+1 GOLD ORE exacto, antes +??L???E), OCR vacio no es no-disponible, sin drops no es error, items mas escalas ventana partida, ventana honesta estado/vidas/score/criterio en pausa; nunca UAC, solo zip",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "20d4d4380327421da63e3a3598c99861426c3c5e732d345cbcf49e7ba0d9f793"
+   "sha256": "b696c6c92ce897097c13a80be942e628ca8037234d8b2892ddcd153916227818"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "31b4ee0f2c8e37a10cac1d9b90bde7bd438db6670e55df98f8492a3e109af1f7"
+   "sha256": "5719498e62976e75e6d91cbd61bd9d0b6661782c3f9df2a83adca95467c4bf64"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -179,6 +179,11 @@
    "sha256": "75220e846b1d045cba738779571efb2328d00361c5f59f700a854463a0f78347"
   },
   {
+   "ruta_repo": "programa/plantillas/digito-xp-0.png",
+   "destino": "plantillas/digito-xp-0.png",
+   "sha256": "59ac9780e946498f8697ffe9a0c55b3479b7a0b9625f6c15bd10576f80b8ff70"
+  },
+  {
    "ruta_repo": "programa/plantillas/digito-xp-1.png",
    "destino": "plantillas/digito-xp-1.png",
    "sha256": "ffd8a9d0de8980030dd06ee5922acf30e7f3407fe5156e8a77799cf99751e87f"
@@ -217,6 +222,11 @@
    "ruta_repo": "programa/plantillas/digito-xp-8.png",
    "destino": "plantillas/digito-xp-8.png",
    "sha256": "af0fc03a2ac542e521210d0fcca4a84a2594a3bb8dc9bcb6de3dfe2e97d520fa"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-xp-9.png",
+   "destino": "plantillas/digito-xp-9.png",
+   "sha256": "1a6018f322acc801e5a3165ebdcc733ea03940129bdac8989cf8dda1554f34ea"
   },
   {
    "ruta_repo": "programa/plantillas/digito-xp-slash.png",

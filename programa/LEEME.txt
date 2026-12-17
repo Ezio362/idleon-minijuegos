@@ -365,3 +365,15 @@ VERSIÓN 2026.12.17-24 (diagnóstico fedee3e7 + foco, Jose:
   siguiente frame cruza cero, el objetivo sigue al acierto
   reciente (no a la mediana vieja -103) con pasos cortos, y
   Game Over se chequea cada 1 s en partida.
+
+
+VERSIÓN 2026.12.17-27 (diagnóstico f601629d)
+- El envío por parada sí salió solo y verificado en WhatsApp;
+  después minó solo (46 drops de oro) hasta el F9 de Jose.
+- XP de minería: glifos 0 y 9 cosechados de las capturas
+  reales (23830, 24285 y 25922 sobre 33876 leídos exactos).
+- Avisos abajo a la izquierda por template-match: "+1 GOLD
+  ORE" exacto (antes "+??L???E" por componentes).
+- OCR sin texto en el recorte ya no se marca no disponible;
+  sin drops visibles ya no sale en Errores; búsqueda de items
+  con más escalas para la ventana partida.

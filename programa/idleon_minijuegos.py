@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-26"
+PROGRAMA_VERSION = "2026.12.17-27"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -4245,6 +4245,18 @@ class App:
             cab = "%s   sin partida en esta sesión" % nombre
         vidas = App._vidas_partida(pa)
         corazones = "♥" * vidas + "♡" * (3 - vidas)
+        if not pa["en_curso"] and not pa["terminada_hora"]:
+            vidas_txt = "Vidas: — (sin partida)"
+        else:
+            vidas_txt = ("Vidas estimadas: %s (%d de 3, por "
+                         "fallos contados)" % (corazones, vidas))
+        score_ult = getattr(self, "_score_ultimo", None) or {}
+        if (pa["en_curso"] or pa["terminada_hora"]) and \
+                score_ult.get("valor") is not None:
+            score_txt = "Score del juego: %s (leído)" % (
+                score_ult["valor"],)
+        else:
+            score_txt = "Score del juego: sin leer"
         objetivo = (self._texto_modelo_dardos()
                     if modo == "darts" else
                     self._texto_modelo_hoops())
@@ -4253,12 +4265,11 @@ class App:
         # un tiro sin ver no descuenta ni suma.
         return ("%s\nAciertos contados: %d · Fallos contados: %d"
                 " · Sin ver: %d\n"
-                "Score del juego: sin leer\n"
-                "Vidas estimadas: %s (%d de 3, por fallos contados)\n"
+                "%s\n%s\n"
                 "%s\nÚltimo tiro: %s" % (
                     cab, pa["aciertos"], pa["fallos"],
                     pa.get("no_observables", 0),
-                    corazones, vidas,
+                    score_txt, vidas_txt,
                     objetivo, pa["ultimo_tiro"]))
 
     def _texto_historial(self):
@@ -4725,6 +4736,9 @@ class App:
                     "diagnóstico local sí se genera)")
         if getattr(self, "_dev_enviando", False):
             return "envío: mandando ahora por WhatsApp…"
+        if not getattr(self, "running", False):
+            return ("envío: en pausa (no mando hasta que "
+                    "corras con F8; atasco/parada ya mandó)")
         if nuevos is None:
             nuevos = max(0, getattr(self, "_aprendizaje_total", 0)
                          - int(dev.get("aprendizaje_enviado")
@@ -4936,10 +4950,17 @@ class App:
             self.sesion_label.set("sesión %02d:%02d:%02d" % (
                 seg_sesion // 3600, seg_sesion // 60 % 60,
                 seg_sesion % 60))
+            _act = self.actividad
+            try:
+                if _act and not self._hacer().get(_act):
+                    _act = "minar" if self._hacer().get(
+                        "minar") else None
+            except Exception:
+                pass
             self.estado_label.set("Estado: %s%s" % (
                 self.estado,
-                (" · " + NOMBRES_ACTIVIDAD.get(self.actividad, ""))
-                if self.actividad else ""))
+                (" · " + NOMBRES_ACTIVIDAD.get(_act, _act or ""))
+                if _act else ""))
             self.origen_label.set(
                 "Arrancó desde: " + getattr(
                     self, "_origen_arranque", "sin detectar aún"))
@@ -9758,10 +9779,12 @@ class App:
             else:
                 if ahora - self._mineria_ultimo_log_sin > 30:
                     self._mineria_ultimo_log_sin = ahora
-                    log("MINERIA_SIN_MINERAL",
-                        mejor_confianza=self._mineria_mejor_conf,
+                    log("MINERIA_SIN_DROPS",
+                        mejor_confianza_plantilla=(
+                            self._mineria_mejor_conf),
                         umbral=MINERAL_UMBRAL,
-                        nota="ningún mineral con confianza: solo Ctrl")
+                        nota="sin drops visibles que recoger: "
+                             "sigo con Ctrl (no es un fallo)")
                 if ahora - self._mineria_sin_mineral_desde > 60 \
                         and self._mineria_detectados == 0 \
                         and not self._mineria_diag_sin_mineral:
@@ -9896,6 +9919,57 @@ class App:
             self._aviso_tpl = cache
         return cache
 
+    def _avisos_por_plantilla(self, blanco):
+        """Avisos por template-match nativo sobre la zona blanca.
+        Devuelve (avisos, lineas_crudas)."""
+        tpl = self._plantillas_aviso()
+        hallazgos = []
+        for ch, t in tpl.items():
+            tt = t.astype(np.uint8) * 255
+            if tt.shape[0] >= blanco.shape[0] \
+                    or tt.shape[1] >= blanco.shape[1]:
+                continue
+            r = cv2.matchTemplate(blanco, tt,
+                                  cv2.TM_CCOEFF_NORMED)
+            ys, xs = np.where(r >= 0.85)
+            for x, y in zip(xs, ys):
+                hallazgos.append((float(r[y, x]), ch,
+                                  int(x), int(y)))
+        hallazgos.sort(reverse=True)
+        elegidos = []
+        for h in hallazgos:
+            if any(abs(h[2] - e[2]) < 5 and abs(h[3] - e[3]) < 5
+                   for e in elegidos):
+                continue
+            elegidos.append(h)
+        lineas = []
+        for h in sorted(elegidos, key=lambda h: (h[3], h[2])):
+            for linea in lineas:
+                if abs(h[3] - linea[0][3]) <= 4:
+                    linea.append(h)
+                    break
+            else:
+                lineas.append([h])
+        avisos, crudas = [], []
+        for linea in lineas:
+            linea.sort(key=lambda h: h[2])
+            texto = "".join(h[1] for h in linea)
+            if len(texto) < 4:
+                continue
+            crudas.append(texto)
+            m = re.fullmatch(r"\+(\d+)EXP", texto)
+            if m:
+                avisos.append({"tipo": "EXP",
+                               "cantidad": int(m.group(1)),
+                               "texto": texto})
+                continue
+            m = re.fullmatch(r"\+(\d+)([A-Z]+)ORE", texto)
+            if m:
+                avisos.append({"tipo": m.group(2) + " ORE",
+                               "cantidad": int(m.group(1)),
+                               "texto": texto})
+        return avisos, crudas
+
     def _leer_avisos(self, frame):
         """Lee las lineas '+23 EXP' / '+1 GOLD ORE' de abajo a la
         izquierda por glifos (plantillas de las capturas reales
@@ -9919,6 +9993,13 @@ class App:
         hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
         blanco = cv2.inRange(hsv, np.array([0, 0, 200]),
                              np.array([180, 60, 255]))
+        # diag-f601: por componentes el aviso salia "+??L???E"
+        # (glifos 7x10 vs plantillas 9x7 y el "+1" pegado al
+        # icono de chat). Por template-match a tamano nativo
+        # lee "+1 GOLD ORE" exacto (conf 1.0). Es la via
+        # principal; componentes/OCR quedan de respaldo para
+        # caracteres sin plantilla (0/4/7/9 en EXP).
+        avisos_tpl, crudas_tpl = self._avisos_por_plantilla(blanco)
         comps = [c for c in _components(blanco)
                  if 5 <= c["w"] <= 9 and 6 <= c["h"] <= 10
                  and c["area"] >= 15 and c["x"] <= 130]
@@ -9972,6 +10053,15 @@ class App:
                 avisos.append({"tipo": m.group(2) + " ORE",
                                "cantidad": int(m.group(1)),
                                "texto": texto})
+        if avisos_tpl:
+            tipos_tpl = {a["tipo"] for a in avisos_tpl}
+            avisos = avisos_tpl + [a for a in avisos
+                                   if a["tipo"] not in tipos_tpl]
+            crudas = crudas_tpl + [c for c in crudas
+                                   if c not in crudas_tpl]
+            # si la plantilla ya leyo el aviso, los "?" del
+            # respaldo no disparan OCR ni capturas de fallo
+            desconocidos = []
         return avisos, crudas, desconocidos
 
     def _aplicar_avisos(self, avisos, fuente, ahora):
@@ -10266,6 +10356,8 @@ class App:
                          daemon=True).start()
 
     def _template(self, nombre):
+        if not hasattr(self, "_templates"):
+            self._templates = {}
         if nombre not in self._templates:
             ruta = os.path.join(BASE, "plantillas", nombre + ".png")
             img = cv2.imread(ruta)
@@ -10288,7 +10380,7 @@ class App:
         zona = cv2.GaussianBlur(frame[y0:y1, x0:x1], (3, 3), 0)
         base = W / 1920.0
         mejor = None
-        for f in (0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2):
+        for f in (0.65, 0.75, 0.85, 0.95, 1.0, 1.1, 1.25, 1.4):
             esc = base * f
             t = cv2.resize(tpl, None, fx=esc, fy=esc, interpolation=cv2.INTER_AREA)
             if t.shape[0] >= zona.shape[0] or t.shape[1] >= zona.shape[1]:
@@ -10303,8 +10395,15 @@ class App:
         if mejor and mejor[2] >= umbral:
             return mejor
         if mejor:
-            log("PLANTILLA_DEBIL", nombre=nombre, confianza=f"{mejor[2]:.2f}",
-                umbral=umbral)
+            # diag-f601: 35 lineas iguales en 36 s tapaban la
+            # salida; una por plantilla cada 30 s basta
+            ahora_pd = time.time()
+            ultimo_pd = getattr(self, "_plantilla_debil_t", {})
+            if ahora_pd - ultimo_pd.get(nombre, 0) >= 30:
+                ultimo_pd[nombre] = ahora_pd
+                self._plantilla_debil_t = ultimo_pd
+                log("PLANTILLA_DEBIL", nombre=nombre,
+                    confianza=f"{mejor[2]:.2f}", umbral=umbral)
         return None
 
     def _buscar_items(self, frame):
@@ -10442,6 +10541,15 @@ try {
                 capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=8, env=entorno, **kw)
             salida = (proc.stdout or "").strip()
+            if not salida and proc.returncode == 0:
+                # diag-f601: OCR corrio bien pero el recorte no
+                # traia texto legible; eso NO es "no disponible"
+                # (antes bloqueaba el OCR 60 s y lo reportaba mal)
+                estado.update({"disponible": True,
+                               "ultimo_texto": "",
+                               "cuando": datetime.datetime.now(
+                               ).isoformat(timespec="seconds")})
+                return None
             if not salida or salida.startswith("__OCR_NO_DISPONIBLE__"):
                 motivo = salida.replace("__OCR_NO_DISPONIBLE__", "").strip() \
                     or f"powershell rc={proc.returncode}"
