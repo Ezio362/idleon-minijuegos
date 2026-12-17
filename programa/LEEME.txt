@@ -233,3 +233,11 @@ de canastas, partida terminada o cooldown visible. Al dar F8
 detecta dónde está y sigue desde ahí.
 
 Botón Actualizar: revisa si hay versión nueva y actualiza si quieres, aunque el modo desarrollo esté apagado. Abajo, «Salida» muestra errores y avisos. En modo desarrollo primero recopila datos un rato antes de mandar el archivo; si WhatsApp falla, el detalle queda dentro del diagnóstico.
+
+Si se atasca de verdad (por ejemplo no encuentra el item ni el
+botón ITEMS varias veces seguidas), ya no se queda parado en
+silencio: lo dice en la Salida, genera el diagnóstico y, en modo
+desarrollo, manda el archivo por WhatsApp aunque lleve poco
+tiempo corriendo. La actualización solo baja versiones más
+nuevas que la tuya; si una verificación falla, sale el error en
+la Salida y reintenta en 5 minutos.
