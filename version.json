@@ -1,12 +1,12 @@
 {
- "version": "2026.12.17-11",
- "fecha": "2026-12-17T11:43:11+00:00",
- "notas": "Parada no manual manda diagnostico solo con captura y motivo (atasco, loop, error repetido, fallo al actualizar, IdleOn no al frente); pausa F8/F9/cierre no manda. IdleOn al frente verificado ventana Legends Of Idleon exacta (diag-c201: se traia a si mismo y Chrome tapaba el juego). Al autoarrancar tras actualizar en modo desarrollo inicia con Minar, Dardos y Canastas activadas.",
+ "version": "2026.12.17-12",
+ "fecha": "2026-12-17 11:49",
+ "notas": "Usa la ventana de Chrome/WhatsApp Web ya abierta por pantalla (OCR, chat exacto, pegar adjunto o boton adjuntar, verificar envio), sin pedir cerrar Chrome.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "285a7580a9789cf8d7c89ed2aad924e146322e999e06aef986cd662478403353"
+   "sha256": "82cbe2f9297f993548e155c887e45a649b228c548b09ef9b6e1645bced300c4e"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "057d7c6a627234bd6ddcf0c681f095c8ed9a9004439e162c71e9f72604589e14"
+   "sha256": "a4f0471a1fbf72661010696246d8e375705be0916dc58f017d97627df0bda4f3"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -211,7 +211,12 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "ed0de6128b435a220504cad69ec9d66ff9889c82a6b65975a521d23454ad9fff"
+   "sha256": "1a21db31519aaa6deac6bbe1db99c2a6727cf60bfeb29b9a03393d4e5bdae69e"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_ventana.py",
+   "destino": "whatsapp_ventana.py",
+   "sha256": "1aa9d40ab54ccf4751800b64427a4df82f0ce1667230fbf2388147e141a37e4e"
   }
  ]
 }

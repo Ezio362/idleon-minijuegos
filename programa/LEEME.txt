@@ -208,9 +208,11 @@ Si marcas «Modo desarrollo» en la ventana:
    sesión que ya tienes iniciada: si la ventana de WhatsApp Web
    ya está abierta en Chrome, usa esa misma y no abre una nueva.
    Si Chrome está cerrado, lo abre con tu perfil de siempre.
-   Si Chrome está abierto y no puede entrar a esa ventana, la
-   ventana del programa te lo dice: ciérralo una vez y él lo
-   abre en Chrome con tu sesión.
+   Si Chrome ya está abierto con WhatsApp, usa esa misma ventana
+   abierta: la trae al frente, busca el chat, adjunta el archivo
+   y la captura, los manda y verifica que salieron, sin pedirte
+   cerrarla ni abrir otra. Mientras manda, el juego se pausa un
+   momento y al terminar regresa IdleOn al frente.
 3. Cuando el diagnóstico tenga datos suficientes (aprendió cosas
    nuevas, midió la velocidad de Ctrl o se atascó), el programa
    lo manda solo por WhatsApp Web a ese chat. Ya no necesitas

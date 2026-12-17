@@ -1,0 +1,767 @@
+"""Usar la ventana de Chrome/WhatsApp Web YA ABIERTA, sin CDP.
+
+Jose 2026-12-17: «no puede usar la que ya esta abierta?» — el
+programa le pedía cerrar Chrome porque sin depuración (CDP) no
+puede entrar a esa ventana con Playwright. Sí puede usarla como
+una persona: traerla al frente, leer la pantalla con el OCR de
+Windows (Windows.Media.Ocr, el mismo del banner de cooldown),
+buscar el chat exacto configurado, pegar el archivo desde el
+portapapeles (Ctrl+V en WhatsApp Web abre la vista previa con
+caption) o, si pegar no abre la vista previa, botón adjuntar +
+menú Documento/Fotos + diálogo de archivo escribiendo la ruta.
+Enviar con Enter y VERIFICAR por OCR que el mensaje apareció en
+el chat; sin verificación nunca se cuenta como mandado.
+
+Nunca abre ventana nueva ni Explorer/Edge, nunca pide QR ni
+cerrar Chrome. Si el chat abierto no es el correcto lo busca por
+nombre exacto; si no puede confirmar el encabezado del chat, no
+manda nada (jamás a otro chat).
+
+La lógica (enviar_en_ventana_abierta) trabaja contra una interfaz
+de «pantalla» inyectable: PantallaWindows es la real y las
+pruebas usan una pantalla falsa simulada.
+"""
+import os
+import re
+import subprocess
+import time
+import unicodedata
+
+
+def _norm(texto):
+    """Minúsculas sin acentos ni signos, para comparar OCR."""
+    t = unicodedata.normalize("NFKD", str(texto or ""))
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"[^a-z0-9 ]+", " ", t.lower())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _centro(linea):
+    return (linea["x"] + linea["w"] / 2.0,
+            linea["y"] + linea["h"] / 2.0)
+
+
+def _buscar_linea(lineas, textos, x_max=None, y_min=None,
+                  y_max=None, exacto=False):
+    """Primera línea OCR cuyo texto normalizado coincide."""
+    buscados = [_norm(t) for t in textos]
+    for linea in lineas:
+        t = _norm(linea.get("texto"))
+        if exacto:
+            ok = t in buscados
+        else:
+            ok = any(b and b in t for b in buscados)
+        if not ok:
+            continue
+        cx, cy = _centro(linea)
+        if x_max is not None and cx > x_max:
+            continue
+        if y_min is not None and cy < y_min:
+            continue
+        if y_max is not None and cy > y_max:
+            continue
+        return linea
+    return None
+
+
+class _Vista:
+    """Lo que se entiende de una captura OCR de WhatsApp Web."""
+
+    def __init__(self, lineas, ancho, alto):
+        self.lineas = lineas or []
+        self.ancho = ancho or 1200
+        self.alto = alto or 800
+        # Buscador de chats: «Buscar»/«Search» arriba a la izquierda
+        self.buscador = _buscar_linea(
+            self.lineas, ["buscar", "search"],
+            x_max=self.ancho * 0.45, y_max=self.alto * 0.30,
+            exacto=True)
+        # Ancho aprox. del panel izquierdo (el buscador lo abarca)
+        if self.buscador:
+            self.panel_izq = self.buscador["x"] + self.buscador["w"] + 40
+        else:
+            self.panel_izq = self.ancho * 0.38
+        # Caja de mensaje: placeholder abajo a la derecha
+        self.caja_mensaje = _buscar_linea(
+            self.lineas,
+            ["escribe un mensaje", "type a message",
+             "escribe un mensaje aqui"],
+            y_min=self.alto * 0.75)
+        textos = [_norm(l.get("texto")) for l in self.lineas]
+        self.es_qr = any(
+            ("escanea" in t or "scan" in t) and "whatsapp" in t
+            for t in textos) or any(
+            "para usar whatsapp" in t or "to use whatsapp" in t
+            for t in textos)
+        self.es_whatsapp = bool(
+            (self.buscador and self.caja_mensaje)
+            or (self.buscador and any("chats" == t or
+                                      "whatsapp" in t
+                                      for t in textos))
+            or self.es_qr)
+
+    def encabezado_chat(self, nombre):
+        """Línea exacta del nombre en el encabezado del chat
+        (panel derecho, arriba). None si no se confirma."""
+        y_tope = (self.buscador["y"] + 10 if self.buscador
+                  else self.alto * 0.22)
+        for linea in self.lineas:
+            if _norm(linea.get("texto")) != _norm(nombre):
+                continue
+            cx, cy = _centro(linea)
+            if cy <= y_tope and cx > self.panel_izq - 60:
+                return linea
+        return None
+
+    def resultado_chat(self, nombre):
+        """Resultado exacto en la lista/búsqueda (panel izquierdo,
+        debajo del buscador)."""
+        y_desde = (self.buscador["y"] + self.buscador["h"]
+                   if self.buscador else 0)
+        for linea in self.lineas:
+            if _norm(linea.get("texto")) != _norm(nombre):
+                continue
+            cx, cy = _centro(linea)
+            if cy > y_desde and cx < self.panel_izq + 40:
+                return linea
+        return None
+
+    def contiene(self, fragmento, solo_derecha=True):
+        frag = _norm(fragmento)
+        if not frag:
+            return False
+        for linea in self.lineas:
+            if frag in _norm(linea.get("texto")):
+                if solo_derecha and \
+                        _centro(linea)[0] < self.panel_izq - 60:
+                    continue
+                return True
+        return False
+
+    def caption(self):
+        return _buscar_linea(
+            self.lineas,
+            ["anade un comentario", "add a caption",
+             "agrega un comentario", "escribe un comentario"],
+            y_min=self.alto * 0.55)
+
+
+def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
+    """Deja abierto el chat exacto o devuelve (resultado, detalle)
+    de fallo. (None, vista) si quedó abierto y confirmado."""
+    vista = pantalla.vista(hwnd)
+    if vista.es_qr:
+        return ("qr", "tu WhatsApp Web abierto pide escanear el "
+                      "QR; la sesión no está iniciada ahí"), vista
+    if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+        registro("ventana_chat_ya_abierto", nombre_chat)
+        return None, vista
+    if not vista.buscador:
+        # Panel único (ventana angosta) con otro chat abierto:
+        # flecha de regreso arriba a la izquierda y reintentar.
+        pantalla.clic(hwnd, 34, 118)
+        pantalla.dormir(0.9)
+        vista = pantalla.vista(hwnd)
+        if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+            return None, vista
+    if not vista.buscador:
+        return ("fallo", "vi tu WhatsApp abierto pero no el "
+                         "buscador de chats; no mandé nada"), vista
+    cx, cy = _centro(vista.buscador)
+    pantalla.clic(hwnd, cx, cy)
+    pantalla.dormir(0.4)
+    pantalla.tecla(hwnd, "ctrl+a")
+    pantalla.escribir(hwnd, nombre_chat)
+    pantalla.dormir(1.4)
+    vista = pantalla.vista(hwnd)
+    resultado = vista.resultado_chat(nombre_chat)
+    if resultado is None:
+        pantalla.tecla(hwnd, "esc")
+        return ("chat_no_encontrado", nombre_chat), vista
+    cx, cy = _centro(resultado)
+    pantalla.clic(hwnd, cx, cy)
+    pantalla.dormir(1.1)
+    for _ in range(3):
+        vista = pantalla.vista(hwnd)
+        if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+            registro("ventana_chat_abierto", nombre_chat)
+            return None, vista
+        pantalla.dormir(0.8)
+    return ("fallo", "abrí un chat pero no pude confirmar que "
+                     "fuera «%s»; no mandé nada a otro chat"
+                     % nombre_chat), vista
+
+
+def _vista_previa(pantalla, hwnd, ruta, espera_s=6.0):
+    """Espera la vista previa del adjunto. Devuelve la vista si
+    apareció (caption o nombre del archivo), None si no."""
+    nombre = os.path.splitext(os.path.basename(ruta))[0]
+    limite = time.time() + espera_s
+    while True:
+        vista = pantalla.vista(hwnd)
+        if vista.caption() or vista.contiene(nombre,
+                                             solo_derecha=False):
+            return vista
+        if time.time() >= limite:
+            return None
+        pantalla.dormir(0.8)
+
+
+def _adjuntar_por_boton(pantalla, hwnd, ruta, es_imagen, registro):
+    """Respaldo si pegar no abre la vista previa: botón «+» junto
+    a la caja de mensaje, menú Documento/Fotos y diálogo de
+    archivo escribiendo la ruta completa."""
+    vista = pantalla.vista(hwnd)
+    if not vista.caja_mensaje:
+        return None
+    caja = vista.caja_mensaje
+    unidad = max(0.7, min(1.6, caja["h"] / 20.0))
+    _, cy = _centro(caja)
+    opciones = (["fotos y videos", "photos videos", "fotos",
+                 "photos"] if es_imagen else
+                ["documento", "document"])
+    for desplazamiento in (46, 66, 30):
+        pantalla.clic(hwnd, caja["x"] - desplazamiento * unidad, cy)
+        pantalla.dormir(0.9)
+        vista = pantalla.vista(hwnd)
+        opcion = _buscar_linea(vista.lineas, opciones)
+        if opcion is None:
+            pantalla.tecla(hwnd, "esc")
+            pantalla.dormir(0.4)
+            continue
+        registro("ventana_menu_adjuntar", opcion["texto"])
+        cx, cy2 = _centro(opcion)
+        pantalla.clic(hwnd, cx, cy2)
+        pantalla.dormir(1.2)
+        # Diálogo de archivo de Windows (ventana aparte, centrada):
+        # se lee la pantalla completa y se escribe la ruta.
+        lineas = pantalla.ocr_todo()
+        etiqueta = _buscar_linea(
+            lineas, ["nombre de archivo", "file name"])
+        if etiqueta is not None:
+            ex, ey = _centro(etiqueta)
+            pantalla.clic_abs(ex + 220, ey)
+            pantalla.dormir(0.3)
+        pantalla.tecla(hwnd, "ctrl+a")
+        pantalla.escribir(hwnd, os.path.abspath(ruta))
+        pantalla.dormir(0.4)
+        pantalla.tecla(hwnd, "enter")
+        pantalla.dormir(1.2)
+        previa = _vista_previa(pantalla, hwnd, ruta, espera_s=6.0)
+        if previa is not None:
+            return previa
+        pantalla.tecla(hwnd, "esc")
+        return None
+    return None
+
+
+def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
+                    registro):
+    """Adjunta (pegar, o botón adjuntar), pone el texto, envía y
+    verifica que apareció en el chat. (ok, detalle)."""
+    vista = pantalla.vista(hwnd)
+    if vista.caja_mensaje:
+        cx, cy = _centro(vista.caja_mensaje)
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.4)
+    previa = None
+    if pantalla.pegar_archivo(hwnd, ruta):
+        previa = _vista_previa(pantalla, hwnd, ruta, espera_s=6.0)
+        if previa is not None:
+            registro("ventana_pegar_archivo", os.path.basename(ruta))
+    if previa is None:
+        pantalla.tecla(hwnd, "esc")
+        pantalla.dormir(0.4)
+        previa = _adjuntar_por_boton(pantalla, hwnd, ruta,
+                                     es_imagen, registro)
+        if previa is None:
+            return False, ("no pude adjuntar %s en tu WhatsApp "
+                           "abierto" % os.path.basename(ruta))
+    caption = previa.caption()
+    if caption is not None:
+        cx, cy = _centro(caption)
+        pantalla.clic(hwnd, cx, cy)
+        pantalla.dormir(0.3)
+    if mensaje:
+        pantalla.escribir(hwnd, mensaje)
+        pantalla.dormir(0.3)
+    pantalla.tecla(hwnd, "enter")
+    # Verificar: el mensaje o el nombre del archivo, en el chat.
+    fragmentos = [mensaje, os.path.splitext(
+        os.path.basename(ruta))[0]]
+    limite = time.time() + 30
+    while time.time() < limite:
+        pantalla.dormir(1.6)
+        vista = pantalla.vista(hwnd)
+        for frag in fragmentos:
+            if frag and vista.contiene(frag):
+                return True, frag
+    return False, ("adjunté %s pero no confirmé que saliera en "
+                   "el chat" % os.path.basename(ruta))
+
+
+def enviar_en_ventana_abierta(pantalla, nombre_chat, ruta_zip,
+                              mensaje, ruta_imagen=None,
+                              mensaje_imagen=None, registro=None,
+                              captura_ruta=None):
+    """Usa la ventana de Chrome ya abierta con WhatsApp Web.
+    Devuelve (resultado, detalle) como el resto del envío:
+    ok / qr / chat_no_encontrado / fallo."""
+    def _reg(via, detalle=""):
+        if registro:
+            try:
+                registro(via, detalle)
+            except Exception:
+                pass
+    ventanas = pantalla.ventanas()
+    if not ventanas:
+        return "fallo", ("no vi ninguna ventana de Chrome abierta "
+                         "para usarla")
+    # Primero la que ya dice WhatsApp en el título.
+    ventanas.sort(key=lambda v: 0 if "whatsapp" in
+                  _norm(v.get("titulo")) else 1)
+    hwnd_wa = None
+    for ventana in ventanas[:3]:
+        hwnd = ventana["hwnd"]
+        if not pantalla.traer(hwnd):
+            continue
+        vista = pantalla.vista(hwnd)
+        if vista.es_whatsapp:
+            hwnd_wa = hwnd
+            break
+        # Otra pestaña al frente: recorrer pestañas con Ctrl+Tab
+        # (sin abrir ninguna) hasta dar con WhatsApp Web.
+        titulo_inicial = pantalla.titulo(hwnd)
+        for _ in range(12):
+            pantalla.tecla(hwnd, "ctrl+tab")
+            pantalla.dormir(0.8)
+            vista = pantalla.vista(hwnd)
+            if vista.es_whatsapp:
+                hwnd_wa = hwnd
+                break
+            if pantalla.titulo(hwnd) == titulo_inicial:
+                break  # dio la vuelta completa: no está
+        if hwnd_wa:
+            break
+    if not hwnd_wa:
+        return "fallo", ("tu Chrome está abierto pero no encontré "
+                         "la pestaña de WhatsApp Web en esa "
+                         "ventana; no abrí otra ni mandé nada")
+    _reg("ventana_chrome_abierta", pantalla.titulo(hwnd_wa))
+    fallo, _vista = _abrir_chat_exacto(pantalla, hwnd_wa,
+                                       nombre_chat, _reg)
+    if fallo is not None:
+        if captura_ruta:
+            try:
+                pantalla.captura_fallo(hwnd_wa, captura_ruta)
+            except Exception:
+                pass
+        return fallo
+    ok, detalle = _enviar_archivo(pantalla, hwnd_wa, ruta_zip,
+                                  mensaje, False, _reg)
+    if not ok:
+        if captura_ruta:
+            try:
+                pantalla.captura_fallo(hwnd_wa, captura_ruta)
+            except Exception:
+                pass
+        return "fallo", detalle
+    if ruta_imagen and os.path.exists(ruta_imagen):
+        try:
+            ok_img, det_img = _enviar_archivo(
+                pantalla, hwnd_wa, ruta_imagen,
+                mensaje_imagen or "captura de pantalla de mi PC",
+                True, _reg)
+        except Exception as e:
+            ok_img, det_img = False, str(e)
+        if ok_img:
+            detalle += " + captura de pantalla"
+        else:
+            detalle += " (la captura no salió: %s)" % det_img
+    return "ok", "en tu WhatsApp ya abierto: " + detalle
+
+
+# ----------------------------------------------------------------
+# Pantalla real en Windows: Win32 (ctypes) + mss + OCR de Windows
+# ----------------------------------------------------------------
+
+_SCRIPT_OCR = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+  $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+  $null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+  $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
+  $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+  function Await($t, $type) { $m = $asTaskGeneric.MakeGenericMethod($type); $n = $m.Invoke($null, @($t)); $n.GetAwaiter().GetResult() }
+  $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:IDLEON_OCR_RUTA)) ([Windows.Storage.StorageFile])
+  $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  if ($bitmap.BitmapPixelFormat -ne [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8) {
+    $bitmap = [Windows.Graphics.Imaging.SoftwareBitmap]::Convert($bitmap, [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8)
+  }
+  $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('es-MX'))
+  if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US')) }
+  if ($null -eq $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+  if ($null -eq $engine) { Write-Output '__OCR_NO_DISPONIBLE__'; exit 2 }
+  $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+  $lineas = @()
+  foreach ($linea in $result.Lines) {
+    $x = 1e9; $y = 1e9; $x2 = 0; $y2 = 0
+    foreach ($palabra in $linea.Words) {
+      $r = $palabra.BoundingRect
+      if ($r.X -lt $x) { $x = $r.X }
+      if ($r.Y -lt $y) { $y = $r.Y }
+      if ($r.X + $r.Width -gt $x2) { $x2 = $r.X + $r.Width }
+      if ($r.Y + $r.Height -gt $y2) { $y2 = $r.Y + $r.Height }
+    }
+    $lineas += [pscustomobject]@{ texto = $linea.Text; x = $x; y = $y; w = ($x2 - $x); h = ($y2 - $y) }
+  }
+  Write-Output (ConvertTo-Json -InputObject @($lineas) -Compress)
+} catch {
+  Write-Output '__OCR_NO_DISPONIBLE__'; exit 3
+}
+"""
+
+
+class PantallaWindows:
+    """Ventana de Chrome ya abierta, automatizada por pantalla."""
+
+    def __init__(self):
+        import ctypes
+        self.ctypes = ctypes
+        self.user32 = ctypes.windll.user32
+        self.kernel32 = ctypes.windll.kernel32
+        self._rects = {}
+        self._portapapeles_texto = None
+        self._portapapeles_guardado = False
+
+    # -- ventanas -------------------------------------------------
+    def _proceso_es_chrome(self, hwnd):
+        from ctypes import wintypes
+        pid = wintypes.DWORD(0)
+        self.user32.GetWindowThreadProcessId(
+            hwnd, self.ctypes.byref(pid))
+        if not pid.value or pid.value == os.getpid():
+            return False
+        handle = self.kernel32.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            return False
+        try:
+            buf = self.ctypes.create_unicode_buffer(1024)
+            tam = wintypes.DWORD(1024)
+            if not self.kernel32.QueryFullProcessImageNameW(
+                    handle, 0, buf, self.ctypes.byref(tam)):
+                return False
+            return os.path.basename(buf.value).lower() == "chrome.exe"
+        finally:
+            self.kernel32.CloseHandle(handle)
+
+    def ventanas(self):
+        from ctypes import wintypes
+        encontradas = []
+
+        def _cb(hwnd, _extra):
+            try:
+                if not self.user32.IsWindowVisible(hwnd):
+                    return True
+                clase = self.ctypes.create_unicode_buffer(128)
+                self.user32.GetClassNameW(hwnd, clase, 128)
+                if not clase.value.startswith("Chrome_WidgetWin"):
+                    return True
+                titulo = self.titulo(hwnd)
+                if not titulo:
+                    return True
+                rect = wintypes.RECT()
+                self.user32.GetWindowRect(
+                    hwnd, self.ctypes.byref(rect))
+                ancho = rect.right - rect.left
+                alto = rect.bottom - rect.top
+                if ancho < 400 or alto < 300:
+                    return True
+                if not self._proceso_es_chrome(hwnd):
+                    return True
+                encontradas.append({
+                    "hwnd": hwnd, "titulo": titulo,
+                    "rect": (rect.left, rect.top, ancho, alto)})
+            except Exception:
+                pass
+            return True
+
+        tipo_cb = self.ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        self.user32.EnumWindows(tipo_cb(_cb), 0)
+        return encontradas
+
+    def titulo(self, hwnd):
+        buf = self.ctypes.create_unicode_buffer(512)
+        self.user32.GetWindowTextW(hwnd, buf, 512)
+        return buf.value or ""
+
+    def _rect(self, hwnd):
+        from ctypes import wintypes
+        rect = wintypes.RECT()
+        self.user32.GetWindowRect(hwnd, self.ctypes.byref(rect))
+        return (rect.left, rect.top,
+                rect.right - rect.left, rect.bottom - rect.top)
+
+    def traer(self, hwnd):
+        """Trae ESA ventana al frente y verifica el foco (misma
+        técnica que traer IdleOn al frente)."""
+        for intento in range(1, 4):
+            if self.user32.GetForegroundWindow() == hwnd:
+                return True
+            if self.user32.IsIconic(hwnd):
+                self.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            else:
+                self.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            self.user32.BringWindowToTop(hwnd)
+            if intento == 2:
+                fg = self.user32.GetForegroundWindow()
+                hilo_fg = self.user32.GetWindowThreadProcessId(
+                    fg, None) if fg else 0
+                hilo_mio = self.kernel32.GetCurrentThreadId()
+                if hilo_fg and hilo_fg != hilo_mio:
+                    self.user32.AttachThreadInput(
+                        hilo_mio, hilo_fg, True)
+                    self.user32.SetForegroundWindow(hwnd)
+                    self.user32.AttachThreadInput(
+                        hilo_mio, hilo_fg, False)
+            elif intento == 3:
+                self.user32.keybd_event(0x12, 0, 0, 0)  # Alt
+                self.user32.SetForegroundWindow(hwnd)
+                self.user32.keybd_event(0x12, 0, 2, 0)
+            else:
+                self.user32.SetForegroundWindow(hwnd)
+            time.sleep(0.25)
+        return self.user32.GetForegroundWindow() == hwnd
+
+    # -- captura + OCR --------------------------------------------
+    def _capturar(self, rect):
+        import mss
+        import numpy as np
+        from PIL import Image
+        x, y, ancho, alto = [int(v) for v in rect]
+        with getattr(mss, "MSS", mss.mss)() as sct:
+            mon = sct.monitors[1]
+            x = max(mon["left"], x)
+            y = max(mon["top"], y)
+            ancho = min(ancho, mon["left"] + mon["width"] - x)
+            alto = min(alto, mon["top"] + mon["height"] - y)
+            img = np.array(sct.grab(
+                {"left": x, "top": y, "width": ancho,
+                 "height": alto}))[:, :, :3][:, :, ::-1]
+        return Image.fromarray(np.ascontiguousarray(img)), (x, y)
+
+    def _ocr_imagen(self, img):
+        """Líneas OCR con posición, en coordenadas de la imagen."""
+        import json as _json
+        import tempfile
+        escala = 2
+        grande = img.resize((img.width * escala,
+                             img.height * escala))
+        ruta = os.path.join(tempfile.gettempdir(),
+                            "idleon-whatsapp-ocr.png")
+        grande.save(ruta)
+        entorno = dict(os.environ)
+        entorno["IDLEON_OCR_RUTA"] = ruta
+        kw = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-Command", _SCRIPT_OCR],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=20, env=entorno, **kw)
+        salida = (proc.stdout or "").strip()
+        if not salida or salida.startswith("__OCR_NO_DISPONIBLE__"):
+            raise RuntimeError("OCR de Windows no disponible")
+        datos = _json.loads(salida)
+        if isinstance(datos, dict):
+            datos = [datos]
+        lineas = []
+        for d in datos or []:
+            lineas.append({
+                "texto": d.get("texto") or "",
+                "x": float(d.get("x") or 0) / escala,
+                "y": float(d.get("y") or 0) / escala,
+                "w": float(d.get("w") or 0) / escala,
+                "h": float(d.get("h") or 0) / escala})
+        return lineas
+
+    def vista(self, hwnd):
+        rect = self._rect(hwnd)
+        self._rects[hwnd] = rect
+        img, _origen = self._capturar(rect)
+        lineas = self._ocr_imagen(img)
+        return _Vista(lineas, rect[2], rect[3])
+
+    def ocr_todo(self):
+        import mss
+        with getattr(mss, "MSS", mss.mss)() as sct:
+            mon = sct.monitors[1]
+        rect = (mon["left"], mon["top"], mon["width"],
+                mon["height"])
+        img, (ox, oy) = self._capturar(rect)
+        lineas = self._ocr_imagen(img)
+        for linea in lineas:
+            linea["x"] += ox
+            linea["y"] += oy
+        return lineas
+
+    def captura_fallo(self, hwnd, ruta):
+        """Captura de la ventana al fallar, lista de chats
+        difuminada (sin datos de otros chats)."""
+        from PIL import ImageFilter
+        rect = self._rect(hwnd)
+        img, _ = self._capturar(rect)
+        w, h = img.size
+        zona = img.crop((0, 0, int(w * 0.38), h)).filter(
+            ImageFilter.GaussianBlur(18))
+        img.paste(zona, (0, 0))
+        img.save(ruta, quality=82)
+
+    # -- mouse y teclado ------------------------------------------
+    def clic_abs(self, x, y):
+        self.user32.SetCursorPos(int(x), int(y))
+        time.sleep(0.12)
+        self.user32.mouse_event(0x0002, 0, 0, 0, 0)  # izquierdo baja
+        time.sleep(0.06)
+        self.user32.mouse_event(0x0004, 0, 0, 0, 0)  # sube
+        time.sleep(0.15)
+
+    def clic(self, hwnd, x, y):
+        rect = self._rects.get(hwnd) or self._rect(hwnd)
+        self.clic_abs(rect[0] + x, rect[1] + y)
+
+    def _tecla_vk(self, vk, subir=False):
+        self.user32.keybd_event(vk, 0, 2 if subir else 0, 0)
+
+    def tecla(self, hwnd, combo):
+        vks = {"ctrl": 0x11, "tab": 0x09, "esc": 0x1B,
+               "enter": 0x0D, "a": 0x41, "v": 0x56}
+        partes = combo.lower().split("+")
+        for parte in partes:
+            self._tecla_vk(vks[parte])
+            time.sleep(0.05)
+        for parte in reversed(partes):
+            self._tecla_vk(vks[parte], subir=True)
+            time.sleep(0.05)
+
+    def escribir(self, hwnd, texto):
+        """Texto Unicode por SendInput (acentos incluidos)."""
+        ctypes = self.ctypes
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", ctypes.c_ushort),
+                        ("wScan", ctypes.c_ushort),
+                        ("dwFlags", ctypes.c_ulong),
+                        ("time", ctypes.c_ulong),
+                        ("dwExtraInfo", ctypes.POINTER(
+                            ctypes.c_ulong))]
+
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT),
+                        ("relleno", ctypes.c_byte * 32)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_ulong), ("u", _U)]
+
+        for caracter in str(texto):
+            for subir in (False, True):
+                entrada = INPUT()
+                entrada.type = 1  # INPUT_KEYBOARD
+                entrada.u.ki.wVk = 0
+                entrada.u.ki.wScan = ord(caracter)
+                entrada.u.ki.dwFlags = 0x0004 | (0x0002 if subir
+                                                 else 0)
+                self.user32.SendInput(
+                    1, ctypes.byref(entrada),
+                    ctypes.sizeof(INPUT))
+            time.sleep(0.012)
+
+    def dormir(self, segundos):
+        time.sleep(segundos)
+
+    # -- portapapeles: pegar el archivo ---------------------------
+    def _guardar_portapapeles(self):
+        if self._portapapeles_guardado:
+            return
+        self._portapapeles_guardado = True
+        self._portapapeles_texto = None
+        try:
+            if self.user32.IsClipboardFormatAvailable(13) and \
+                    self.user32.OpenClipboard(None):
+                try:
+                    handle = self.user32.GetClipboardData(13)
+                    if handle:
+                        ptr = self.kernel32.GlobalLock(handle)
+                        if ptr:
+                            self._portapapeles_texto = \
+                                self.ctypes.wstring_at(ptr)
+                            self.kernel32.GlobalUnlock(handle)
+                finally:
+                    self.user32.CloseClipboard()
+        except Exception:
+            pass
+
+    def restaurar_portapapeles(self):
+        """Deja el portapapeles como estaba (texto de Jose)."""
+        if not self._portapapeles_guardado:
+            return
+        try:
+            if not self.user32.OpenClipboard(None):
+                return
+            try:
+                self.user32.EmptyClipboard()
+                if self._portapapeles_texto:
+                    datos = (self._portapapeles_texto
+                             .encode("utf-16-le") + b"\x00\x00")
+                    handle = self.kernel32.GlobalAlloc(
+                        0x0042, len(datos))
+                    ptr = self.kernel32.GlobalLock(handle)
+                    self.ctypes.memmove(ptr, datos, len(datos))
+                    self.kernel32.GlobalUnlock(handle)
+                    self.user32.SetClipboardData(13, handle)
+            finally:
+                self.user32.CloseClipboard()
+        except Exception:
+            pass
+        self._portapapeles_guardado = False
+
+    def pegar_archivo(self, hwnd, ruta):
+        """Archivo al portapapeles (CF_HDROP, como copiar en el
+        Explorador) y Ctrl+V en el chat: WhatsApp Web abre la
+        vista previa del adjunto."""
+        self._guardar_portapapeles()
+        try:
+            ruta_abs = os.path.abspath(ruta)
+            # DROPFILES: pFiles=20, pt, fNC, fWide=1 + ruta UTF-16
+            cabecera = (20).to_bytes(4, "little") + b"\x00" * 8 \
+                + (0).to_bytes(4, "little") \
+                + (1).to_bytes(4, "little")
+            datos = cabecera + ruta_abs.encode("utf-16-le") \
+                + b"\x00\x00\x00\x00"
+            if not self.user32.OpenClipboard(None):
+                return False
+            try:
+                self.user32.EmptyClipboard()
+                handle = self.kernel32.GlobalAlloc(0x0042,
+                                                   len(datos))
+                if not handle:
+                    return False
+                ptr = self.kernel32.GlobalLock(handle)
+                self.ctypes.memmove(ptr, datos, len(datos))
+                self.kernel32.GlobalUnlock(handle)
+                if not self.user32.SetClipboardData(15, handle):
+                    return False
+            finally:
+                self.user32.CloseClipboard()
+            self.tecla(hwnd, "ctrl+v")
+            return True
+        except Exception:
+            return False

@@ -1,16 +1,17 @@
 """Envío del diagnóstico por WhatsApp Web desde la PC de Jose.
 
 Jose 2026-12-17: «usaras el whatsapp web de mi pc por medio del
-programa», «mi whatsapp web ya tiene la sesion iniciada» y «si la
+programa», «mi whatsapp web ya tiene la sesion iniciada», «si la
 ventana de WhatsApp web ya está abierta que no abra una nueva y
-que la abra en Chrome, que no use explorer». Solo Chrome, nunca
-Edge/Explorer, en este orden:
+que la abra en Chrome, que no use explorer» y «no puede usar la
+que ya esta abierta?». Solo Chrome, nunca Edge/Explorer:
   1. Si ya hay una pestaña de WhatsApp Web abierta en Chrome
      (CDP 9222/9223/9333), reutilizar ESA misma pestaña y
      traerla al frente; no abrir ventana ni pestaña nueva.
-  2. Si Chrome está abierto pero sin depuración, no se puede
-     entrar a esa ventana desde fuera y abrir otra pisaría su
-     sesión: se avisa en simple y se reintenta, sin abrir nada.
+  2. Si Chrome está abierto sin depuración, usar ESA ventana ya
+     abierta por pantalla (whatsapp_ventana: traerla al frente,
+     OCR de Windows, chat exacto, pegar el archivo o botón
+     adjuntar, enviar y verificar). No se pide cerrarla.
   3. Si Chrome está cerrado, abrirlo con su perfil REAL
      (User Data), donde ya tiene la sesión iniciada.
   4. Solo si no hay perfil real: perfil propio junto al
@@ -352,65 +353,100 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
             pass
 
 
+def _intentar_ventana_abierta(nombre_chat, ruta_zip, mensaje,
+                              captura_ruta=None, ruta_imagen=None,
+                              mensaje_imagen=None, registro=None):
+    """Chrome abierto sin CDP: usar la ventana ya abierta por
+    pantalla (whatsapp_ventana), sin pedir cerrarla."""
+    try:
+        import whatsapp_ventana as _ventana
+    except Exception as e:
+        return "fallo", ("no pude cargar la parte que usa tu "
+                         "ventana de Chrome ya abierta: %s" % e)
+    pantalla = None
+    try:
+        pantalla = _ventana.PantallaWindows()
+        return _ventana.enviar_en_ventana_abierta(
+            pantalla, nombre_chat, ruta_zip, mensaje,
+            ruta_imagen=ruta_imagen, mensaje_imagen=mensaje_imagen,
+            registro=registro, captura_ruta=captura_ruta)
+    except Exception as e:
+        return "fallo", ("usando tu ventana de Chrome ya abierta "
+                         "falló: %s" % e)
+    finally:
+        if pantalla is not None:
+            try:
+                pantalla.restaurar_portapapeles()
+            except Exception:
+                pass
+
+
 def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                                 ruta_zip, mensaje,
                                 espera_sesion_s=180, registro=None, captura_ruta=None,
                                 ruta_imagen=None, mensaje_imagen=None):
     """Manda el zip por el WhatsApp Web de Jose, usando primero
     su sesión ya iniciada. Devuelve (resultado, detalle)."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception:
-        return "fallo", ("falta Playwright: cierra y abre "
-                         "iniciar.bat, se instala solo")
     def _reg(via, detalle=""):
         if registro:
             try:
                 registro(via, detalle)
             except Exception:
                 pass
-    with sync_playwright() as pw:
-        # 1) WhatsApp ya abierto en Chrome: esa misma pestaña
-        intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta,
-                                ruta_imagen, mensaje_imagen)
-        if intento is not None:
-            _reg("chrome_ya_abierto", intento[1])
-            if intento[0] == "ok":
-                return intento
-            if intento[0] == "chat_no_encontrado":
-                return intento
-        # 2) Chrome abierto sin depuración: no abrir otra ventana
-        #    encima de su sesión (Jose). Se avisa y reintenta.
-        if chrome_corriendo():
-            _reg("chrome_abierto_sin_acceso")
-            return "chrome_abierto", (
-                "tu Chrome ya está abierto y no puedo entrar a "
-                "esa ventana; ciérralo una vez y yo lo abro en "
-                "Chrome con tu sesión ya iniciada")
-        # 3) perfil real de Chrome (sesión ya iniciada)
-        for channel, perfil in perfiles_reales():
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        sync_playwright = None
+    if sync_playwright is not None:
+        with sync_playwright() as pw:
+            # 1) WhatsApp ya abierto en Chrome con CDP: esa pestaña
+            intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta,
+                                    ruta_imagen, mensaje_imagen)
+            if intento is not None:
+                _reg("chrome_ya_abierto", intento[1])
+                if intento[0] in ("ok", "chat_no_encontrado"):
+                    return intento
+            # 2) Chrome abierto sin depuración: usar la ventana
+            #    ya abierta por pantalla, sin pedir cerrarla
+            if chrome_corriendo():
+                res, det = _intentar_ventana_abierta(
+                    nombre_chat, ruta_zip, mensaje, captura_ruta,
+                    ruta_imagen, mensaje_imagen, registro=_reg)
+                _reg("ventana_chrome_abierta", det)
+                return res, det
+            # 3) perfil real de Chrome (sesión ya iniciada)
+            for channel, perfil in perfiles_reales():
+                res, det = _intentar_perfil(
+                    pw, perfil, ("chrome",), nombre_chat, ruta_zip,
+                    mensaje, espera_sesion_s=25, captura_ruta=captura_ruta,
+                    ruta_imagen=ruta_imagen,
+                    mensaje_imagen=mensaje_imagen)
+                _reg("perfil_real_chrome", det)
+                if res == "ok":
+                    return res, "tu sesión de Chrome: " + det
+                if res == "chat_no_encontrado":
+                    return res, det  # sesión sí había; el nombre no
+            # 4) perfil propio en Chrome: QR una vez
+            perfil = os.path.join(carpeta_programa, PERFIL_NOMBRE)
+            os.makedirs(perfil, exist_ok=True)
             res, det = _intentar_perfil(
-                pw, perfil, ("chrome",), nombre_chat, ruta_zip,
-                mensaje, espera_sesion_s=25, captura_ruta=captura_ruta,
+                pw, perfil, ("chrome",), nombre_chat,
+                ruta_zip, mensaje, espera_sesion_s,
                 ruta_imagen=ruta_imagen,
                 mensaje_imagen=mensaje_imagen)
-            _reg("perfil_real_chrome", det)
-            if res == "ok":
-                return res, "tu sesión de Chrome: " + det
-            if res == "chat_no_encontrado":
-                return res, det  # sesión sí había; el nombre no
-        # 4) perfil propio en Chrome: QR una vez
-        perfil = os.path.join(carpeta_programa, PERFIL_NOMBRE)
-        os.makedirs(perfil, exist_ok=True)
-        res, det = _intentar_perfil(
-            pw, perfil, ("chrome",), nombre_chat,
-            ruta_zip, mensaje, espera_sesion_s,
-            ruta_imagen=ruta_imagen,
-            mensaje_imagen=mensaje_imagen)
-        _reg("perfil_propio_chrome", det)
-        if res == "qr":
-            det = ("no pude usar tu sesión ya iniciada (tu "
-                   "navegador estaba abierto y bloquea su perfil): "
-                   "escanea el QR de esta ventana una vez y queda "
-                   "guardada")
+            _reg("perfil_propio_chrome", det)
+            if res == "qr":
+                det = ("no pude usar tu sesión ya iniciada (tu "
+                       "navegador estaba abierto y bloquea su perfil): "
+                       "escanea el QR de esta ventana una vez y queda "
+                       "guardada")
+            return res, det
+    # Sin Playwright: la ventana ya abierta no lo necesita.
+    if chrome_corriendo():
+        res, det = _intentar_ventana_abierta(
+            nombre_chat, ruta_zip, mensaje, captura_ruta,
+            ruta_imagen, mensaje_imagen, registro=_reg)
+        _reg("ventana_chrome_abierta", det)
         return res, det
+    return "fallo", ("falta Playwright: cierra y abre "
+                     "iniciar.bat, se instala solo")

@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-11"
+PROGRAMA_VERSION = "2026.12.17-12"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -3948,6 +3948,7 @@ class App:
             self._dev_reflejar()
             return
         self._dev_enviando = True
+        self._dev_enviando_desde = time.time()
         try:
             # Captura primero: queda dentro del diagnóstico y
             # sale como imagen junto al archivo. Si falla, el
@@ -4042,10 +4043,9 @@ class App:
                     self._dev_solo_minar()
             elif resultado == "chrome_abierto":
                 self._dev_estado = (
-                    "Tu Chrome ya está abierto con WhatsApp y "
-                    "no abro otra ventana encima. Ciérralo una "
-                    "vez y yo lo abro en Chrome con tu sesión "
-                    "ya iniciada. Sigo minando.")
+                    "Tu Chrome ya está abierto con WhatsApp: "
+                    "uso esa misma ventana, sin abrir otra. "
+                    "Reintento en un rato. Sigo minando.")
                 self._dev_proximo_intento = time.time() + (120 if parada else 300)
             elif resultado == "qr":
                 self._dev_estado = (
@@ -4628,6 +4628,10 @@ class App:
         """Espera con cuenta regresiva propia que pausa el conteo de sin
         avance. Devuelve (hasta, motivo) o (0, "")."""
         candidatos = []
+        if getattr(self, "_dev_enviando", False):
+            desde = getattr(self, "_dev_enviando_desde", ahora)
+            candidatos.append((desde + 180.0,
+                               "mandando el diagnóstico por WhatsApp"))
         if not any(self._hacer().values()):
             return (ahora + 3600.0, "ningún checkbox marcado")
         if self.estado == "cooldown" and self._debe_minar(ahora) \
@@ -8308,6 +8312,12 @@ try {
             if not self.running:
                 self._soltar_mouse()
                 time.sleep(0.05); continue
+            if getattr(self, "_dev_enviando", False):
+                # Mandando el diagnóstico por la ventana de
+                # WhatsApp ya abierta: la pantalla es de ese
+                # envío, no pelear por el mouse ni el foco.
+                self._soltar_mouse()
+                time.sleep(0.2); continue
             if not any(self._hacer().values()):
                 self._set_status("Marca al menos uno: Minar, Dardos "
                                  "o Canastas, y sigo solo.")
