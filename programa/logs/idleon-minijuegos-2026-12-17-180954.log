@@ -1,7 +1,0 @@
-2026-12-17 18:09:55.672 [RESULTADO_NO_OBSERVABLE] actividad=hoops sin_confirmar=1 error_x=-80 prediccion=-30 confirmado=False error_medido=False
-2026-12-17 18:09:55.672 [RESULTADO_SIN_CONFIRMAR_NO_APRENDE] actividad=darts resultado_crudo=fallo_arriba motivo=resultado_sin_confirmar nota=ambiguo/sin confirmar: no cuenta acierto/fallo ni mueve objetivo/modelo
-2026-12-17 18:09:55.672 [RESULTADO_NO_OBSERVABLE] actividad=darts sin_confirmar=1 error_y=-210 dist_px=560 resultado_crudo_sin_confirmar=fallo_arriba confirmado=False error_medido=False
-2026-12-17 18:09:55.672 [RESULTADO_SIN_CONFIRMAR_NO_APRENDE] actividad=hoops resultado_crudo=corto motivo=resultado_sin_confirmar nota=ambiguo/sin confirmar: no cuenta acierto/fallo ni mueve objetivo/modelo
-2026-12-17 18:09:55.672 [RESULTADO_NO_OBSERVABLE] actividad=hoops sin_confirmar=2 error_x=-18 prediccion=-30 resultado_crudo_sin_confirmar=corto confirmado=False error_medido=False
-2026-12-17 18:09:55.672 [RESULTADO_AUTO] actividad=hoops resultado=acierto intentos={'clics': 0, 'aciertos': 1, 'fallos': 0} confirmacion=score error_fuente=cruce_aro error_x=-96 prediccion=-70.00 escala_juego=1.00 velocidad_px_s=0 velocidad_disparo=0 confirmado=True error_medido=True
-2026-12-17 18:09:55.673 [MODELO_CANASTAS] tiros=1 prediccion_error_px=None error_real_px=-72.00 velocidad_px_s=0 escala_juego=1.00 beta=[-70.247, 0.058, 0.0, 0.0, 0.0] confianza={'nivel': 'baja', 'tiros': 1, 'error_tipico_px': 0.0, 'direcciones_vistas': [0]} nota=dy+velocidad+distancia normalizados por escala; solo resultados confirmados

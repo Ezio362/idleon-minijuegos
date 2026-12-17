@@ -1,6 +1,0 @@
-2026-12-17 12:03:27.065 [ERROR] contexto=parada motivo=item_no_encontrado_atasco detalle=no encontré el item ni el botón ITEMS nota=me detuve por esto; en modo desarrollo mando el diagnóstico solo con captura
-2026-12-17 12:03:27.065 [DESARROLLO_ENVIO_POR_PARADA] motivo=item_no_encontrado_atasco detalle=no encontré el item ni el botón ITEMS nota=parada no manual: mando el diagnóstico ya, sin esperar recopilación
-2026-12-17 12:03:27.366 [ERROR] contexto=parada motivo=loop detalle=loop sin avanzar nota=me detuve por esto; en modo desarrollo mando el diagnóstico solo con captura
-2026-12-17 12:03:27.666 [ERROR] contexto=parada motivo=ventana_idleon_no_al_frente detalle=la ventana de IdleOn no llegó al frente tras actualizar; sin el juego visible no sigo a ciegas nota=me detuve por esto; en modo desarrollo mando el diagnóstico solo con captura
-2026-12-17 12:03:27.667 [DESARROLLO_ENVIO_POR_PARADA] motivo=ventana_idleon_no_al_frente detalle=la ventana de IdleOn no llegó al frente tras actualizar; sin el juego visible no sigo a ciegas nota=parada no manual: mando el diagnóstico ya, sin esperar recopilación
-2026-12-17 12:03:28.306 [PARADA_EMERGENCIA] fuente=F9 modo=darts

@@ -1,7 +1,0 @@
-2026-12-17 12:29:33.671 [CAPTURA] tipo=loop-detectado modo=hoops archivo=20261217-122933-655-hoops-loop-detectado.jpg
-2026-12-17 12:29:33.684 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122933-677-hoops-antes-del-tiro.jpg
-2026-12-17 12:29:33.696 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122933-689-hoops-antes-del-tiro.jpg
-2026-12-17 12:29:33.709 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122933-701-hoops-antes-del-tiro.jpg
-2026-12-17 12:29:33.722 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122933-713-hoops-antes-del-tiro.jpg
-2026-12-17 12:29:33.722 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso nota=conteo de acertadas/falladas y vidas desde aqui
-2026-12-17 12:29:33.722 [APRENDIZAJE_AUTO] actividad=hoops resultado=corto clave=hoops_target_dy antes=0.00 despues=0.00 paso=0.00 fallos_seguidos=1 error_x=-30

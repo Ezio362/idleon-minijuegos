@@ -1,9 +1,0 @@
-2026-12-17 12:39:55.167 [CHECKBOXES_HACER] hacer={'minar': False, 'darts': False, 'hoops': False} corriendo=True nota=elección de Jose; se guarda y aplica sin reiniciar
-2026-12-17 12:39:55.168 [CHECKBOXES_HACER] hacer={'minar': True, 'darts': True, 'hoops': False} corriendo=True nota=elección de Jose; se guarda y aplica sin reiniciar
-2026-12-17 12:39:55.939 [CAPTURA] tipo=loop-detectado modo=hoops archivo=20261217-123955-931-hoops-loop-detectado.jpg
-2026-12-17 12:39:55.951 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-123955-944-hoops-antes-del-tiro.jpg
-2026-12-17 12:39:55.963 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-123955-955-hoops-antes-del-tiro.jpg
-2026-12-17 12:39:55.975 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-123955-967-hoops-antes-del-tiro.jpg
-2026-12-17 12:39:55.986 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-123955-979-hoops-antes-del-tiro.jpg
-2026-12-17 12:39:55.986 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso nota=conteo de acertadas/falladas y vidas desde aqui
-2026-12-17 12:39:55.986 [APRENDIZAJE_AUTO] actividad=hoops resultado=corto clave=hoops_target_dy antes=0.00 despues=0.00 paso=0.00 fallos_seguidos=1 error_x=-30

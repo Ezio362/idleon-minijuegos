@@ -1,3 +1,0 @@
-2026-12-17 12:55:57.789 [BANNER_TIEMPO_DE_MAS_RECHAZADO] actividad=hoops segundos_leidos=828 restante_previo_s=241 otra=darts nota=el banner leído es de la otra actividad o saltó hacia arriba: conservo el tiempo real que ya tenía, sin agregar de más
-2026-12-17 12:55:57.789 [BANNER_DE_LA_OTRA_IGNORADO] actividad=hoops segundos=828 otra=darts nota=vence igual que la otra: es su banner, no le pongo ese tiempo a esta
-2026-12-17 12:55:57.789 [COOLDOWN] actividad=hoops segundos=200 razon=banner leído confirmado=True tiempo_confirmado=True previo_restante_s=241 hasta=12:59:17 nota=segundos del banner mandan

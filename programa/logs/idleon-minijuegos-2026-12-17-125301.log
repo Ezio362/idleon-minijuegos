@@ -1,8 +1,0 @@
-2026-12-17 12:53:01.359 [DIAGNOSTICO] archivo=/tmp/diag-unico-08i3ws8u/diagnostico-natalia.zip bytes=1702 motivo=loop automatico=True actualizado=2026-12-17 12:53:01
-2026-12-17 12:53:01.365 [DIAGNOSTICO] archivo=/tmp/diag-unico-08i3ws8u/diagnostico-natalia.zip bytes=2004 motivo=manual automatico=False actualizado=2026-12-17 12:53:01
-2026-12-17 12:53:02.169 [AVISO_BOTON] pos=[150, 360] razon=dialogo_si_no_verde actividad=hoops clic=1 dialogo={'x': 150.30307121160985, 'y': 360.12521093486333, 'verde': [58, 347, 177, 23], 'rojo': [296, 347, 99, 24], 'px_verde': 1371, 'px_rojo': 1433}
-2026-12-17 12:53:02.170 [AVANCE] avance=aviso de jugar encontrado nivel=6 estado=aviso actividad=hoops
-2026-12-17 12:53:02.170 [AVISO_BOTON] pos=[150, 360] razon=dialogo_si_no_verde actividad=hoops clic=2 dialogo={'x': 150.30307121160985, 'y': 360.12521093486333, 'verde': [58, 347, 177, 23], 'rojo': [296, 347, 99, 24], 'px_verde': 1371, 'px_rojo': 1433}
-2026-12-17 12:53:02.170 [AVISO_BOTON] pos=[150, 360] razon=dialogo_si_no_verde actividad=hoops clic=3 dialogo={'x': 150.30307121160985, 'y': 360.12521093486333, 'verde': [58, 347, 177, 23], 'rojo': [296, 347, 99, 24], 'px_verde': 1371, 'px_rojo': 1433}
-2026-12-17 12:53:02.170 [AVISO_NO_ENTRO] actividad=hoops clics=3 pos=[150, 360] dialogo={'x': 150.30307121160985, 'y': 360.12521093486333, 'verde': [58, 347, 177, 23], 'rojo': [296, 347, 99, 24], 'px_verde': 1371, 'px_rojo': 1433} nota=clic en la opción verde y el diálogo sigue: diagnóstico para Natalia
-2026-12-17 12:53:02.170 [ESTADO_MAQUINA] de=aviso a=buscando_item razon=diálogo no entró, reintento actividad=hoops

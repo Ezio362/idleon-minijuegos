@@ -1,7 +1,0 @@
-2026-12-17 12:53:20.437 [MINERIA_INICIO] hacer={'minar': True, 'darts': True, 'hoops': True} minara_s=900 hasta_que_venza=darts tiempo_confirmado=True intervalo_ctrl_s=0.50 nota=actividades marcadas en cooldown: mino con Ctrl derecho y recojo minerales hasta que venza la primera
-2026-12-17 12:53:20.437 [MINERIA_CALIBRACION] fase=inicio_v3 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] nota=barrido 0.25-0.70 midiendo EXP de los avisos abajo a la izquierda por bloque (la metrica por movimiento dio cero en diag-2381)
-2026-12-17 12:53:20.437 [MINERIA_CALIBRACION] fase=intervalo intervalo_s=0.50 duracion_s=6.00 nota=Ctrl cada 0.50 s, respuesta por pulsación
-2026-12-17 12:53:20.647 [PLANTILLA_DEBIL] nombre=balon confianza=0.36 umbral=0.72
-2026-12-17 12:53:20.863 [PLANTILLA_DEBIL] nombre=dardos confianza=0.44 umbral=0.72
-2026-12-17 12:53:20.867 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
-2026-12-17 12:53:20.896 [MINERIA_MINERAL] tipo=oro pos=[115, 272] drop=[115, 272] visibles=3 intento=1 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca

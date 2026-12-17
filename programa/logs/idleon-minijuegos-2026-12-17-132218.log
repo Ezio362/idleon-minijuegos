@@ -1,2 +1,0 @@
-2026-12-17 13:22:18.370 [DARTS_CLUSTER_CONSTANTE] angulo_deg=-30.00 frames=15 span_s=2.10 nota=ángulo clavado: no es el dardo que oscila; lo excluyo 20 s y busco el siguiente pico válido
-2026-12-17 13:22:18.371 [MODELO_CANASTAS_RECHAZADO] error_x=363.00 nota=error imposible (>150 px): no entra al modelo ni a la confianza
