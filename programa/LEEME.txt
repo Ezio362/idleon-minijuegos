@@ -483,3 +483,27 @@ v2026.12.17-31 (diag-5401f7c6, -29)
 - Envío: antes de mandar el archivo junta 3 min dardos,
   3 min canastas y 3 min minería. Atascado en minijuego:
   solo EXIT y sigue recopilando.
+
+v2026.12.17-32 (diag-66fc80ca, era -30; mejoras por modulo)
+- Cooldown: banner Basketball 425 s ya se lee (plantillas
+  2b/5b del banner real); digitos aprendidos mal etiquetados
+  en tu cfg (un 2 guardado como 8, un 7 como 2) se sanean al
+  cargar contra las plantillas de fabrica. Banner con nombre
+  pero segundos ilegibles registra cooldown corto en vez de
+  re-presionar el item en loop; sin aviso x2 bloquea aunque
+  sea la unica actividad marcada, bloqueo escala 120 s.
+- Recopilacion: modulo con sus 3 min completos deja de
+  recopilar datos para Natalia de ese modulo (fallos siguen
+  guardandose) y el programa pasa al modulo que falta.
+- Canastas: el aro cambia de lugar (se adopta el sitio nuevo,
+  antes se rechazaba para siempre) y en nivel alto se mueve
+  lado a lado: velocidad lateral del aro en el modelo,
+  distancia predicha a la llegada del balon, franja de
+  busqueda ancha. Vidas leidas de pantalla (corazones Lives
+  Left): confirman resultado y con 1 vida solo tiro fino.
+- Dardos: vidas leidas de pantalla confirman fallo/acierto
+  (bajan/suben) y con 1 vida la compuerta al rojo es mas
+  estricta (35 px en vez de 60).
+- Diagnostico: recorte banner mas alto, capturas de la
+  sesion no se podan del zip, aviso no detectado guarda la
+  zona del banner; recuperacion de loop ya no se auto-dispara.

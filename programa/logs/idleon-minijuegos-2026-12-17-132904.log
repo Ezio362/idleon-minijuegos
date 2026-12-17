@@ -1,0 +1,81 @@
+2026-12-17 13:29:04.367 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso detectada nota=conteo de acertadas/falladas y vidas desde aqui
+2026-12-17 13:29:04.367 [MINIJUEGO_VISIBLE_PRIORIDAD] actividad=hoops estado_previo=cooldown origen=cooldown cooldown_descartado=True nota=partida viva en pantalla: el cooldown no manda, vuelvo a jugarla
+2026-12-17 13:29:04.367 [AVANCE] avance=minijuego visible, retomo partida (hoops) nivel=0 estado=cooldown actividad=hoops
+2026-12-17 13:29:04.367 [ESTADO_MAQUINA] de=cooldown a=aprendiendo razon=minijuego visible en pantalla, retomo partida actividad=hoops
+2026-12-17 13:29:04.379 [COOLDOWN_EN_PARTIDA_BLOQUEADO] actividad=hoops razon=3 fallos observados segundos_pedidos=600 intentos={'clics': 8, 'aciertos': 0, 'fallos': 3} nota=la partida sigue visible: no entro a cooldown, sigo jugando y dejo diagnóstico
+2026-12-17 13:29:04.902 [BANNER_LECTURA] patron=19 segundos=19 actividad=darts ms=20.20 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 13:29:04.902 [BANNER_COOLDOWN] segundos=19 actividad=darts frac_azul=0.22
+2026-12-17 13:29:05.013 [BANNER_DIGITOS_PLANTILLA] digitos=300 confianzas=[0.96, 0.91, 0.91]
+2026-12-17 13:29:05.014 [APRENDIZAJE] tipo=digito aprendido banner=3 total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 13:29:05.014 [DIGITO_APRENDIDO] tipo=banner digito=3 conocidos=['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 13:29:05.016 [BANNER_LECTURA] patron=300 segundos=300 actividad=hoops ms=82.30 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 13:29:05.016 [BANNER_COOLDOWN] segundos=300 actividad=hoops frac_azul=0.20
+2026-12-17 13:29:05.032 [RESUMEN] motivo=diagnóstico actualizacion_periodica activo_s=0.0 frames=0 frames_dardos=0 frames_canastas=0 det_rojo=0/0 (s/d) det_dardo=0/0 (s/d) det_plataforma=0/0 (s/d) det_aro=0/0 (s/d) clics=0 clics_prueba_habria_dado=0 cpu_pct=0%_de_1_nucleo fps=0.0
+2026-12-17 13:29:05.048 [ERROR] contexto=crear diagnóstico detalle=AttributeError: 'App' object has no attribute '_sin_avance_info'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5857, in _create_diagnostic_locked
+    "sin_avance": self._sin_avance_info,
+                  ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'App' object has no attribute '_sin_avance_info'
+2026-12-17 13:29:05.074 [DIAGNOSTICO_PERIODICO] motivo=actualizacion_periodica archivo=None aprendizaje_total=1 nota=archivo para Natalia actualizado con lo ultimo aprendido
+2026-12-17 13:29:05.085 [BANNER_RECHAZADO] nota=azul sin geometría de banner (¿panel de misiones?) comp=[182, 45, 221, 115] zona=[432, 160]
+2026-12-17 13:29:05.085 [COOLDOWN] actividad=darts segundos=19 razon=banner leído confirmado=True tiempo_confirmado=True previo_restante_s=None hasta=07:07:00 nota=segundos del banner mandan
+2026-12-17 13:29:05.085 [AVANCE] avance=cooldown leído/entrado (darts 19 s) nivel=0 estado=aviso actividad=darts
+2026-12-17 13:29:05.085 [ESTADO_MAQUINA] de=aviso a=buscando_item razon=darts en cooldown confirmado, pruebo hoops actividad=hoops
+2026-12-17 13:29:05.085 [AVANCE] avance=estado buscando_item (darts en cooldown confirmado, pruebo hoops) nivel=1 estado=buscando_item actividad=hoops
+2026-12-17 13:29:05.086 [ERROR] contexto=captura de fallo cooldown-ilegible-darts detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5400, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5317, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:29:05.086 [BANNER_ILEGIBLE_ESPERA_CORTA] actividad=darts veces=1 espera_s=20 nota=no pude leer los segundos: espera corta y reintento, el banner real manda
+2026-12-17 13:29:05.086 [COOLDOWN] actividad=darts segundos=20 razon=banner sin número legible, espera corta de re-verificación confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=07:07:00 nota=tiempo no confirmado, re-verificable en 20 s
+2026-12-17 13:29:05.086 [AVANCE] avance=cooldown leído/entrado (darts 20 s) nivel=0 estado=aviso actividad=darts
+2026-12-17 13:29:05.086 [ESTADO_MAQUINA] de=aviso a=buscando_item razon=darts en cooldown confirmado, pruebo hoops actividad=hoops
+2026-12-17 13:29:05.086 [AVANCE] avance=estado buscando_item (darts en cooldown confirmado, pruebo hoops) nivel=1 estado=buscando_item actividad=hoops
+2026-12-17 13:29:05.087 [ERROR] contexto=captura de fallo cooldown-ilegible-hoops detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5400, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5317, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:29:05.087 [BANNER_ILEGIBLE_ESPERA_CORTA] actividad=hoops veces=1 espera_s=20 nota=no pude leer los segundos: espera corta y reintento, el banner real manda
+2026-12-17 13:29:05.087 [COOLDOWN] actividad=hoops segundos=20 razon=banner sin número legible, espera corta de re-verificación confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=07:07:02 nota=tiempo no confirmado, re-verificable en 20 s
+2026-12-17 13:29:05.087 [LOOP_HISTORIAL_REINICIO] hito=cooldown leído/entrado (hoops 20 s)
+2026-12-17 13:29:05.087 [AVANCE] avance=cooldown leído/entrado (hoops 20 s) nivel=0 estado=aviso actividad=hoops
+2026-12-17 13:29:05.087 [ESTADO_MAQUINA] de=aviso a=cooldown razon=actividades marcadas en cooldown confirmado: mino mientras tanto actividad=hoops
+2026-12-17 13:29:05.087 [LOOP_HISTORIAL_REINICIO] hito=cooldown (actividades marcadas en cooldown confirmado: mino mientras tanto)
+2026-12-17 13:29:05.087 [AVANCE] avance=cooldown (actividades marcadas en cooldown confirmado: mino mientras tanto) nivel=0 estado=cooldown actividad=hoops
+2026-12-17 13:29:05.087 [COOLDOWN_PLACEHOLDER_VENCIDO] actividad=darts nota=espera corta sin leer vencida: no marco listo, re-verifico con el banner real
+2026-12-17 13:29:05.087 [ESTADO_MAQUINA] de=cooldown a=buscando_item razon=venció un cooldown actividad=darts
+2026-12-17 13:29:05.087 [AVANCE] avance=estado buscando_item (venció un cooldown) nivel=1 estado=buscando_item actividad=darts
+2026-12-17 13:29:05.087 [BANNER_ILEGIBLE_ESPERA_CORTA] actividad=darts veces=2 espera_s=20 nota=no pude leer los segundos: espera corta y reintento, el banner real manda
+2026-12-17 13:29:05.087 [COOLDOWN] actividad=darts segundos=20 razon=banner sin número legible, espera corta de re-verificación confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=07:07:30 nota=tiempo no confirmado, re-verificable en 20 s
+2026-12-17 13:29:05.088 [LOOP_HISTORIAL_REINICIO] hito=cooldown leído/entrado (darts 20 s)
+2026-12-17 13:29:05.088 [AVANCE] avance=cooldown leído/entrado (darts 20 s) nivel=0 estado=buscando_item actividad=darts
+2026-12-17 13:29:05.088 [COOLDOWN_PLACEHOLDER_VENCIDO] actividad=hoops nota=espera corta sin leer vencida: no marco listo, re-verifico con el banner real
+2026-12-17 13:29:05.088 [BANNER_ILEGIBLE_ESPERA_CORTA] actividad=darts veces=3 espera_s=20 nota=no pude leer los segundos: espera corta y reintento, el banner real manda
+2026-12-17 13:29:05.088 [COOLDOWN] actividad=darts segundos=20 razon=banner sin número legible, espera corta de re-verificación confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=07:08:00 nota=tiempo no confirmado, re-verificable en 20 s
+2026-12-17 13:29:05.088 [ERROR] contexto=captura de fallo cooldown-ilegible-darts detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5400, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5317, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:29:05.088 [BANNER_ILEGIBLE_CONSERVADOR] actividad=darts veces=4 espera_s=600 nota=banner ilegible tras varios reintentos cortos: conservador anotado, re-verificable
+2026-12-17 13:29:05.088 [COOLDOWN] actividad=darts segundos=600 razon=banner sin número legible tras reintentos cortos, temporizador conservador confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=07:18:10 nota=tiempo no confirmado, re-verificable en 120 s
+2026-12-17 13:29:05.088 [AVANCE] avance=cooldown leído/entrado (darts 600 s) nivel=0 estado=buscando_item actividad=hoops
+2026-12-17 13:29:05.088 [BANNER_ILEGIBLE_CONSERVADOR] actividad=darts veces=5 espera_s=600 nota=banner ilegible tras varios reintentos cortos: conservador anotado, re-verificable
+2026-12-17 13:29:05.088 [COOLDOWN] actividad=darts segundos=600 razon=banner sin número legible tras reintentos cortos, temporizador conservador confirmado=True tiempo_confirmado=False previo_restante_s=490 hasta=07:20:00 nota=tiempo no confirmado, re-verificable en 120 s
+2026-12-17 13:29:05.088 [COOLDOWN] actividad=darts segundos=19 razon=banner leído confirmado=True tiempo_confirmado=True previo_restante_s=500 hasta=07:11:59 nota=segundos del banner mandan
+2026-12-17 13:29:05.089 [AVANCE] avance=cooldown leído/entrado (darts 19 s) nivel=0 estado=buscando_item actividad=hoops

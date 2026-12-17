@@ -1,0 +1,80 @@
+2026-12-17 12:57:19.110 [MINERIA_INICIO] hacer={'minar': True, 'darts': True, 'hoops': True} minara_s=900 hasta_que_venza=darts tiempo_confirmado=True intervalo_ctrl_s=0.50 nota=actividades marcadas en cooldown: mino con Ctrl derecho y recojo minerales hasta que venza la primera
+2026-12-17 12:57:19.110 [MINERIA_CALIBRACION] fase=inicio_v3 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] nota=barrido 0.25-0.70 midiendo EXP de los avisos abajo a la izquierda por bloque (la metrica por movimiento dio cero en diag-2381)
+2026-12-17 12:57:19.110 [MINERIA_CALIBRACION] fase=intervalo intervalo_s=0.50 duracion_s=6.00 nota=Ctrl cada 0.50 s, respuesta por pulsación
+2026-12-17 12:57:19.321 [PLANTILLA_DEBIL] nombre=balon confianza=0.36 umbral=0.72
+2026-12-17 12:57:19.525 [PLANTILLA_DEBIL] nombre=dardos confianza=0.44 umbral=0.72
+2026-12-17 12:57:19.528 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:19.558 [MINERIA_MINERAL] tipo=oro pos=[115, 272] drop=[115, 272] visibles=3 intento=1 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:19.560 [EVIDENCIA_AVISO] lineas=['+23?P', 'GOLDORE'] desconocidos=1 nota=captura de la zona de avisos para verificar la lectura sin pedir pasos
+2026-12-17 12:57:19.561 [OCR_WINDOWS_NO_DISPONIBLE] motivo=no es Windows nota=sigo con plantillas de dígitos
+2026-12-17 12:57:19.589 [MINERIA_RECOGIDO] pos=[115, 272] tipo=oro recogidos=1 ores_total=1 nota=el drop desapareció tras el clic; el conteo bueno de ores sale del aviso abajo a la izquierda
+2026-12-17 12:57:19.589 [APRENDIZAJE] tipo=drop recogido (oro) total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 12:57:19.590 [MINERIA_MINERAL] tipo=oro pos=[130, 270] drop=[130, 270] visibles=1 intento=1 confianza=1.00 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:19.601 [RESUMEN] motivo=diagnóstico actualizacion_periodica activo_s=0.0 frames=0 frames_dardos=0 frames_canastas=0 det_rojo=0/0 (s/d) det_dardo=0/0 (s/d) det_plataforma=0/0 (s/d) det_aro=0/0 (s/d) clics=0 clics_prueba_habria_dado=0 cpu_pct=0%_de_1_nucleo fps=0.0
+2026-12-17 12:57:19.618 [ERROR] contexto=crear diagnóstico detalle=AttributeError: 'App' object has no attribute '_sin_avance_info'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4575, in _create_diagnostic_locked
+    "sin_avance": self._sin_avance_info,
+                  ^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'App' object has no attribute '_sin_avance_info'
+2026-12-17 12:57:19.651 [DIAGNOSTICO_PERIODICO] motivo=actualizacion_periodica archivo=None aprendizaje_total=1 nota=archivo para Natalia actualizado con lo ultimo aprendido
+2026-12-17 12:57:19.681 [MINERIA_RECOGIDO] pos=[130, 270] tipo=oro recogidos=2 ores_total=2 nota=el drop desapareció tras el clic; el conteo bueno de ores sale del aviso abajo a la izquierda
+2026-12-17 12:57:19.681 [APRENDIZAJE_REPETIDO] tipo=drop recogido (oro) nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:57:19.681 [MINERIA_SIN_MINERAL] mejor_confianza=0.21 umbral=0.45 nota=ningún mineral con confianza: solo Ctrl
+2026-12-17 12:57:19.682 [MINERIA_INICIO] hacer={'minar': True, 'darts': True, 'hoops': True} minara_s=900 hasta_que_venza=darts tiempo_confirmado=True intervalo_ctrl_s=0.50 nota=actividades marcadas en cooldown: mino con Ctrl derecho y recojo minerales hasta que venza la primera
+2026-12-17 12:57:19.682 [MINERIA_CALIBRACION] fase=inicio_v3 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] nota=barrido 0.25-0.70 midiendo EXP de los avisos abajo a la izquierda por bloque (la metrica por movimiento dio cero en diag-2381)
+2026-12-17 12:57:19.682 [MINERIA_CALIBRACION] fase=intervalo intervalo_s=0.50 duracion_s=6.00 nota=Ctrl cada 0.50 s, respuesta por pulsación
+2026-12-17 12:57:19.876 [PLANTILLA_DEBIL] nombre=balon confianza=0.36 umbral=0.72
+2026-12-17 12:57:20.089 [PLANTILLA_DEBIL] nombre=dardos confianza=0.44 umbral=0.72
+2026-12-17 12:57:20.092 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.122 [MINERIA_MINERAL] tipo=oro pos=[115, 272] drop=[115, 272] visibles=3 intento=1 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.150 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.150 [MINERIA_MINERAL] tipo=oro pos=[130, 272] drop=[130, 272] visibles=3 intento=1 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.179 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.179 [MINERIA_MINERAL] tipo=oro pos=[146, 272] drop=[146, 272] visibles=3 intento=1 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.208 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.209 [MINERIA_MINERAL] tipo=oro pos=[115, 276] drop=[115, 272] visibles=3 intento=2 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.211 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.241 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.241 [MINERIA_MINERAL] tipo=oro pos=[130, 276] drop=[130, 272] visibles=3 intento=2 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.269 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.269 [MINERIA_MINERAL] tipo=oro pos=[146, 276] drop=[146, 272] visibles=3 intento=2 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.298 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.298 [MINERIA_MINERAL] tipo=oro pos=[111, 274] drop=[115, 272] visibles=3 intento=3 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.326 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.326 [MINERIA_MINERAL] tipo=oro pos=[126, 274] drop=[130, 272] visibles=3 intento=3 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.329 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.357 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.357 [MINERIA_MINERAL] tipo=oro pos=[142, 274] drop=[146, 272] visibles=3 intento=3 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.385 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.385 [MINERIA_MINERAL] tipo=oro pos=[119, 274] drop=[115, 272] visibles=3 intento=4 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.413 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.414 [MINERIA_MINERAL] tipo=oro pos=[134, 274] drop=[130, 272] visibles=3 intento=4 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.442 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.442 [MINERIA_MINERAL] tipo=oro pos=[150, 274] drop=[146, 272] visibles=3 intento=4 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.445 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.473 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.473 [MINERIA_MINERAL] tipo=oro pos=[115, 268] drop=[115, 272] visibles=3 intento=5 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.502 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.502 [MINERIA_MINERAL] tipo=oro pos=[130, 268] drop=[130, 272] visibles=3 intento=5 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.530 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.530 [MINERIA_MINERAL] tipo=oro pos=[146, 268] drop=[146, 272] visibles=3 intento=5 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.559 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.559 [MINERIA_MINERAL] tipo=oro pos=[109, 270] drop=[115, 272] visibles=3 intento=6 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.562 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.591 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.591 [MINERIA_MINERAL] tipo=oro pos=[124, 270] drop=[130, 272] visibles=3 intento=6 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.619 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.620 [MINERIA_MINERAL] tipo=oro pos=[140, 270] drop=[146, 272] visibles=3 intento=6 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.648 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.648 [MINERIA_MINERAL] tipo=oro pos=[121, 270] drop=[115, 272] visibles=3 intento=7 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.648 [MINERIA_NO_RECOGIDO] pos=[115, 272] nota=sigue tras 7 clics con desplazamiento: dejo ese sitio 30 s y sigo con los demás
+2026-12-17 12:57:20.678 [MINERIA_DROP_SIGUE] pos=[115, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.678 [MINERIA_MINERAL] tipo=oro pos=[136, 270] drop=[130, 272] visibles=3 intento=7 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.678 [MINERIA_NO_RECOGIDO] pos=[130, 272] nota=sigue tras 7 clics con desplazamiento: dejo ese sitio 30 s y sigo con los demás
+2026-12-17 12:57:20.681 [XP_MINERIA] xp=6282/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:57:20.708 [MINERIA_DROP_SIGUE] pos=[130, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.708 [MINERIA_MINERAL] tipo=oro pos=[152, 270] drop=[146, 272] visibles=3 intento=7 confianza=0.94 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca
+2026-12-17 12:57:20.709 [MINERIA_NO_RECOGIDO] pos=[146, 272] nota=sigue tras 7 clics con desplazamiento: dejo ese sitio 30 s y sigo con los demás
+2026-12-17 12:57:20.737 [MINERIA_DROP_SIGUE] pos=[146, 272] nota=clicado y sigue ahí (o cayó otro en el mismo sitio): reintento con desplazamiento
+2026-12-17 12:57:20.737 [MINERIA_DROPS_EN_PAUSA] visibles=3 nota=drops visibles pero sus sitios están en pausa tras fallar: solo Ctrl por ahora

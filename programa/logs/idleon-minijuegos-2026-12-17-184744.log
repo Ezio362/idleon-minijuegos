@@ -1,0 +1,10 @@
+2026-12-17 18:47:45.235 [BANNER_LECTURA] patron=4?5 segundos=None actividad=hoops ms=101.80 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:47:45.236 [BANNER_COOLDOWN] segundos=None actividad=hoops frac_azul=0.07
+2026-12-17 18:47:45.251 [ERROR] contexto=persistir estado detalle=AttributeError: 'App' object has no attribute 'intentos'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 8562, in _persistir
+    self.cfg["intentos"] = self.intentos
+                           ^^^^^^^^^^^^^
+AttributeError: 'App' object has no attribute 'intentos'
+2026-12-17 18:47:45.254 [BANNER_LECTURA] patron=425 segundos=425 actividad=hoops ms=6.20 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:47:45.254 [BANNER_COOLDOWN] segundos=425 actividad=hoops frac_azul=0.07

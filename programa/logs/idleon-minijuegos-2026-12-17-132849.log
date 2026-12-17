@@ -1,0 +1,3 @@
+2026-12-17 13:28:49.381 [PANTALLA_INICIAL_DARDOS] origen=aviso tablero_bbox=[896, 124, 952, 554] texto_inicio={'px_blancos_norm': 684, 'componentes': 24} angulo_objetivo=-45.00 nota=texto «Hit the board» presente: clic en punto seguro cuando el dardo llegue al ángulo objetivo, observo el vuelo y ajusto; verifico que el texto desaparezca
+2026-12-17 13:28:49.443 [OCR_WINDOWS_NO_DISPONIBLE] motivo=no es Windows nota=sigo con plantillas de dígitos
+2026-12-17 13:28:49.443 [VIENTO_DARDOS_SIN_LEER] texto= flecha=None nota=OCR no leyó mph/leyenda; no invento viento

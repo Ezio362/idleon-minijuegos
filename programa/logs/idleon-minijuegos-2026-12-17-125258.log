@@ -1,0 +1,11 @@
+2026-12-17 12:52:58.732 [PARTIDA_TERMINADA] actividad=hoops origen=esperando game_over={'px_blancos_norm': 668, 'componentes': 2, 'filas': [{'cy': 0.087, 'px': 256, 'cx': np.float64(0.456)}, {'cy': 0.119, 'px': 412, 'cx': np.float64(0.5)}]} intentos={'clics': 60, 'aciertos': 0, 'fallos': 0} nota=«Game over» en pantalla: clic en EXIT para reclamar y volver al flujo, no sigo clicando la partida
+2026-12-17 12:52:58.733 [AVANCE] avance=partida terminada detectada (hoops) nivel=0 estado=esperando actividad=hoops
+2026-12-17 12:52:58.733 [ESTADO_MAQUINA] de=esperando a=aprendiendo razon=partida terminada, salí con EXIT actividad=hoops
+2026-12-17 12:52:58.770 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso detectada nota=conteo de acertadas/falladas y vidas desde aqui
+2026-12-17 12:52:58.770 [MINIJUEGO_VISIBLE_PRIORIDAD] actividad=hoops estado_previo=esperando origen=esperando cooldown_descartado=False nota=partida viva en pantalla: el cooldown no manda, vuelvo a jugarla
+2026-12-17 12:52:58.770 [DIAGNOSTICO_AUTOMATICO] motivo=cooldown-en-partida estado=esperando
+2026-12-17 12:52:58.770 [AVANCE] avance=minijuego visible, retomo partida (hoops) nivel=0 estado=esperando actividad=hoops
+2026-12-17 12:52:58.771 [ESTADO_MAQUINA] de=esperando a=aprendiendo razon=minijuego visible en pantalla, retomo partida actividad=hoops
+2026-12-17 12:52:58.771 [DIAGNOSTICO_AUTOMATICO] motivo=resultado-no-observable estado=esperando
+2026-12-17 12:52:58.771 [DIAGNOSTICO_OMITIDO_REPETIDO] motivo=resultado-no-observable nota=ya se generó uno de este motivo en esta corrida; no genero otro igual
+2026-12-17 12:52:58.771 [DIAGNOSTICO_AUTOMATICO] motivo=cooldown-en-partida estado=esperando

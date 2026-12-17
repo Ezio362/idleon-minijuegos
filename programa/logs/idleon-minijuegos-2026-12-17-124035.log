@@ -1,0 +1,13 @@
+2026-12-17 12:40:35.481 [ADMIN_DECISION] accion=ninguna razon=nunca_pedir_admin bloqueos_por_permisos=['juego_elevado', 'clics_no_llegan', 'sonda_bloqueada'] programa_admin=False juego_elevado=True clics_no_llegan=True sonda_bloqueada=True nota=nunca pido administrador; sigo sin elevar
+2026-12-17 12:40:35.481 [ADMIN_PERMISOS_BLOQUEADO] motivo=juego_elevado detalle=el juego corre como administrador y Windows puede bloquear mis clics/teclas programa_admin=False juego_elevado=True nota=sigo sin administrador, no pido la ventana de Windows; si el juego corre como administrador, cerrarlo y abrirlo normal quita el bloqueo
+2026-12-17 12:40:35.481 [ADMIN_PERMISOS_BLOQUEADO] motivo=clics_no_llegan detalle=los clics no estan llegando al juego programa_admin=False juego_elevado=True nota=sigo sin administrador, no pido la ventana de Windows; si el juego corre como administrador, cerrarlo y abrirlo normal quita el bloqueo
+2026-12-17 12:40:35.481 [ADMIN_PERMISOS_BLOQUEADO] motivo=sonda_bloqueada detalle=una parte de la lectura de datos del juego se bloqueo por permisos programa_admin=False juego_elevado=True nota=sigo sin administrador, no pido la ventana de Windows; si el juego corre como administrador, cerrarlo y abrirlo normal quita el bloqueo
+2026-12-17 12:40:35.481 [ADMIN_DECISION] accion=ninguna razon=nunca_pedir_admin bloqueos_por_permisos=['juego_elevado', 'clics_no_llegan', 'sonda_bloqueada'] programa_admin=False juego_elevado=True clics_no_llegan=True sonda_bloqueada=True nota=nunca pido administrador; sigo sin elevar
+2026-12-17 12:40:36.232 [CAPTURA] tipo=loop-detectado modo=hoops archivo=20261217-124036-223-hoops-loop-detectado.jpg
+2026-12-17 12:40:36.245 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-124036-237-hoops-antes-del-tiro.jpg
+2026-12-17 12:40:36.258 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-124036-250-hoops-antes-del-tiro.jpg
+2026-12-17 12:40:36.271 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-124036-262-hoops-antes-del-tiro.jpg
+2026-12-17 12:40:36.283 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-124036-275-hoops-antes-del-tiro.jpg
+2026-12-17 12:40:36.283 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso nota=conteo de acertadas/falladas y vidas desde aqui
+2026-12-17 12:40:36.283 [APRENDIZAJE_AUTO] actividad=hoops resultado=corto clave=hoops_target_dy antes=0.00 despues=0.00 paso=0.00 fallos_seguidos=1 error_x=-30
+2026-12-17 12:40:36.283 [RESULTADO_AUTO] actividad=hoops resultado=acierto intentos={'clics': 1, 'aciertos': 1, 'fallos': 0} error_x=3

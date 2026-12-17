@@ -1,0 +1,15 @@
+2026-12-17 18:12:20.859 [BANNER_LECTURA] patron=100 segundos=100 actividad=hoops ms=10.00 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:12:20.859 [BANNER_COOLDOWN] segundos=100 actividad=hoops frac_azul=0.36
+2026-12-17 18:12:20.874 [BANNER_RECHAZADO] nota=azul sin geometría de banner (¿panel de misiones?) comp=[182, 45, 221, 115] zona=[432, 160]
+2026-12-17 18:12:20.891 [BANNER_LECTURA] patron=40 segundos=40 actividad=hoops ms=3.60 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:12:20.891 [BANNER_COOLDOWN] segundos=40 actividad=hoops frac_azul=0.37
+2026-12-17 18:12:20.910 [BANNER_LECTURA] patron=489 segundos=489 actividad=darts ms=4.10 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:12:20.910 [BANNER_COOLDOWN] segundos=489 actividad=darts frac_azul=0.37
+2026-12-17 18:12:20.944 [BANNER_LECTURA] patron=489 segundos=489 actividad=hoops ms=4.50 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:12:20.944 [BANNER_COOLDOWN] segundos=489 actividad=hoops frac_azul=0.19
+2026-12-17 18:12:20.980 [MINERIA_CALIBRACION] fase=inicio_v4 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] fase_inicial=localizar zona_golpe=None nota=barrido 0.25-0.70 contando impactos visuales del pico por segundo; ores/EXP solo estadistica
+2026-12-17 18:12:21.003 [MINERIA_CALIBRACION] fase=zona_fallback zona_golpe=[0.03, 0.25, 0.32, 0.62] nota=no se localizó cluster que responda al Ctrl: zona del personaje a la izquierda
+2026-12-17 18:12:21.003 [MINERIA_CALIBRACION] fase=zona_golpe zona_golpe=[0.03, 0.25, 0.32, 0.62] nota=zona del golpe localizada por movimiento tras Ctrl; baseline sin presionar
+2026-12-17 18:12:21.147 [XP_MINERIA] xp=6000/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 18:12:21.147 [XP_MINERIA] xp=6500/13763 ganada_desde_inicio=500 barra_frac=0.47
+2026-12-17 18:12:21.147 [XP_MINERIA] xp=100/15000 ganada_desde_inicio=7863 barra_frac=0.01

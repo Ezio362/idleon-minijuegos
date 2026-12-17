@@ -1,0 +1,25 @@
+2026-12-17 18:03:32.505 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': True, 'hoops': True}
+2026-12-17 18:03:32.505 [DESARROLLO_AUTOARRANQUE_TODAS] hacer={'minar': True, 'darts': True, 'hoops': True} origen=apertura pausa_manual_previa=True nota=al abrir en modo desarrollo: Minar, Dardos y Canastas activadas; pausa manual previa limpiada
+2026-12-17 18:03:32.505 [DESARROLLO_AUTOARRANQUE] origen=apertura nota=modo desarrollo marcado al abrir: comienzo solo sin F8 y sigo recopilando
+2026-12-17 18:03:32.505 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': True, 'hoops': True}
+2026-12-17 18:03:32.505 [DESARROLLO_AUTOARRANQUE_TODAS] hacer={'minar': True, 'darts': True, 'hoops': True} origen=actualizacion pausa_manual_previa=True nota=tras actualizar: Minar, Dardos y Canastas activadas; pausa manual previa limpiada
+2026-12-17 18:03:32.505 [DESARROLLO_AUTOARRANQUE] origen=actualizacion nota=versión nueva: comienzo solo y sigo recopilando
+2026-12-17 18:03:32.505 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': True, 'hoops': True}
+2026-12-17 18:03:32.505 [PAUSA_MOTIVO] motivo=pausa manual de Jose antes de actualizar nota=autoarranque respetado: sigo en pausa hasta F8
+2026-12-17 18:03:32.505 [DESARROLLO_AUTOARRANQUE_CANCELADO] origen=apertura nota=modo desarrollo ya no está marcado: quedo en pausa hasta F8
+2026-12-17 18:03:32.506 [PAUSA_MOTIVO] motivo=pausa manual de Jose en esta corrida nota=autoarranque al abrir en modo desarrollo cancelado: sigo pausado hasta que Jose dé F8 o reabra
+2026-12-17 18:03:32.506 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': True, 'hoops': True}
+2026-12-17 18:03:32.506 [DESARROLLO_AUTOARRANQUE_TODAS] hacer={'minar': True, 'darts': True, 'hoops': True} origen=apertura pausa_manual_previa=True nota=al abrir en modo desarrollo: Minar, Dardos y Canastas activadas; pausa manual previa limpiada
+2026-12-17 18:03:32.506 [DESARROLLO_AUTOARRANQUE] origen=apertura nota=modo desarrollo marcado al abrir: comienzo solo sin F8 y sigo recopilando
+2026-12-17 18:03:32.506 [PAUSA_MOTIVO] motivo=IdleOn no llego al frente al abrir en modo desarrollo; reintento en 5 s
+2026-12-17 18:03:32.506 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': True, 'hoops': True}
+2026-12-17 18:03:32.506 [DESARROLLO_AUTOARRANQUE_TODAS] hacer={'minar': True, 'darts': True, 'hoops': True} origen=apertura pausa_manual_previa=False nota=al abrir en modo desarrollo: Minar, Dardos y Canastas activadas
+2026-12-17 18:03:32.506 [DESARROLLO_AUTOARRANQUE] origen=apertura nota=modo desarrollo marcado al abrir: comienzo solo sin F8 y sigo recopilando
+2026-12-17 18:03:32.506 [PAUSA_MOTIVO] motivo=IdleOn no llego al frente al abrir en modo desarrollo nota=quedo en pausa con el motivo en ventana
+2026-12-17 18:03:32.506 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': False, 'hoops': False}
+2026-12-17 18:03:32.506 [DESARROLLO_SOLO_MINAR] hacer={'minar': True, 'darts': False, 'hoops': False} corriendo=True arrancar=True nota=diagnóstico mandado; Dardos y Canastas desmarcados, solo mino mientras Natalia sube la versión nueva
+2026-12-17 18:03:32.506 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': False, 'hoops': False}
+2026-12-17 18:03:32.506 [DESARROLLO_SOLO_MINAR] hacer={'minar': True, 'darts': False, 'hoops': False} corriendo=False arrancar=True nota=diagnóstico mandado; Dardos y Canastas desmarcados, solo mino mientras Natalia sube la versión nueva
+2026-12-17 18:03:32.506 [DESARROLLO_SOLO_MINAR_ARRANQUE] hacer={'minar': True, 'darts': False, 'hoops': False} nota=IdleOn al frente verificado; sigo solo minando mientras Natalia actualiza
+2026-12-17 18:03:32.506 [CHECKBOXES_PROGRAMATICOS] hacer={'minar': True, 'darts': False, 'hoops': False}
+2026-12-17 18:03:32.506 [DESARROLLO_SOLO_MINAR] hacer={'minar': True, 'darts': False, 'hoops': False} corriendo=False arrancar=False nota=diagnóstico mandado; Dardos y Canastas desmarcados, pero sigo en pausa porque pausaste tú en esta corrida

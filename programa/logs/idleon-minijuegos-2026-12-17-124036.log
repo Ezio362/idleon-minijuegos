@@ -1,0 +1,12 @@
+2026-12-17 12:40:36.755 [PARTIDA_INICIADA] actividad=hoops origen=juego ya iniciado al dar F8 nota=conteo de acertadas/falladas y vidas desde aqui
+2026-12-17 12:40:36.755 [RESULTADO_AUTO] actividad=hoops resultado=acierto intentos={'clics': 0, 'aciertos': 1, 'fallos': 0} error_x=3
+2026-12-17 12:40:36.755 [APRENDIZAJE_AUTO] actividad=hoops resultado=corto clave=hoops_target_dy antes=-12.00 despues=0 paso=12.00 fallos_seguidos=1 error_x=-26
+2026-12-17 12:40:36.755 [PARTIDA_CERRADA] actividad=hoops aciertos=1 fallos=1 vidas=2 como=Game over → EXIT
+2026-12-17 12:40:36.849 [BANNER_DIGITOS_PLANTILLA] digitos=300 confianzas=[0.96, 0.91, 0.91]
+2026-12-17 12:40:36.850 [DIGITO_APRENDIDO] tipo=banner digito=3 conocidos=['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:40:36.850 [BANNER_LECTURA] patron=300 segundos=300 actividad=hoops ms=60.30 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:40:36.850 [BANNER_COOLDOWN] segundos=300 actividad=hoops frac_azul=0.20
+2026-12-17 12:40:36.854 [BANNER_LECTURA_SOSPECHOSA] actividad=hoops segundos=300 esperado=90 diferencia=210 patron=300 confianzas=[1.0, 1.0, 1.0] nota=no cuadra con la cuenta regresiva anterior: no la acepto hasta que otra lectura la confirme; recorte del banner al diagnostico
+2026-12-17 12:40:36.858 [BANNER_LECTURA_CONFIRMADA] actividad=hoops segundos=300 nota=segunda lectura consistente con la sospechosa: ahora si se acepta
+2026-12-17 12:40:36.858 [BANNER_LECTURA] patron=300 segundos=300 actividad=hoops ms=2.30 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:40:36.858 [BANNER_COOLDOWN] segundos=300 actividad=hoops frac_azul=0.20

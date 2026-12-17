@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-31"
+PROGRAMA_VERSION = "2026.12.17-32"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1957,50 +1957,57 @@ def _segmento_dardos_en(frame, x, y):
         return "azul"
     return None
 
-def _contar_vidas_dardos(frame):
-    """Corazones rojos «Lives Left» arriba a la derecha
-    (video: 3 -> 2 -> 1). None si no se ve ninguno: sin leer
-    no se inventa un 0. diag-1e716141: ventana 960x1040 con
-    bandas, corazones a y~270 (26% de H) fuera de la zona
-    vieja (<16% de H): vidas nunca leídas y la estimación
-    iba 0->2->1->0 sin relación con el juego. Se busca en
-    la mitad superior derecha, tamaño por ancho (escala del
-    juego), fila alineada de corazones parecidos; el tablero
-    (x>92%) y EXIT quedan fuera."""
+def _contar_vidas(frame):
+    """Corazones rojos «Lives Left» arriba a la derecha, en
+    dardos Y canastas (Jose 2026-12-17: leer vidas de
+    pantalla en los dos y usarlas en el desempeno).
+    Anclado a la fila Score: los corazones van bajo el
+    titulo (SWISHY/THROWY...), cuyas letras rojas el
+    contador viejo contaba como 3 vidas en canastas.
+    None si no se ve ninguno: sin leer no se inventa 0;
+    «No Lives Left» sin corazones tambien da None y el
+    Game over lo confirma por su texto."""
     if frame is None:
         return None
     H, W = frame.shape[:2]
     if W != 960:
-        # A 1920 el tercer corazón se funde/destine y contaba
-        # 2 de 3; a 960 (escala de referencia) lee bien.
         frame = cv2.resize(
             frame, (960, max(1, int(H * 960 / W))),
             interpolation=cv2.INTER_NEAREST)
         H, W = frame.shape[:2]
-    esc = 1.0
-    zona = frame[:int(H * 0.55), int(W * 0.72):int(W * 0.94)]
+    _v, info = _segmentar_score(frame)
+    fila_y = info.get("fila_y")
+    if fila_y is not None:
+        y0 = max(0, int(fila_y + 14))
+        y1 = min(H, int(fila_y + 85))
+    else:
+        y0, y1 = int(H * 0.06), int(H * 0.40)
+    zona = frame[y0:y1, int(W * 0.72):int(W * 0.97)]
+    if zona.size == 0:
+        return None
     hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
     rojo = cv2.inRange(hsv, np.array([0, 140, 120]),
                        np.array([8, 255, 255])) | cv2.inRange(
         hsv, np.array([172, 140, 120]), np.array([180, 255, 255]))
     corazones = [c for c in _components(rojo)
-                 if c["area"] >= 12 * esc ** 2
-                 and 7 * esc <= c["w"] <= 34 * esc
-                 and 6 * esc <= c["h"] <= 30 * esc]
+                 if c["area"] >= 35
+                 and 9 <= c["w"] <= 55 and 7 <= c["h"] <= 28
+                 and c["area"] / max(c["w"] * c["h"], 1) >= 0.40]
     if not corazones:
         return None
-    # fila de corazones: agrupar por cy; la fila válida tiene
-    # corazones de tamaño parecido y separación regular.
     mejor = None
     for c in corazones:
         fila = [d for d in corazones
-                if abs(d["cy"] - c["cy"]) <= 8 * esc
-                and abs(d["w"] - c["w"]) <= 8 * esc]
+                if abs(d["cy"] - c["cy"]) <= 8
+                and abs(d["w"] - c["w"]) <= 8]
         if mejor is None or len(fila) > len(mejor):
             mejor = fila
     if not mejor or len(mejor) > 6:
         return None
     return len(mejor)
+
+def _contar_vidas_dardos(frame):
+    return _contar_vidas(frame)
 
 def _clasificar_resultado_dardos(segmento, bust_activo,
                                  life_activo, score_antes,
@@ -2019,10 +2026,16 @@ def _clasificar_resultado_dardos(segmento, bust_activo,
     vidas_subio = (vidas_antes is not None
                    and vidas_despues is not None
                    and vidas_despues > vidas_antes)
+    vidas_bajo = (vidas_antes is not None
+                  and vidas_despues is not None
+                  and vidas_despues < vidas_antes)
     extra = {"segmento": segmento, "bust_activo": bust_activo,
              "life_activo": life_activo,
              "score_subio": bool(score_subio),
              "vidas_subio": bool(vidas_subio),
+             "vidas_bajo": bool(vidas_bajo),
+             "confirmado_por_vidas": bool(vidas_subio
+                                          or vidas_bajo),
              "suma_vida": False, "descuenta_vida": False}
     if segmento == "azul" and bust_activo and not vidas_subio:
         extra.update(descuenta_vida=True,
@@ -2035,6 +2048,15 @@ def _clasificar_resultado_dardos(segmento, bust_activo,
         return "acierto", extra
     if score_subio:
         return "acierto", extra
+    if vidas_bajo and segmento not in ("azul", "beige",
+                                       "verde", "rojo"):
+        # Los corazones de pantalla bajaron: fallo confirmado
+        # por vidas aunque el cruce no se viera claro.
+        extra.update(descuenta_vida=True,
+                     motivo="vidas bajaron en pantalla: "
+                            "fallo confirmado")
+        return ("fallo_arriba" if (error_y or 0) < 0
+                else "fallo_abajo"), extra
     if segmento in ("azul", "beige", "verde", "rojo"):
         # diag-2475: pego en el tablero (+1/+2, Score 0->6) y se
         # conto fallo_arriba descontando vida estimada. Pegar
@@ -2308,23 +2330,35 @@ def _modelo_confianza(hist, residuos):
 #   + b2*(velocidad/100). dy_predicha ya incluye vel*latencia;
 # b2 aprende el residuo de velocidad (diag-0341: bajando rapido
 # quedaba corto aunque la dy predicha era la del objetivo).
+# Jose 2026-12-17: el aro cambia de lugar y en nivel mas
+# alto se mueve de lado a lado. Tiempo de vuelo estimado del
+# balon hasta el aro: la distancia que manda es la predicha
+# a la llegada (distancia actual + vx_aro * vuelo), no la
+# del instante del clic.
+HOOPS_TIEMPO_VUELO_S = 0.85
+
 def _hoops_features(pred_dy, vel_px_s, distancia_x_aro=None,
-                    escala=1.0):
+                    escala=1.0, aro_vx_px_s=None):
     """Entradas normalizadas a escala 960: dy, velocidad y
     distancia plataforma-aro en px de esa escala, más
     interacción dy*velocidad. Sin distancia, tiros con el aro
     a otra distancia/altura se mezclaban y la pendiente se
-    clavaba en el tope (beta -0.5, error típico 80-90 px)."""
+    clavaba en el tope (beta -0.5, error típico 80-90 px).
+    Sexta entrada: velocidad lateral del aro (Jose: en nivel
+    alto se mueve lado a lado); si el aro se aleja durante el
+    vuelo el balon queda corto en x, y eso se aprende."""
     esc = float(escala or 1.0)
     dy = float(pred_dy) / esc
     vel = float(vel_px_s) / esc
     dist_f = ((float(distancia_x_aro) / esc - 520.0) / 60.0
               if distancia_x_aro else 0.0)
+    aro_vx = float(aro_vx_px_s or 0.0) / esc
     return [1.0, dy, vel / 100.0, dist_f,
-            (dy / 100.0) * (vel / 100.0)]
+            (dy / 100.0) * (vel / 100.0), aro_vx / 100.0]
 
 def _hoops_fila_norm(h):
-    """(pred_dy, vel, error, distancia) en px escala 960."""
+    """(pred_dy, vel, error, distancia, escala, aro_vx) en
+    px escala 960. Filas viejas sin aro_vx: 0 (aro quieto)."""
     esc = float(h.get("escala_juego") or 1.0)
     pred = h.get("pred_dy_norm")
     if pred is None:
@@ -2335,18 +2369,27 @@ def _hoops_fila_norm(h):
     error = h.get("error_norm")
     if error is None:
         error = float(h["error_x"]) / esc
-    return float(pred), float(vel), float(error), \
-        h.get("distancia_x_aro"), esc
+    aro_vx = h.get("aro_vx_norm")
+    if aro_vx is None:
+        aro_vx = float(h.get("aro_vx_px_s") or 0.0) / esc
+    dist = h.get("distancia_x_aro_predicha")
+    if dist is None:
+        dist = h.get("distancia_x_aro")
+    return float(pred), float(vel), float(error), dist, esc, \
+        float(aro_vx)
 
 def _hoops_modelo_ajustar(hist, objetivo_dy):
     """beta[5], pendiente libre de signo y errores
     normalizados: el historial no se contamina entre
     resoluciones. Filas con error sintético/no confirmado
     no enseñan."""
-    prior = [1.0 * float(objetivo_dy), -1.0, 0.0, 0.0, 0.0]
-    lam = [0.05, 0.35, 1.0, 2.0, 3.0]
-    A = [[0.0] * 5 for _ in range(5)]
-    b = [0.0] * 5
+    # Prior fisico aro lateral: error -= vx_aro * vuelo
+    # (feature vx/100 -> beta ~ -85); se aprende desde ahi.
+    prior = [1.0 * float(objetivo_dy), -1.0, 0.0, 0.0, 0.0,
+             -60.0]
+    lam = [0.05, 0.35, 1.0, 2.0, 3.0, 0.8]
+    A = [[0.0] * 6 for _ in range(6)]
+    b = [0.0] * 6
     filas = [h for h in (hist or []) if isinstance(h, dict)
              and h.get("error_fuente") not in
              ("sintetico", "rebote_cota", "no_fiable")
@@ -2354,33 +2397,37 @@ def _hoops_modelo_ajustar(hist, objetivo_dy):
                   or h["confirmacion"] in _CONFIRMACIONES)]
     for i, h in enumerate(filas):
         try:
-            pred, vel, y, dist, esc = _hoops_fila_norm(h)
-            x = _hoops_features(pred, vel, dist, escala=1.0)
+            pred, vel, y, dist, esc, aro_vx = _hoops_fila_norm(h)
+            x = _hoops_features(pred, vel, dist, escala=1.0,
+                                aro_vx_px_s=aro_vx)
         except Exception:
             continue
         if not all(math.isfinite(v) for v in x + [y]) \
                 or _hoops_resultado_imposible(y):
             continue
         w = 0.97 ** (len(filas) - 1 - i)
-        for r in range(5):
+        for r in range(6):
             b[r] += w * x[r] * y
-            for c in range(5):
+            for c in range(6):
                 A[r][c] += w * x[r] * x[c]
-    for i in range(5):
+    for i in range(6):
         A[i][i] += lam[i]
         b[i] += lam[i] * prior[i]
     beta = _resolver_lineal(A, b) or prior
     topes = [(-300, 300), (-6.0, 6.0), (-120, 120),
-             (-90, 90), (-70, 70)]
+             (-90, 90), (-70, 70), (-140, 20)]
     return [max(lo, min(hi, float(v)))
             for v, (lo, hi) in zip(beta, topes)]
 
 def _hoops_modelo_predecir(beta, pred_dy, vel_px_s,
-                           distancia_x_aro=None, escala=1.0):
-    """Error predicho en px de la escala actual."""
+                           distancia_x_aro=None, escala=1.0,
+                           aro_vx_px_s=None):
+    """Error predicho en px de la escala actual. Beta viejo
+    de 5 (guardado/pruebas) sigue valiendo: la sexta entrada
+    solo suma si el beta la trae."""
     esc = float(escala or 1.0)
     x = _hoops_features(pred_dy, vel_px_s, distancia_x_aro,
-                        escala=esc)
+                        escala=esc, aro_vx_px_s=aro_vx_px_s)
     return sum(bi * xi for bi, xi in zip(beta, x[:len(beta)])) * esc
 
 def _parsear_banner_ocr(texto):
@@ -4872,13 +4919,70 @@ class App:
             r = self._recop = _Recopilacion()
         return r
 
+    def _modulo_recop_completo(self, modulo):
+        """Jose 2026-12-17: al juntar 3 min de un modulo, no
+        seguir recopilando datos para Natalia de ese modulo.
+        Solo en modo desarrollo (la recopilacion 3+3+3 es de
+        ese modo); fuera de el se recopila normal."""
+        if modulo not in ("darts", "hoops", "mineria"):
+            return False
+        try:
+            cfg = getattr(self, "cfg", None) or {}
+            if not (cfg.get("desarrollo") or {}).get("activo"):
+                return False
+        except Exception:
+            return False
+        tiempos = getattr(self, "_recop_tiempos", None) or {}
+        return float(tiempos.get(modulo) or 0) >= 180.0
+
+    def _modulo_de_recop(self, tipo, datos=None):
+        datos = datos or {}
+        act = datos.get("actividad") or datos.get("modo")
+        if act in ("darts", "hoops"):
+            return act
+        texto = (str(tipo) + " " + str(datos.get("etiqueta") or "")
+                 ).lower()
+        if "mineria" in texto or "mineral" in texto or \
+                "ctrl" in texto or "pico" in texto:
+            return "mineria"
+        if "darts" in texto or "dardo" in texto:
+            return "darts"
+        if "hoops" in texto or "canasta" in texto or \
+                "balon" in texto:
+            return "hoops"
+        return getattr(self, "actividad", None)
+
+    def _recop_omitir_modulo_completo(self, tipo, datos=None):
+        modulo = self._modulo_de_recop(tipo, datos)
+        if not self._modulo_recop_completo(modulo):
+            return False
+        # Fallos/loop/envio siempre se guardan: son la
+        # evidencia de que algo se atasco, no recopilacion
+        # rutinaria del modulo ya completo.
+        texto = str(tipo).lower()
+        if any(k in texto for k in ("fallo", "loop", "parada",
+                                     "envio", "whatsapp",
+                                     "error", "atasco")):
+            return False
+        try:
+            self._asegurar_recop()._descartar(
+                "modulo_completo:" + str(modulo),
+                "ya_junto_3min_no_recopila_mas")
+        except Exception:
+            pass
+        return True
+
     def _recop_registrar(self, tipo, datos=None):
+        if self._recop_omitir_modulo_completo(tipo, datos):
+            return
         try:
             self._asegurar_recop().registrar(tipo, datos)
         except Exception:
             pass
 
     def _recop_frame(self, frame, etiqueta, datos=None):
+        if self._recop_omitir_modulo_completo(etiqueta, datos):
+            return None
         try:
             return self._asegurar_recop().frame(
                 frame, etiqueta, datos)
@@ -4887,6 +4991,8 @@ class App:
 
     def _recop_congelar(self, motivo, datos=None,
                         min_intervalo_s=0.0):
+        if self._recop_omitir_modulo_completo(motivo, datos):
+            return None
         try:
             return self._asegurar_recop().congelar(
                 motivo, datos, min_intervalo_s)
@@ -6400,6 +6506,13 @@ class App:
         cola = getattr(self, "_capture_queue", None)
         if cola is None:
             return
+        # Jose: modulo con sus 3 min completos ya no recopila
+        # datos para Natalia (capturas de tiro incluidas);
+        # las de fallo si se guardan.
+        if mode in ("darts", "hoops") and \
+                self._modulo_recop_completo(mode) and \
+                not _es_captura_fallo(tipo):
+            return
         item = (frame, mode, tipo, dict(det or {}))
         if _es_captura_fallo(tipo):
             if len(cola) >= 12:
@@ -6555,11 +6668,23 @@ class App:
             caps = sorted(os.listdir(self._capture_dir))
             sobran = len(caps) - self._max_captures
             if sobran > 0:
+                # diag-66fc80ca: las capturas de loop/parada de
+                # la sesion no llegaron en el zip. La poda nunca
+                # borra capturas de ESTA sesion: son la evidencia
+                # del diagnostico que se va a mandar.
+                def _de_sesion(c):
+                    try:
+                        return os.path.getmtime(os.path.join(
+                            self._capture_dir, c)) >= _SESION_DESDE - 5
+                    except OSError:
+                        return False
                 normales = [c for c in caps
                             if not _es_captura_fallo(c)
-                            and not c.startswith("captura-envio-")]
+                            and not c.startswith("captura-envio-")
+                            and not _de_sesion(c)]
                 fallos = [c for c in caps
-                          if _es_captura_fallo(c)]
+                          if _es_captura_fallo(c)
+                          and not _de_sesion(c)]
                 for vieja in (normales + fallos)[:sobran]:
                     try:
                         os.remove(os.path.join(
@@ -7183,7 +7308,7 @@ class App:
                     recortes = {
                         "pantalla-completa.jpg": fr,
                         "banner-arriba-derecha.jpg":
-                            fr[:int(H * 0.30), int(W * 0.55):]}
+                            fr[:int(H * 0.42), int(W * 0.55):]}
                     descartado["recortes_omitidos"] = (
                         "inventario-derecha y centro-dialogo: "
                         "duplican la pantalla completa")
@@ -7712,8 +7837,21 @@ class App:
             clave = "mineria"
         else:
             return dict(self._recop_tiempos)
-        self._recop_tiempos[clave] = min(
-            180.0, self._recop_tiempos.get(clave, 0.0) + dt)
+        antes = self._recop_tiempos.get(clave, 0.0)
+        self._recop_tiempos[clave] = min(180.0, antes + dt)
+        if antes < 180.0 <= self._recop_tiempos[clave]:
+            # Jose: al juntar 3 min de un modulo, no seguir
+            # recopilando datos para Natalia de ese modulo:
+            # se pasa al que falte (o se envia si ya estan).
+            log("RECOPILACION_MODULO_COMPLETO", modulo=clave,
+                tiempos=dict(self._recop_tiempos),
+                nota="3 min juntados: ya no recopilo datos de "
+                     "este modulo, sigo con el que falte")
+            self._set_status(
+                "%s ya junto sus 3 min: ya no recopilo datos "
+                "de ese modulo, sigo con el que falte."
+                % {"darts": "Dardos", "hoops": "Canastas",
+                   "mineria": "Mineria"}.get(clave, clave))
         return dict(self._recop_tiempos)
 
     def _salir_minijuego_atascado(self, motivo="atasco"):
@@ -7849,15 +7987,19 @@ class App:
         elif not dev.get("esperando_actualizacion"):
             lleva = int(time.time() - self._dev_corrida_desde)
             _t = tiempos_recop
+            def _fmt_recop(clave):
+                v = _t[clave]
+                return "%d:%02d/3:00%s" % (
+                    v // 60, v % 60,
+                    " completo, ya no recopila" if v >= 180
+                    else "")
             self._dev_estado = (
                 "Modo desarrollo: recopilando 3 min cada "
-                "actividad antes de enviar — dardos %d:%02d/3:00, "
-                "canastas %d:%02d/3:00, minería %d:%02d/3:00 "
+                "actividad antes de enviar — dardos %s, "
+                "canastas %s, minería %s "
                 "(%d datos nuevos)."
-                % (_t["darts"] // 60, _t["darts"] % 60,
-                   _t["hoops"] // 60, _t["hoops"] % 60,
-                   _t["mineria"] // 60, _t["mineria"] % 60,
-                   aprendizaje_nuevo))
+                % (_fmt_recop("darts"), _fmt_recop("hoops"),
+                   _fmt_recop("mineria"), aprendizaje_nuevo))
             self._dev_reflejar()
 
     def _captura_para_envio(self, motivo=""):
@@ -8092,6 +8234,7 @@ class App:
                 self._recop_tiempos = {"darts": 0.0,
                                        "hoops": 0.0,
                                        "mineria": 0.0}
+                self._aviso_bloqueos_veces = {}
                 self._recop_ultimo_t = time.time()
                 dev["aprendizaje_enviado"] = getattr(
                     self, "_aprendizaje_total", 0)
@@ -8469,6 +8612,11 @@ class App:
         permitidas = self._actividades_permitidas()
         if not permitidas:
             return True
+        if permitidas and all(
+                self._modulo_recop_completo(m)
+                for m in permitidas) and \
+                not self._modulo_recop_completo("mineria"):
+            return True  # falta juntar los 3 min de mineria
         return all(self._cd_bloquea(m, ahora)
                    or self._aviso_bloqueada(m, ahora)
                    for m in permitidas)
@@ -8932,6 +9080,14 @@ class App:
             if estrategia.startswith("volver a mineria") \
                     and self._hacer().get("minar"):
                 self._mineria_activa = False
+            # diag-66fc80ca: la supresion se ponia DESPUES de
+            # _set_estado, asi que la propia transicion de la
+            # recuperacion disparaba la siguiente deteccion y
+            # agotaba las estrategias en el mismo segundo sin
+            # darles oportunidad. Supresion primero.
+            self._loop_suprimir_hasta_t = time.time() + 600
+            self._loop_suprimir_hasta = len(
+                getattr(self, "_loop_hist", [])) + 8
             self._set_estado("aprendiendo",
                              "recuperacion: " + estrategia)
             # Gracia corta, no otros 90 s (diag-9c03: 4 estrategias
@@ -8945,9 +9101,6 @@ class App:
             self._ultimo_avance = "recuperacion: " + estrategia
             self._pausa_progreso_acumulada = 0.0
             self._pausa_progreso_desde = None
-            self._loop_suprimir_hasta_t = time.time() + 600
-            self._loop_suprimir_hasta = len(
-                getattr(self, "_loop_hist", [])) + 4
             return True
         return False
 
@@ -9877,6 +10030,14 @@ class App:
                     if self._aviso_bloqueada(m, ahora)
                     and not self._cd_bloquea(m, ahora)]
         if not futuros:
+            if self._debe_minar(ahora) and \
+                    self._actividad_disponible(ahora) is None:
+                # Juegos con sus 3 min completos: mino a juntar
+                # los de mineria sin seguir recopilando juegos.
+                self._set_status(
+                    "Dardos y canastas ya juntaron sus 3 min: "
+                    "mino a juntar los de mineria.")
+                return False
             self._set_estado("buscando_item", "sin cooldown confirmado vigente")
             return True
         modo_primero, vence = min(futuros, key=lambda par: par[1])
@@ -11922,16 +12083,51 @@ try {
                     glifos.setdefault(d, []).append(img)
         aprendidos = (getattr(self, "cfg", {}) or {}).get(
             "digitos_%s_aprendidos" % tipo) or {}
+        # diag-66fc80ca: glifos aprendidos con etiqueta
+        # corrida en la calibracion de Jose (un 2 guardado
+        # como 8, un 7 como 2): el banner Basketball 425 se
+        # detectaba pero los segundos no se leian y el item
+        # se presionaba en loop. Todo aprendido se valida
+        # contra las plantillas de fabrica solas: si de
+        # fabrica clasifica como OTRO digito, la etiqueta
+        # esta mal y se descarta (y se limpia la calibracion).
+        fabrica = {d: list(v) for d, v in glifos.items()}
+        saneados, limpios = [], {}
         for d, lista in aprendidos.items():
             for filas in lista:
                 try:
                     bmp = np.array([[255 if c == "1" else 0
                                      for c in fila]
                                     for fila in filas], np.uint8)
-                    if bmp.size:
-                        glifos.setdefault(str(d), []).append(bmp)
+                    if not bmp.size:
+                        continue
+                    de_fabrica, conf_fab = _clasificar_glifo(
+                        bmp, fabrica)
+                    if de_fabrica is not None and \
+                            str(de_fabrica) != str(d):
+                        saneados.append({
+                            "etiqueta": str(d),
+                            "de_fabrica": str(de_fabrica),
+                            "confianza": conf_fab})
+                        continue
+                    glifos.setdefault(str(d), []).append(bmp)
+                    limpios.setdefault(str(d), []).append(filas)
                 except Exception:
                     pass
+        if saneados:
+            try:
+                self.cfg["digitos_%s_aprendidos" % tipo] = limpios
+                if all(hasattr(self, a) for a in
+                       ("cooldown_hasta", "intentos", "estado")):
+                    self._persistir()
+            except Exception:
+                pass
+            log("DIGITOS_APRENDIDOS_SANEADOS", tipo=tipo,
+                descartados=saneados,
+                nota="glifos aprendidos con etiqueta corrida "
+                     "descartados contra plantillas de fabrica; "
+                     "plantillas 2b/5b del banner 425 de "
+                     "diag-66fc80ca de fabrica")
         setattr(self, atributo, glifos)
         return glifos
 
@@ -12767,9 +12963,19 @@ try {
         fallos[act] = fallos.get(act, 0) + 1
         otras = [m for m in self._actividades_permitidas()
                  if m != act]
-        if fallos[act] < 2 or not otras:
+        if fallos[act] < 2:
             return None
         fallos[act] = 0
+        # diag-66fc80ca: aunque sea la unica marcada (o la
+        # otra tambien este bloqueada), tras 2 sin aviso se
+        # bloquea igual y se mina/espera: reintentar el mismo
+        # item en loop fue lo que mato la corrida.
+        veces_bloqueo = getattr(
+            self, "_aviso_bloqueos_veces", None)
+        if veces_bloqueo is None:
+            veces_bloqueo = self._aviso_bloqueos_veces = {}
+        veces_bloqueo[act] = veces_bloqueo.get(act, 0) + 1
+        bloqueo_s = min(480.0, 120.0 * veces_bloqueo[act])
         # diag-5401f7c6: cambiar self.actividad no bastaba; al
         # volver a buscando_item, _actividad_disponible elegía
         # otra vez dardos (canastas recién terminada) y loo peo
@@ -12777,12 +12983,21 @@ try {
         # 120 s: se prueba la otra o se mina, no se reintenta.
         if not hasattr(self, "_aviso_bloqueo_hasta"):
             self._aviso_bloqueo_hasta = {}
-        self._aviso_bloqueo_hasta[act] = time.time() + 120.0
-        self.actividad = otras[0]
+        self._aviso_bloqueo_hasta[act] = time.time() + bloqueo_s
+        self._retry_wait = 2.0  # la otra se prueba ya, sin
+        # heredar la espera creciente del item que no abrio
         self._loop_suprimir_hasta = len(
-            getattr(self, "_loop_hist", [])) + 6
+            getattr(self, "_loop_hist", [])) + 8
         self._loop_suprimir_hasta_t = time.time() + 90
+        if not otras:
+            log("AVISO_BLOQUEO_SIN_OTRA", actividad=act,
+                bloqueo_s=int(bloqueo_s),
+                nota="2 avisos no vistos y es la unica marcada: "
+                     "bloqueada, mino/espero sin reintentar en loop")
+            return None
+        self.actividad = otras[0]
         log("AVISO_CAMBIO_ACTIVIDAD", de=act, a=otras[0],
+            bloqueo_s=int(bloqueo_s),
             nota="2 avisos no vistos seguidos: no reintento el "
                  "mismo item hasta el loop, pruebo la otra "
                  "actividad marcada")
@@ -12821,6 +13036,19 @@ try {
         if not candidatos:
             return None
         candidatos.sort(key=lambda m: (rango(m), orden.index(m)))
+        # Jose: modulo con sus 3 min completos ya no recopila:
+        # si otro marcado aun falta por recopilar y esta
+        # disponible, ese va primero aunque la prioridad
+        # normal diga lo contrario.
+        incompletos = [m for m in candidatos
+                       if not self._modulo_recop_completo(m)]
+        if incompletos and len(incompletos) < len(candidatos):
+            return incompletos[0]
+        if not incompletos and self._hacer().get("minar") \
+                and not self._modulo_recop_completo("mineria"):
+            # Ambos juegos completos y falta mineria: a minar
+            # a juntar sus 3 min, no seguir jugando recopilando.
+            return None
         return candidatos[0]
 
     def _abrir_inventario(self, frame, modo):
@@ -13235,8 +13463,7 @@ try {
                 if h.get("confirmacion") is not None and \
                         h["confirmacion"] not in _CONFIRMACIONES:
                     continue
-                pred, _vel, _err, _dist, _esc = \
-                    _hoops_fila_norm(h)
+                pred = _hoops_fila_norm(h)[0]
                 preds.append(pred)
             except Exception:
                 pass
@@ -13345,9 +13572,11 @@ try {
         residuos = []
         for h in hist_ok:
             try:
-                pred, vel, err, dist, _esc = _hoops_fila_norm(h)
+                pred, vel, err, dist, _esc, aro_vx = \
+                    _hoops_fila_norm(h)
                 residuos.append(err - _hoops_modelo_predecir(
-                    beta, pred, vel, distancia_x_aro=dist))
+                    beta, pred, vel, distancia_x_aro=dist,
+                    aro_vx_px_s=aro_vx))
             except Exception:
                 pass
         # direcciones_vistas de canastas = signo de velocidad
@@ -13373,7 +13602,8 @@ try {
         _, conf = self._hoops_modelo()
         tip = ("±%.0fpx" % conf["error_tipico_px"]
                if conf["error_tipico_px"] is not None else "sin medir")
-        return ("Modelo canastas (diferencia+velocidad+latencia): "
+        return ("Modelo canastas (diferencia+velocidad+latencia"
+                "+aro lateral): "
                 "objetivo base %.0f · confianza %s "
                 "(%d tiros guardados, residuo histórico %s)"
                 % (self._objetivo_hoops(), conf["nivel"],
@@ -13514,6 +13744,15 @@ try {
             "lat_ms": (round(lat_press, 1)
                        if lat_press else None),
             "distancia_x_aro": detalle.get("distancia_x_aro"),
+            "distancia_x_aro_predicha": detalle.get(
+                "distancia_x_aro_predicha"),
+            "aro_cx": detalle.get("aro_cx"),
+            "aro_vx_px_s": detalle.get("aro_vx_px_s"),
+            "aro_vx_norm": (round(float(
+                detalle["aro_vx_px_s"]) / escala, 1)
+                if detalle.get("aro_vx_px_s") is not None
+                else None),
+            "aro_vy_px_s": detalle.get("aro_vy_px_s"),
             "plataforma_cy": detalle.get("plataforma_cy"),
             "aro_cy": detalle.get("aro_cy"),
             "resultado": detalle.get("resultado"),
@@ -14463,10 +14702,38 @@ try {
                    "modelo_confianza": det.get("modelo_confianza"),
                    "control_disparo": det.get("prediccion"),
                    "distancia_x_aro": det.get("distancia_x_aro"),
+                   "distancia_x_aro_predicha": det.get(
+                       "distancia_x_aro_predicha"),
+                   "aro_cx": det.get("aro_cx"),
+                   "aro_vx_px_s": det.get("aro_vx_px_s"),
+                   "aro_vy_px_s": det.get("aro_vy_px_s"),
                    "plataforma_cy": det.get("plataforma_cy"),
                    "aro_cy": det.get("aro_cy"),
                    "score_antes": score_antes,
-                   "score_despues": score_despues}
+                   "score_despues": score_despues,
+                   "vidas_antes": det.get("vidas_leidas"),
+                   "vidas_despues": _contar_vidas(frame)
+                   if frame is not None else None}
+        if (detalle["vidas_antes"] is not None
+                and detalle["vidas_despues"] is not None):
+            detalle["vidas_bajo"] = (
+                detalle["vidas_despues"]
+                < detalle["vidas_antes"])
+            detalle["vidas_subio"] = (
+                detalle["vidas_despues"]
+                > detalle["vidas_antes"])
+            detalle["confirmado_por_vidas"] = bool(
+                detalle["vidas_bajo"] or detalle["vidas_subio"])
+            if detalle["vidas_bajo"] and resultado == \
+                    "no_observable":
+                resultado = "corto" if (error_x or 0) < 0 \
+                    else "largo"
+                detalle["resultado"] = resultado
+                detalle["confirmacion"] = "vidas_bajaron"
+            if detalle["vidas_subio"] and resultado != "acierto":
+                resultado = "acierto"
+                detalle["resultado"] = resultado
+                detalle["confirmacion"] = "vidas_subieron"
         if dist:
             detalle["distancia_aro_px"] = dist
         if tiro.get("aro_teletransporte_confirmado") and \
@@ -14998,6 +15265,23 @@ try {
                         if modo_cd:
                             self._registrar_banner_cooldown(modo_cd, segundos)
                             continue
+                        if segundos is None and act_banner and \
+                                estado != "aviso":
+                            # diag-66fc80ca: banner que NOMBRA la
+                            # actividad (Basketball) visible pero
+                            # segundos ilegibles: es cooldown de
+                            # esa actividad aunque no se la haya
+                            # presionado recien. Registrar espera
+                            # corta en vez de presionarla en loop.
+                            log("BANNER_NOMBRADO_ILEGIBLE",
+                                actividad=act_banner, estado=estado,
+                                nota="banner nombra la actividad, "
+                                     "segundos ilegibles: cooldown "
+                                     "con espera corta, no presiono "
+                                     "el item en loop")
+                            self._registrar_banner_cooldown(
+                                act_banner, None)
+                            continue
                         if time.time() - self._banner_ignorado_log_t > 5:
                             self._banner_ignorado_log_t = time.time()
                             log("BANNER_IGNORADO_SIN_INTENTO",
@@ -15048,12 +15332,21 @@ try {
                                      "abierto: presion sin efecto, "
                                      "reintento varia punto/duracion"
                                      if _item_sigue else None)
+                            # Evidencia del banner en ese instante
+                            # (diag-66fc80ca: recopilacion sin
+                            # frames y banner fuera del recorte).
+                            Hf, Wf = frame.shape[:2]
+                            self._recop_frame(
+                                frame[:int(Hf * 0.42),
+                                      int(Wf * 0.45):],
+                                "aviso-no-detectado-banner",
+                                {"actividad": self.actividad})
                             self._registrar_aviso_no_detectado()
                             self._auto_diag("aviso-no-detectado")
                             self._set_status("No vi el aviso de jugar. Diagnóstico "
                                             "generado, mándaselo a Natalia. Sigo intentando.")
                             self._next_try = time.time() + self._retry_wait
-                            self._retry_wait = min(30.0, self._retry_wait * 2)
+                            self._retry_wait = min(10.0, self._retry_wait * 2)
                             self._set_estado("buscando_item", "reintento tras aviso no visto")
                         time.sleep(0.25); continue
                     # buscar item para iniciar la actividad disponible
@@ -16172,6 +16465,12 @@ try {
         # que plataforma/viento lo hagan alcanzable; el tiro
         # de calibracion queda pendiente de decision de Jose.
         compuerta_rojo_px = 60.0 * dist / 514.0
+        # Desempeno segun vidas leidas: con 1 vida no se
+        # arriesga un tiro mediocre, solo prediccion fina
+        # al rojo; con vidas de sobra manda la normal.
+        vidas_d = getattr(self, "_darts_vidas_est", None)
+        if vidas_d == 1:
+            compuerta_rojo_px = 35.0 * dist / 514.0
         if (fire and fase != "inicio"
                 and abs(pred_err) > compuerta_rojo_px):
             fire = False
@@ -16220,6 +16519,9 @@ try {
                                       None),
                "vidas_est": getattr(self, "_darts_vidas_est",
                                     None),
+               "vidas_leidas": getattr(
+                   self, "_darts_vidas_est", None),
+               "compuerta_rojo_px": round(compuerta_rojo_px, 1),
                "viento_px": round(wind, 1),
                "caida_px": round(drop_ef, 1), "latencia_ms": cfg["latency_ms"],
                "inicio_dardos": bool(getattr(self, "_inicio_dardos", False)),
@@ -16255,9 +16557,16 @@ try {
             f_plat, o_plat = self._grab_roi(sct, mon, plat_c[0] - 300, 0,
                                             plat_c[0] + 80, H)
             plat = detect_platform(f_plat, cfg.get("hoops_platform"), o_plat, 1.0, full)
-            f_rim, o_rim = self._grab_roi(sct, mon, rim_c[0] - 230, 0,
-                                          rim_c[0] + 230, H)
-            rim = detect_rim(f_rim, cfg.get("hoops_rim"), o_rim, 1.0, full)
+            # Jose: el aro cambia de lugar y en nivel alto se
+            # mueve lado a lado: franja ancha a la derecha, no
+            # solo +-230 del sitio aprendido.
+            f_rim, o_rim = self._grab_roi(
+                sct, mon, min(rim_c[0] - 230, W * 0.42), 0,
+                max(rim_c[0] + 230, W * 0.95), H)
+            rim = detect_rim(
+                f_rim,
+                (self._last_seen.get("rim")
+                 or cfg.get("hoops_rim")), o_rim, 1.0, full)
         ahora_h = time.time()
         salto = None
         for nombre, det_ in (("plataforma", plat), ("aro", rim)):
@@ -16280,7 +16589,33 @@ try {
                     if nombre == "plataforma":
                         plat = None
                     else:
+                        # Jose: el aro CAMBIA DE LUGAR (tras
+                        # encestar / nivel alto). Antes el salto
+                        # se descartaba sin actualizar la
+                        # referencia y el aro nuevo se rechazaba
+                        # para siempre. Ahora: este frame no se
+                        # dispara, se adopta el sitio nuevo y se
+                        # reinicia su velocidad lateral.
                         rim = None
+                        setattr(self, clave,
+                                (ahora_h, det_["cx"], det_["cy"]))
+                        self._last_seen["rim"] = [det_["cx"],
+                                                  det_["cy"]]
+                        self._prev_pred_err_hoops = None
+                        for _modo_vel in ("hoops_aro_x",
+                                          "hoops_aro_y"):
+                            (getattr(self, "_prev_por_modo", {})
+                             or {}).pop(_modo_vel, None)
+                        log("ARO_CAMBIO_LUGAR",
+                            desde=salto["desde"],
+                            hasta=salto["hasta"],
+                            nota="el aro cambio de lugar: adopto "
+                                 "el sitio nuevo, este frame no "
+                                 "disparo y sigo su movimiento "
+                                 "lateral desde ahi")
+                        self._recop_registrar(
+                            "hoops_aro_cambio_lugar", salto)
+                        salto = None
                     continue
             setattr(self, clave,
                     (ahora_h, det_["cx"], det_["cy"]))
@@ -16306,6 +16641,12 @@ try {
                                        "sin_deteccion")})
         dy = plat["y"] - rim["y"]
         vel = self._velocity(dy, "hoops")
+        # Aro lateral (Jose): velocidad x/y del aro y de la
+        # plataforma por separado; la dy ya trae el relativo
+        # vertical, falta el lateral para la llegada.
+        aro_vx = self._velocity(rim["cx"], "hoops_aro_x")
+        aro_vy = self._velocity(rim["cy"], "hoops_aro_y")
+        plat_vx = self._velocity(plat["cx"], "hoops_plat_x")
         # Escala del juego desde el aro (red ~70 px a 960):
         # objetivo/modelo/tolerancias en px escala 960, así
         # cambiar la resolución no contamina el aprendizaje.
@@ -16315,12 +16656,34 @@ try {
         objetivo_h = self._objetivo_hoops()
         beta_h, conf_h = self._hoops_modelo()
         distancia_h = rim["cx"] - plat["cx"]
+        # Distancia a la LLEGADA del balon: el aro sigue
+        # moviendose de lado durante el vuelo.
+        distancia_pred_h = distancia_h + aro_vx * \
+            HOOPS_TIEMPO_VUELO_S
         pred_err_h = _hoops_modelo_predecir(
-            beta_h, pred, vel, distancia_x_aro=distancia_h,
-            escala=escala_h)
+            beta_h, pred, vel,
+            distancia_x_aro=distancia_pred_h,
+            escala=escala_h, aro_vx_px_s=aro_vx)
         err = pred / escala_h - objetivo_h
         tol_h = min(float(cfg.get("hoops_tol", 8) or 8), 8.0)
         tol_err_h = max(14.0, tol_h * 2.5) * escala_h
+        # Vidas de pantalla en canastas (corazones Lives
+        # Left): lectura barata como mucho cada 0,5 s sobre
+        # el ultimo frame amplio; sin leer queda None.
+        if ahora_h - getattr(self, "_hoops_vidas_t", 0) > 0.5:
+            self._hoops_vidas_t = ahora_h
+            try:
+                _vv = _contar_vidas(
+                    getattr(self, "_last_full", None))
+            except Exception:
+                _vv = None
+            if _vv is not None:
+                self._hoops_vidas = _vv
+                self.cfg["hoops_vidas"] = _vv
+        vidas_h = getattr(self, "_hoops_vidas", None)
+        if vidas_h == 1:
+            # Ultima vida: solo tiro fino, no arriesgar.
+            tol_err_h *= 0.6
         prev_err_h = getattr(self, "_prev_pred_err_hoops", None)
         self._prev_pred_err_hoops = pred_err_h
         cruza_h = (prev_err_h is not None
@@ -16377,6 +16740,15 @@ try {
                "aro": [rim["x"], rim["y"], rim["w"], rim["h"]],
                "diferencia": round(dy, 1), "velocidad_px_s": round(vel, 1),
                "distancia_x_aro": round(rim["cx"] - plat["cx"], 1),
+               "distancia_x_aro_predicha": round(
+                   distancia_pred_h, 1),
+               "aro_cx": round(rim["cx"], 1),
+               "aro_vx_px_s": round(aro_vx, 1),
+               "aro_vy_px_s": round(aro_vy, 1),
+               "plataforma_vx_px_s": round(plat_vx, 1),
+               "aro_movimiento_lateral": bool(
+                   abs(aro_vx) > 15.0 * escala_h),
+               "tiempo_vuelo_estimado_s": HOOPS_TIEMPO_VUELO_S,
                "plataforma_cy": round(plat["cy"], 1),
                "aro_cy": round(rim["cy"], 1),
                "prediccion": round(pred, 1),
@@ -16386,6 +16758,7 @@ try {
                "error_px": round(pred_err_h, 1),
                "prediccion_error_px": round(pred_err_h, 1),
                "error_dy_px": round(err, 1),
+               "vidas_leidas": vidas_h,
                "modelo_confianza": conf_h,
                "latencia_total_ms": round(lat_h * 1000.0, 1),
                "tolerancia": tol_h,
@@ -16401,6 +16774,7 @@ try {
                 else "error_fuera_de_tolerancia")
         det["vel_max_disparo"] = vel_max
         return (f"Canastas: diferencia {dy:+.0f}px vel {vel:+.0f}px/s "
+                f"aro vx {aro_vx:+.0f}px/s "
                 f"objetivo {objetivo_h:+.0f}  error predicho "
                 f"{_error_visible(pred_err_h, 200.0 * escala_h)} "
                 f"(confianza {conf_h['nivel']}, "

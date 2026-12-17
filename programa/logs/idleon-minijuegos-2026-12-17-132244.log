@@ -1,0 +1,42 @@
+2026-12-17 13:22:44.942 [COOLDOWN_VENCIDO_LIMPIADO] actividades=['hoops']
+2026-12-17 13:22:44.942 [ESTADO_MAQUINA] de=cooldown a=buscando_item razon=venció un cooldown actividad=hoops
+2026-12-17 13:22:44.943 [AVANCE] avance=estado buscando_item (venció un cooldown) nivel=1 estado=buscando_item actividad=hoops
+2026-12-17 13:22:44.943 [COOLDOWN_VENCIDO_LIMPIADO] actividades=['hoops', 'darts']
+2026-12-17 13:22:44.943 [COOLDOWN_SALVAGUARDA] falta_s=2.00 sin_bajar_s=10.00 excedido_s=8.00 salidas=1 cooldown_hasta={'hoops': 2000012.0, 'darts': 2000110.0} nota=la cuenta no baja o se rearmó: salgo a re-detectar estado
+2026-12-17 13:22:44.943 [ESTADO_MAQUINA] de=cooldown a=aprendiendo razon=salvaguarda cooldown: re-detecto estado completo actividad=hoops
+2026-12-17 13:22:44.944 [COOLDOWN_SALVAGUARDA] falta_s=2.00 sin_bajar_s=10.00 excedido_s=8.00 salidas=2 cooldown_hasta={'hoops': 2000112.0, 'darts': 2000210.0} nota=la cuenta no baja o se rearmó: salgo a re-detectar estado
+2026-12-17 13:22:44.944 [LOOP_DETECTADO] motivo=loop tipo_deteccion=cooldown_rearmado secuencia=['cooldown', 'aprendiendo'] repeticiones=2 conteos={'estado:aprendiendo': 1} duracion_s=10.00 estado=cooldown actividad=hoops estado_completo={} sonda_disponible=False nota=detengo la corrida y genero diagnóstico para Natalia
+2026-12-17 13:22:44.944 [ESTADO_MAQUINA] de=cooldown a=pausa razon=loop detectado: detengo la corrida actividad=hoops
+2026-12-17 13:22:44.962 [ERROR] contexto=captura de fallo loop-detectado detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5108, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5025, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:22:44.962 [LOOP_DETENIDO] diagnostico=x.zip
+2026-12-17 13:22:44.962 [ERROR] contexto=parada motivo=loop detalle=entré en un loop sin avanzar ni aprender nada nuevo nota=me detuve por esto; en modo desarrollo mando el diagnóstico solo con captura
+2026-12-17 13:22:44.963 [ERROR] contexto=captura de fallo parada-loop detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5108, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5025, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:22:44.963 [ERROR] contexto=captura pantalla de fallo parada-pantalla-loop detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 5130, in _captura_pantalla_fallo
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 13:22:45.038 [BANNER_RECHAZADO] nota=azul sin geometría de banner (¿panel de misiones?) comp=[182, 45, 221, 115] zona=[432, 160]
+2026-12-17 13:22:45.171 [BANNER_DIGITOS_PLANTILLA] digitos=300 confianzas=[0.96, 0.91, 0.91]
+2026-12-17 13:22:45.172 [APRENDIZAJE] tipo=digito aprendido banner=3 total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 13:22:45.173 [DIGITO_APRENDIDO] tipo=banner digito=3 conocidos=['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 13:22:45.175 [BANNER_LECTURA] patron=300 segundos=300 actividad=hoops ms=109.50 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 13:22:45.175 [BANNER_COOLDOWN] segundos=300 actividad=hoops frac_azul=0.20
+2026-12-17 13:22:45.175 [COOLDOWN_RELECTURA] actividad=hoops segundos=300 razon=banner leído nota=ya estaba confirmado, no rearmo watchdogs

@@ -1,0 +1,7 @@
+2026-12-17 12:29:26.459 [CHECKBOXES_HACER] hacer={'minar': False, 'darts': False, 'hoops': False} corriendo=True nota=elección de Jose; se guarda y aplica sin reiniciar
+2026-12-17 12:29:26.462 [CHECKBOXES_HACER] hacer={'minar': True, 'darts': True, 'hoops': False} corriendo=True nota=elección de Jose; se guarda y aplica sin reiniciar
+2026-12-17 12:29:27.253 [CAPTURA] tipo=loop-detectado modo=hoops archivo=20261217-122927-245-hoops-loop-detectado.jpg
+2026-12-17 12:29:27.265 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122927-258-hoops-antes-del-tiro.jpg
+2026-12-17 12:29:27.276 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122927-269-hoops-antes-del-tiro.jpg
+2026-12-17 12:29:27.288 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122927-280-hoops-antes-del-tiro.jpg
+2026-12-17 12:29:27.299 [CAPTURA] tipo=antes-del-tiro modo=hoops archivo=20261217-122927-292-hoops-antes-del-tiro.jpg

@@ -1,0 +1,12 @@
+2026-12-17 18:13:12.451 [ERROR] contexto=captura de fallo tiro-resultado-corto detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 6093, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 6010, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 18:13:12.452 [RESULTADO_SIN_CONFIRMAR_NO_APRENDE] actividad=hoops resultado_crudo=corto motivo=resultado_sin_confirmar nota=ambiguo/sin confirmar: no cuenta acierto/fallo ni mueve objetivo/modelo
+2026-12-17 18:13:12.452 [PARTIDA_INICIADA] actividad=hoops origen=partida en curso nota=conteo de acertadas/falladas y vidas desde aqui
+2026-12-17 18:13:12.452 [RESULTADO_NO_OBSERVABLE] actividad=hoops sin_confirmar=1 error_x=-80.00 control_disparo=-28.80 velocidad_disparo=259.00 observaciones=[] resultado_crudo_sin_confirmar=corto confirmado=False error_medido=False

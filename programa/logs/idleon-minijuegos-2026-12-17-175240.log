@@ -1,0 +1,5 @@
+2026-12-17 17:52:40.663 [CLIC_BLOQUEADO_SIN_FOCO] motivo=mandando diagnóstico por WhatsApp nota=no clico a ciegas: el destino no es el juego
+2026-12-17 17:52:40.663 [DIAGNOSTICO_OMITIDO_ENVIANDO] motivo=actualizacion_periodica nota=mandando el diagnóstico: no reescribo el zip
+2026-12-17 17:52:40.663 [TOGGLE_IGNORADO_ENVIANDO] fuente=F8 nota=mandando el diagnóstico: todo detenido, el foco es de Chrome/WhatsApp
+2026-12-17 17:52:40.663 [PARADA_DURANTE_ENVIO] motivo=prueba detalle=parada durante envio nota=queda anotada; su envío sale al terminar el envío en curso, sin robar el foco
+2026-12-17 17:52:40.663 [ACTUALIZACION_POSPUESTA_ENVIANDO] version=9999 nota=no actualizo ni reinicio mientras mando el diagnóstico

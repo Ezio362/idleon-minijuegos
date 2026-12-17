@@ -1,0 +1,14 @@
+2026-12-17 12:58:01.842 [BANNER_LECTURA] patron=100 segundos=100 actividad=hoops ms=66.90 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:58:01.842 [BANNER_COOLDOWN] segundos=100 actividad=hoops frac_azul=0.36
+2026-12-17 12:58:01.861 [BANNER_RECHAZADO] nota=azul sin geometría de banner (¿panel de misiones?) comp=[182, 45, 221, 115] zona=[432, 160]
+2026-12-17 12:58:01.880 [BANNER_LECTURA] patron=40 segundos=40 actividad=hoops ms=2.70 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:58:01.880 [BANNER_COOLDOWN] segundos=40 actividad=hoops frac_azul=0.37
+2026-12-17 12:58:01.896 [BANNER_LECTURA] patron=489 segundos=489 actividad=darts ms=2.30 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:58:01.897 [BANNER_COOLDOWN] segundos=489 actividad=darts frac_azul=0.37
+2026-12-17 12:58:01.952 [BANNER_LECTURA] patron=489 segundos=489 actividad=hoops ms=2.40 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:58:01.952 [BANNER_COOLDOWN] segundos=489 actividad=hoops frac_azul=0.19
+2026-12-17 12:58:01.993 [MINERIA_CALIBRACION] fase=inicio_v3 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] nota=barrido 0.25-0.70 midiendo EXP de los avisos abajo a la izquierda por bloque (la metrica por movimiento dio cero en diag-2381)
+2026-12-17 12:58:01.994 [MINERIA_CALIBRACION] fase=intervalo intervalo_s=0.50 duracion_s=6.00 nota=Ctrl cada 0.50 s, respuesta por pulsación
+2026-12-17 12:58:02.034 [XP_MINERIA] xp=6000/13763 ganada_desde_inicio=0 barra_frac=0.44
+2026-12-17 12:58:02.034 [XP_MINERIA] xp=6500/13763 ganada_desde_inicio=500 barra_frac=0.47
+2026-12-17 12:58:02.034 [XP_MINERIA] xp=100/15000 ganada_desde_inicio=7863 barra_frac=0.01

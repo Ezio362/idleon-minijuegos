@@ -1,0 +1,59 @@
+2026-12-17 12:53:21.789 [BANNER_LECTURA] patron=19 segundos=19 actividad=darts ms=7.00 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:53:21.789 [BANNER_COOLDOWN] segundos=19 actividad=darts frac_azul=0.22
+2026-12-17 12:53:21.792 [APRENDIZAJE] tipo=digito aprendido banner=1 total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 12:53:21.793 [DIGITO_APRENDIDO] tipo=banner digito=1 conocidos=['1'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:53:21.793 [APRENDIZAJE_REPETIDO] tipo=digito aprendido banner=9 nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:53:21.793 [DIGITO_APRENDIDO] tipo=banner digito=9 conocidos=['9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:53:21.796 [BANNER_OCR] texto=Darts | You have to wait another 247 seconds to play! segundos=247 actividad=darts
+2026-12-17 12:53:21.796 [BANNER_OCR_DESCARTADO] segundos=247 patron_glifos=?? nota=OCR no cuadra con los glifos vistos: no etiqueta ni manda
+2026-12-17 12:53:21.797 [APRENDIZAJE_REPETIDO] tipo=digito aprendido banner=1 nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:53:21.797 [BANNER_LECTURA] patron=?? segundos=None actividad=darts ms=6.40 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:53:21.797 [DIGITO_APRENDIDO] tipo=banner digito=1 conocidos=['1'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:53:21.797 [BANNER_COOLDOWN] segundos=None actividad=darts frac_azul=0.22
+2026-12-17 12:53:21.797 [APRENDIZAJE_REPETIDO] tipo=digito aprendido banner=9 nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:53:21.798 [DIGITO_APRENDIDO] tipo=banner digito=9 conocidos=['9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:53:21.798 [BANNER_OCR_INCONSISTENTE] actividad=darts segundos=247 esperado=19 nota=OCR no cuadra con la cuenta anterior: no lo acepto como tiempo
+2026-12-17 12:53:21.816 [ERROR] contexto=diagnostico periodico detalle=AttributeError: 'App' object has no attribute 'stats'. Did you mean: 'status'?
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4491, in _hilo
+    ruta = self.create_diagnostic(motivo,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4514, in create_diagnostic
+    return self._create_diagnostic_locked(motivo, automatico)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4518, in _create_diagnostic_locked
+    self._summary("diagnóstico " + motivo)
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 3047, in _summary
+    s = self.stats
+        ^^^^^^^^^^
+AttributeError: 'App' object has no attribute 'stats'. Did you mean: 'status'?
+2026-12-17 12:53:21.862 [BANNER_DIGITOS_PLANTILLA] digitos=300 confianzas=[0.96, 0.91, 0.91]
+2026-12-17 12:53:21.863 [APRENDIZAJE_REPETIDO] tipo=digito aprendido banner=3 nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:53:21.863 [DIGITO_APRENDIDO] tipo=banner digito=3 conocidos=['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] nota=glifo etiquetado por la cuenta regresiva/OCR y guardado para leer más rápido
+2026-12-17 12:53:21.864 [BANNER_LECTURA] patron=300 segundos=300 actividad=hoops ms=44.90 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 12:53:21.864 [BANNER_COOLDOWN] segundos=300 actividad=hoops frac_azul=0.20
+2026-12-17 12:53:21.866 [BANNER_RECHAZADO] nota=azul sin geometría de banner (¿panel de misiones?) comp=[182, 45, 221, 115] zona=[432, 160]
+2026-12-17 12:53:21.867 [OCR_WINDOWS_NO_DISPONIBLE] motivo=no es Windows nota=sigo con plantillas de dígitos
+2026-12-17 12:53:21.867 [BANNER_BASE_PERSISTENTE] actividad=hoops nota=banner ilegible persistente sin diálogo ni minijuego: rechazo de esta actividad, cooldown ilegible con espera corta
+2026-12-17 12:53:21.867 [ERROR] contexto=captura de fallo cooldown-ilegible-hoops detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4205, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4122, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 12:53:21.868 [BANNER_ILEGIBLE_ESPERA_CORTA] actividad=hoops veces=1 espera_s=20 nota=no pude leer los segundos: espera corta y reintento, el banner real manda
+2026-12-17 12:53:21.868 [COOLDOWN] actividad=hoops segundos=20 razon=banner sin número legible, espera corta de re-verificación confirmado=True tiempo_confirmado=False previo_restante_s=None hasta=20:53:45 nota=tiempo no confirmado, re-verificable en 20 s
+2026-12-17 12:53:21.868 [AVANCE] avance=cooldown leído/entrado (hoops 20 s) nivel=0 estado=aviso actividad=hoops
+2026-12-17 12:53:21.868 [ESTADO_MAQUINA] de=aviso a=buscando_item razon=hoops en cooldown confirmado, pruebo darts actividad=darts
+2026-12-17 12:53:21.868 [AVANCE] avance=estado buscando_item (hoops en cooldown confirmado, pruebo darts) nivel=1 estado=buscando_item actividad=darts
+2026-12-17 12:53:21.868 [MINERIA_INICIO] hacer={'minar': True, 'darts': True, 'hoops': True} minara_s=300 hasta_que_venza=darts tiempo_confirmado=True intervalo_ctrl_s=0.50 nota=actividades marcadas en cooldown: mino con Ctrl derecho y recojo minerales hasta que venza la primera
+2026-12-17 12:53:21.868 [MINERIA_CALIBRACION] fase=inicio_v3 pendientes=[0.5, 0.35, 0.65, 0.4, 0.55, 0.3, 0.45, 0.6, 0.25, 0.7] ya_medidos=[] nota=barrido 0.25-0.70 midiendo EXP de los avisos abajo a la izquierda por bloque (la metrica por movimiento dio cero en diag-2381)
+2026-12-17 12:53:21.868 [MINERIA_CALIBRACION] fase=intervalo intervalo_s=0.50 duracion_s=6.00 nota=Ctrl cada 0.50 s, respuesta por pulsación
+2026-12-17 12:53:22.080 [PLANTILLA_DEBIL] nombre=balon confianza=0.36 umbral=0.72
+2026-12-17 12:53:22.299 [PLANTILLA_DEBIL] nombre=dardos confianza=0.46 umbral=0.72
+2026-12-17 12:53:22.307 [OCR_WINDOWS_NO_DISPONIBLE] motivo=no es Windows nota=sigo con plantillas de dígitos
+2026-12-17 12:53:22.307 [XP_MINERIA_SIN_LEER] texto=142//84 barra_frac=0.17 nota=número de XP no legible por glifos (puede traer 0/9 aún sin plantilla); muestro la barra y dejo evidencia
+2026-12-17 12:53:22.338 [MINERIA_MINERAL] tipo=oro pos=[115, 272] drop=[115, 272] visibles=3 intento=1 confianza=0.96 fuente=contorno nota=clic para recogerlo; pauso el Ctrl mientras tanto y verifico que desaparezca

@@ -1,0 +1,10 @@
+2026-12-17 18:49:25.305 [ERROR] contexto=persistir estado detalle=AttributeError: 'App' object has no attribute 'intentos'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 8688, in _persistir
+    self.cfg["intentos"] = self.intentos
+                           ^^^^^^^^^^^^^
+AttributeError: 'App' object has no attribute 'intentos'
+2026-12-17 18:49:25.308 [BANNER_LECTURA] patron=437 segundos=437 actividad=darts ms=9.20 nota=glifos primero; OCR solo si faltan dígitos
+2026-12-17 18:49:25.308 [BANNER_COOLDOWN] segundos=437 actividad=darts frac_azul=0.07
+2026-12-17 18:49:25.309 [AVISO_CAMBIO_ACTIVIDAD] de=darts a=hoops bloqueo_s=120 nota=2 avisos no vistos seguidos: no reintento el mismo item hasta el loop, pruebo la otra actividad marcada
+2026-12-17 18:49:25.354 [EXIT_ATASCO_MINIJUEGO] actividad=hoops intento=1 punto=[924, 974] motivo=loop nota=atascado en minijuego: solo EXIT y sigo recopilando, no paro ni mando el archivo

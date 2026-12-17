@@ -1,0 +1,48 @@
+2026-12-17 12:52:57.337 [PARTIDA_TERMINADA] actividad=darts origen=jugando game_over={'filas': []} intentos={'clics': 0, 'aciertos': 0, 'fallos': 0} nota=«Game over» en pantalla: clic en EXIT para reclamar y volver al flujo, no sigo clicando la partida
+2026-12-17 12:52:57.848 [LOOP_DETECCION_EPISODIO] deteccion=1 tipo_deteccion=alternancia secuencia=['estado:jugando', 'estado:aprendiendo'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.848 [RECUPERACION_INTENTO] estrategia=re-detectar estado desde cero motivo=loop sin hitos ni aprendizaje estado=aprendiendo actividad=hoops intentos=['re-detectar estado desde cero'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.848 [LOOP_DETECCION_EPISODIO] deteccion=2 tipo_deteccion=alternancia secuencia=['estado:jugando', 'estado:aprendiendo'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.848 [RECUPERACION_INTENTO] estrategia=cerrar/abrir inventario (ITEMS) motivo=loop sin hitos ni aprendizaje estado=aprendiendo actividad=hoops intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.848 [LOOP_DETECCION_EPISODIO] deteccion=3 tipo_deteccion=estado_repetido secuencia=['estado:aprendiendo'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.848 [RECUPERACION_INTENTO] estrategia=cambiar de actividad marcada motivo=loop sin hitos ni aprendizaje estado=aprendiendo actividad=hoops intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)', 'cambiar de actividad marcada'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.848 [LOOP_DETECCION_EPISODIO] deteccion=4 tipo_deteccion=estado_repetido secuencia=['estado:aprendiendo'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.848 [RECUPERACION_AGOTADA] intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)', 'cambiar de actividad marcada'] atasco_s=0.00 nota=episodio de atasco sin hito ni aprendizaje nuevo: paro y mando el diagnostico ya, sin esperar datos nuevos ni 5 min
+2026-12-17 12:52:57.848 [LOOP_DETECTADO] motivo=loop tipo_deteccion=estado_repetido secuencia=['estado:aprendiendo'] repeticiones=9 conteos={'estado:jugando': 9, 'estado:aprendiendo': 9} duracion_s=0.00 estado=aprendiendo actividad=darts estado_completo={} sonda_disponible=False nota=detengo la corrida y genero diagnóstico para Natalia
+2026-12-17 12:52:57.852 [ERROR] contexto=captura de fallo loop-detectado detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4205, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4122, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 12:52:57.852 [LOOP_DETENIDO] diagnostico=diag.zip
+2026-12-17 12:52:57.853 [LOOP_DETECCION_EPISODIO] deteccion=1 tipo_deteccion=estado_repetido secuencia=['estado:buscando_item'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.853 [RECUPERACION_INTENTO] estrategia=re-detectar estado desde cero motivo=loop sin hitos ni aprendizaje estado=jugando actividad=hoops intentos=['re-detectar estado desde cero'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.853 [LOOP_DETECCION_EPISODIO] deteccion=2 tipo_deteccion=estado_repetido secuencia=['estado:buscando_item'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.853 [RECUPERACION_INTENTO] estrategia=cerrar/abrir inventario (ITEMS) motivo=loop sin hitos ni aprendizaje estado=aprendiendo actividad=hoops intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.853 [LOOP_DETECCION_EPISODIO] deteccion=3 tipo_deteccion=estado_repetido secuencia=['estado:buscando_item'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.853 [RECUPERACION_INTENTO] estrategia=cambiar de actividad marcada motivo=loop sin hitos ni aprendizaje estado=aprendiendo actividad=hoops intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)', 'cambiar de actividad marcada'] nota=atasco sin informacion nueva: intento recuperarme solo antes de parar
+2026-12-17 12:52:57.853 [LOOP_DETECCION_EPISODIO] deteccion=4 tipo_deteccion=estado_repetido secuencia=['estado:buscando_item'] nota=si la recuperacion no lo saca, la siguiente deteccion para y manda el diagnostico
+2026-12-17 12:52:57.853 [RECUPERACION_AGOTADA] intentos=['re-detectar estado desde cero', 'cerrar/abrir inventario (ITEMS)', 'cambiar de actividad marcada'] atasco_s=0.00 nota=episodio de atasco sin hito ni aprendizaje nuevo: paro y mando el diagnostico ya, sin esperar datos nuevos ni 5 min
+2026-12-17 12:52:57.853 [LOOP_DETECTADO] motivo=loop tipo_deteccion=estado_repetido secuencia=['estado:buscando_item'] repeticiones=18 conteos={'estado:buscando_item': 18} duracion_s=0.00 estado=aprendiendo actividad=darts estado_completo={} sonda_disponible=False nota=detengo la corrida y genero diagnóstico para Natalia
+2026-12-17 12:52:57.854 [ERROR] contexto=captura de fallo loop-detectado detalle=AttributeError: module 'mss' has no attribute 'mss'
+Traceback (most recent call last):
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4205, in _captura_fallo
+    frame, _ = self._grab()
+               ^^^^^^^^^^^^
+  File "/home/hatch/workspace/idleon-minigames/programa/idleon_minijuegos.py", line 4122, in _grab
+    with getattr(mss, "MSS", mss.mss)() as sct:
+                             ^^^^^^^
+AttributeError: module 'mss' has no attribute 'mss'
+2026-12-17 12:52:57.854 [LOOP_DETENIDO] diagnostico=diag.zip
+2026-12-17 12:52:57.854 [APRENDIZAJE] tipo=ore recogido 1 total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 12:52:57.854 [APRENDIZAJE_REPETIDO] tipo=ore recogido 2 nota=mismo tipo ya aprendido en este episodio: no reinicia watchdogs ni cuenta dato nuevo
+2026-12-17 12:52:57.854 [AVANCE] avance=partida terminada (hoops) nivel=0 estado=jugando actividad=hoops
+2026-12-17 12:52:57.854 [AVANCE_REPETIDO_SIN_REINICIO] avance=partida terminada (hoops) nota=ya conto en este episodio sin hito nuevo
+2026-12-17 12:52:57.854 [SIN_CLIC_JUGANDO] actividad=hoops aviso=1 segundos=16.00 inicio_dardos=False lanzamientos_inicio=0 tol_extra_dardos=1.00 stats={'frames': 31, 'con_deteccion': 31, 'ang_min': None, 'ang_max': None, 'err_min': -36.0, 'err_max': -36.0, 'razones': {'error_fuera_de_tolerancia': 31}, 'dif_min': -60.0, 'dif_max': -60.0} ultimo_det={'angulo_deg': None, 'impacto_y': None, 'error_px': -36.0, 'tolerancia': 8.0, 'caida_px': None, 'razon_no_clic': 'error_fuera_de_tolerancia', 'diferencia': -60.0, 'objetivo': -24.0} nota=sin clic: sigo observando y el diagnóstico trae estos valores (ángulo, objetivo y rango visto)
+2026-12-17 12:52:57.854 [OBJETIVO_INALCANZABLE] actividad=hoops objetivo_antes=-24.00 objetivo_sesion=-60.00 err_min=-36.00 err_max=-36.00 dif_min=-60.00 dif_max=-60.00 nota=el objetivo no se alcanza con el aro en esta posición: tiro en el extremo más cercano y aprendo del resultado
+2026-12-17 12:52:57.854 [APRENDIZAJE] tipo=objetivo inalcanzable corregido (hoops) total=1 nota=sigo aprendiendo: no hay paro de emergencia mientras haya informacion nueva
+2026-12-17 12:52:57.855 [DESARROLLO_PRUEBA_ENVIO] nota=Jose dio al botón Probar envío a Natalia
+2026-12-17 12:52:58.156 [LOOP_PRUEBA_DIAG] detalle=x

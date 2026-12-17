@@ -36,6 +36,28 @@ RECOPILACION_POR_ACTIVIDAD_S = 180.0
 ACTIVIDADES_RECOPILACION = ("darts", "hoops", "mineria")
 
 
+def modulo_completo(tiempos_actividad, modulo):
+    """Jose 2026-12-17: al juntar 3 min de un modulo, no
+    seguir recopilando datos para Natalia de ese modulo."""
+    return float((tiempos_actividad or {}).get(modulo) or 0) \
+        >= RECOPILACION_POR_ACTIVIDAD_S
+
+
+def modulos_completos(tiempos_actividad):
+    return [m for m in ACTIVIDADES_RECOPILACION
+            if modulo_completo(tiempos_actividad, m)]
+
+
+def siguiente_modulo_recopilacion(tiempos_actividad):
+    """Primer modulo que aun falta por recopilar, en la
+    prioridad de Jose: canastas, dardos, mineria. None si
+    los tres ya juntaron sus 3 min."""
+    for m in ("hoops", "darts", "mineria"):
+        if not modulo_completo(tiempos_actividad, m):
+            return m
+    return None
+
+
 def faltan_recopilacion(tiempos_actividad):
     """{actividad: segundos que faltan} para 3 min cada una."""
     tiempos = tiempos_actividad or {}
