@@ -192,17 +192,26 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
             # calibracion.json): se ignora ese archivo, no se
             # bloquea toda la actualización.
             continue
-        contenido = cliente.leer_archivo(item["ruta_repo"])
+        contenido = None
+        # raw primero; si el CDN sirve una copia vieja del
+        # archivo (hash distinto: verificado 2026-12-17, raw
+        # devolvió -6/-7/-8 alternando aun con cache-busting),
+        # reintentar raw una vez y luego bajarlo por la API,
+        # que no pasa por ese caché. Solo se acepta con el
+        # hash exacto de version.json.
+        for leer in (cliente.leer_archivo, cliente.leer_archivo,
+                     cliente.leer_archivo_api):
+            try:
+                candidato = leer(item["ruta_repo"])
+            except Exception:
+                candidato = None
+            if candidato is not None and \
+                    sha256_hex(candidato) == item.get("sha256"):
+                contenido = candidato
+                break
         if contenido is None:
-            return False, "no se pudo bajar " + item["ruta_repo"]
-        if sha256_hex(contenido) != item.get("sha256"):
-            # Puede ser caché a mitad de subida (version.json de
-            # una versión y archivo de otra): reintentar una vez
-            # antes de declarar el error.
-            contenido = cliente.leer_archivo(item["ruta_repo"])
-            if contenido is None or \
-                    sha256_hex(contenido) != item.get("sha256"):
-                return False, "hash no coincide: " + item["ruta_repo"]
+            return False, ("hash no coincide ni por raw ni por "
+                           "API: " + item["ruta_repo"])
         descargados.append((destino, contenido))
     if not descargados:
         return False, "version.json sin archivos actualizables"

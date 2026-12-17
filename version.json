@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-8",
- "fecha": "2026-12-17T11:39:05+00:00",
- "notas": "Boton Actualizar y revision automatica sin cache de verdad: cache-busting unico por peticion y headers no-cache; si raw devuelve una version menor o igual (cache CDN, le paso a la -5 el 2026-12-17 04:37 existiendo -6 y -7) o falla, se confirma por la API de GitHub antes de decir que no hay nueva. La Salida dice que version hay en GitHub y cual tienes tu; sin red dice que no pudo revisar, no que estas en la ultima.",
+ "version": "2026.12.17-9",
+ "fecha": "2026-12-17T11:39:44+00:00",
+ "notas": "Prevencion anti-cache completa: revision con cache-busting unico y respaldo por API de GitHub si raw devuelve version menor/igual o falla; al aplicar, un archivo que raw sirva viejo (hash distinto) se baja por la API y solo se acepta con hash exacto. La Salida dice que version hay en GitHub y cual tienes tu.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "2999f9a85db6ac3386d873ad7e6f48a07101e12c227cad8b2e27fa30e365ffe6"
+   "sha256": "f12c1e44002a52612854f9d9c40aad21807e6e597610b3cd1e6297a28fe5bf88"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "b68e1f5f6496b48097e287b082156a6602d46c5f7cddeb46bae2f0be46bd30a2"
+   "sha256": "aa682e3daf236b5323e75951f30c83671c66e8f534ba560c0aaa36cc00317ec0"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
