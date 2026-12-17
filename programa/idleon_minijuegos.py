@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-7"
+PROGRAMA_VERSION = "2026.12.17-8"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -3623,10 +3623,26 @@ class App:
         # cualquier momento del modo desarrollo). Si la última
         # verificación falló, no reintentar cada 30 s en silencio.
         if time.time() >= getattr(self, "_dev_proxima_revision", 0):
-            nueva = _desarrollo.hay_version_nueva(
-                cliente, PROGRAMA_VERSION)
-            if nueva:
-                self._dev_actualizar(cliente, nueva)
+            # Confirmar por API solo cada ~10 min (límite sin
+            # token); raw ya va sin caché en cada revisión.
+            confirmar = time.time() >= getattr(
+                self, "_dev_proxima_api", 0)
+            if confirmar:
+                self._dev_proxima_api = time.time() + 600
+            rev = _desarrollo.revisar_version(
+                cliente, PROGRAMA_VERSION,
+                confirmar_api=confirmar)
+            vista = rev["version_github"] or ("error: " +
+                                              rev["error"])
+            if vista != getattr(self, "_dev_version_vista", None):
+                self._dev_version_vista = vista
+                log("DESARROLLO_REVISION_VERSION",
+                    version_github=rev["version_github"],
+                    version_propia=PROGRAMA_VERSION,
+                    via=rev["via"] or "-",
+                    error=rev["error"] or "-")
+            if rev["nueva"]:
+                self._dev_actualizar(cliente, rev["nueva"])
                 return
         atasco = bool(getattr(self, "_sin_avance_info", None)
                       or getattr(self, "_loop_info", None))
@@ -3960,17 +3976,39 @@ class App:
                         detalle="sin modulo desarrollo")
                     return
                 cliente = _desarrollo.GitHubLectura()
-                nueva = _desarrollo.hay_version_nueva(
+                # Manual: siempre sin caché y confirmado por la
+                # API si raw devuelve menor/igual (caché CDN).
+                rev = _desarrollo.revisar_version(
                     cliente, PROGRAMA_VERSION)
-                if not nueva:
+                if rev["error"]:
                     self._dev_estado = (
-                        "Ya estás en la última versión (%s)."
-                        % PROGRAMA_VERSION)
-                    log("ACTUALIZAR_MANUAL_SIN_NUEVA",
-                        version=PROGRAMA_VERSION)
+                        "No pude revisar GitHub (%s). Tú tienes "
+                        "la %s; intenta de nuevo en un rato."
+                        % (rev["error"], PROGRAMA_VERSION))
+                    log("ACTUALIZAR_MANUAL_ERROR",
+                        detalle=rev["error"],
+                        version_propia=PROGRAMA_VERSION)
                     return
+                if not rev["nueva"]:
+                    self._dev_estado = (
+                        "Ya estás en la última versión: GitHub "
+                        "tiene la %s y tú tienes la %s."
+                        % (rev["version_github"],
+                           PROGRAMA_VERSION))
+                    log("ACTUALIZAR_MANUAL_SIN_NUEVA",
+                        version_github=rev["version_github"],
+                        version_propia=PROGRAMA_VERSION,
+                        via=rev["via"])
+                    return
+                nueva = rev["nueva"]
+                self._dev_estado = (
+                    "GitHub tiene la %s y tú tienes la %s. "
+                    "Actualizando…" % (rev["version_github"],
+                                        PROGRAMA_VERSION))
                 log("ACTUALIZAR_MANUAL_NUEVA",
-                    version=nueva.get("version"))
+                    version_github=nueva.get("version"),
+                    version_propia=PROGRAMA_VERSION,
+                    via=rev["via"])
                 self._dev_actualizar(cliente, nueva)
             except Exception as e:
                 self._dev_estado = ("Error al actualizar: %s" % e)

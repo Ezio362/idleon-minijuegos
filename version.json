@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-7",
- "fecha": "2026-12-17T11:36:22+00:00",
- "notas": "Al mandar el diagnostico por WhatsApp Web en modo desarrollo tambien manda una captura de pantalla de la PC (ventana del juego + ventana del programa) como imagen en el mismo chat; la captura queda dentro del diagnostico y si falla el error sale en la Salida y el archivo se manda igual.",
+ "version": "2026.12.17-8",
+ "fecha": "2026-12-17T11:39:05+00:00",
+ "notas": "Boton Actualizar y revision automatica sin cache de verdad: cache-busting unico por peticion y headers no-cache; si raw devuelve una version menor o igual (cache CDN, le paso a la -5 el 2026-12-17 04:37 existiendo -6 y -7) o falla, se confirma por la API de GitHub antes de decir que no hay nueva. La Salida dice que version hay en GitHub y cual tienes tu; sin red dice que no pudo revisar, no que estas en la ultima.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,27 +11,17 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "a6e65ef9064774e1854491c81a5dd9e7e570783e5384d51b3a6372ff757de75d"
+   "sha256": "2999f9a85db6ac3386d873ad7e6f48a07101e12c227cad8b2e27fa30e365ffe6"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "ecc853f794bee11c5e61378fd2951da28a7e45f2220bdc6e6839226bbea209ab"
+   "sha256": "b68e1f5f6496b48097e287b082156a6602d46c5f7cddeb46bae2f0be46bd30a2"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "76193ba48fb7de70dde4de028b5d5ffa6f3754f0cd26caf9fad3e33eac07817b"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "ed0de6128b435a220504cad69ec9d66ff9889c82a6b65975a521d23454ad9fff"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -212,6 +202,16 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "ed0de6128b435a220504cad69ec9d66ff9889c82a6b65975a521d23454ad9fff"
   }
  ]
 }
