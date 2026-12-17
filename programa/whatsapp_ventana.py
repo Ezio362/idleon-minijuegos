@@ -105,15 +105,26 @@ class _Vista:
     def encabezado_chat(self, nombre):
         """Línea exacta del nombre en el encabezado del chat
         (panel derecho, arriba). None si no se confirma."""
-        y_tope = (self.buscador["y"] + 10 if self.buscador
-                  else self.alto * 0.22)
+        y_tope = max(self.buscador["y"] + 46 if self.buscador
+                     else 0, self.alto * 0.20)
+        objetivo = _norm(nombre)
         for linea in self.lineas:
-            if _norm(linea.get("texto")) != _norm(nombre):
+            texto = _norm(linea.get("texto"))
+            if texto != objetivo and \
+                    not texto.startswith(objetivo + " "):
                 continue
             cx, cy = _centro(linea)
             if cy <= y_tope and cx > self.panel_izq - 60:
                 return linea
         return None
+
+    def chat_confirmado(self, nombre):
+        """Chat destino confirmado: encabezado exacto en el panel
+        derecho. La caja de mensaje NO se exige: con foco el
+        placeholder desaparece y OCR no la ve (diag-0738: chat
+        Natalia abierto y envio rechazado por caja=False)."""
+        return bool(self.encabezado_chat(nombre)
+                    and (self.caja_mensaje or self.buscador))
 
     def resultado_chat(self, nombre):
         """Resultado exacto en la lista/búsqueda (panel izquierdo,
@@ -157,7 +168,7 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     if vista.es_qr:
         return ("qr", "tu WhatsApp Web abierto pide escanear el "
                       "QR; la sesión no está iniciada ahí"), vista
-    if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+    if vista.chat_confirmado(nombre_chat):
         registro("ventana_chat_ya_abierto", nombre_chat)
         return None, vista
     if not vista.buscador:
@@ -166,7 +177,7 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
         pantalla.clic(hwnd, 34, 118)
         pantalla.dormir(0.9)
         vista = pantalla.vista(hwnd)
-        if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+        if vista.chat_confirmado(nombre_chat):
             return None, vista
     if not vista.buscador:
         return ("fallo", "vi tu WhatsApp abierto pero no el "
@@ -190,11 +201,22 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
     cx, cy = _centro(resultado)
     pantalla.clic(hwnd, cx, cy)
     pantalla.dormir(1.1)
-    for _ in range(3):
+    for intento in range(4):
         vista = pantalla.vista(hwnd)
-        if vista.encabezado_chat(nombre_chat) and vista.caja_mensaje:
+        if vista.chat_confirmado(nombre_chat):
             registro("ventana_chat_abierto", nombre_chat)
             return None, vista
+        registro("ventana_encabezado_sin_confirmar",
+                 "intento %d buscador=%s caja=%s lineas=%d"
+                 % (intento + 1, bool(vista.buscador),
+                    bool(vista.caja_mensaje), len(vista.lineas)))
+        # Popup de perfil abierto tapando el encabezado
+        # (diag-0738): clic en la zona de mensajes lo cierra
+        # sin salir del chat; nunca Esc.
+        pantalla.clic(hwnd,
+                      vista.panel_izq
+                      + (vista.ancho - vista.panel_izq) * 0.5,
+                      vista.alto - 42)
         pantalla.dormir(0.8)
     return ("fallo", "abrí un chat pero no pude confirmar que "
                      "fuera «%s»; no mandé nada a otro chat"

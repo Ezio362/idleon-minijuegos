@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-18",
- "fecha": "2026-12-17T12:20:34",
- "notas": "Revision automatica: confirma por API cada 120 s si raw cacheado no da mayor (el boton ya lo hacia), primera revision al abrir, Salida muestra GitHub vs propia y proximo reintento.",
+ "version": "2026.12.17-19",
+ "fecha": "2026-12-17T12:30:17",
+ "notas": "Ventana igual al mockup aprobado con datos reales y 3 salidas Funcionamiento/Errores/Logros; cooldown aprende digitos 0-9 (plantillas+OCR con tope+verificacion entre lecturas+confianza); diagnostico robusto por clases con cada lectura de cooldown; envio WhatsApp reforzado (diag-0738: chat Natalia abierto no se confirmaba por popup/placeholder, ahora encabezado flexible y criterio visible); ventana del programa al frente en su mitad izquierda junto al juego.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -16,12 +16,27 @@
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "e1cdda8af761fdfaf871f0cdccb6e253521d535f5d109f407ceecefe3f793b2a"
+   "sha256": "769441d24011cdf46a1e16a487f5289d98e2970d6b1ac3a2bbc54bc0b647d8e8"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "76193ba48fb7de70dde4de028b5d5ffa6f3754f0cd26caf9fad3e33eac07817b"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "df62465c4efa17fc4363d500750bb31a06c1e3ffe6446bbecddc831acf95cf2b"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_ventana.py",
+   "destino": "whatsapp_ventana.py",
+   "sha256": "70eb6ca4aeeb8ce6f2292c5047c57cab6d98c7f7b292eaecaf8df9fb82854b1c"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -124,6 +139,11 @@
    "sha256": "95a49d550e958a5d0a9c7c79f0ec9eb1423a3312be56f985dfaad8fd00a287da"
   },
   {
+   "ruta_repo": "programa/plantillas/digito-banner-2.png",
+   "destino": "plantillas/digito-banner-2.png",
+   "sha256": "bf3af235ac31590a21e0b111cede91fcb0f717e338565d11f011c95acf71a661"
+  },
+  {
    "ruta_repo": "programa/plantillas/digito-banner-3.png",
    "destino": "plantillas/digito-banner-3.png",
    "sha256": "0a74be6f0a82b3147eb9e474ce980805c377d00517434f88f8848a036fafbc86"
@@ -132,6 +152,21 @@
    "ruta_repo": "programa/plantillas/digito-banner-4.png",
    "destino": "plantillas/digito-banner-4.png",
    "sha256": "c5fadb9596b6f10faa8b2a6593bd8f03820a6c474bc16739a02dcf97d3612852"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-5.png",
+   "destino": "plantillas/digito-banner-5.png",
+   "sha256": "5c0109c6e9bd3536a1f571d45262b3548c296392da45893083e63707d43e263e"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-6.png",
+   "destino": "plantillas/digito-banner-6.png",
+   "sha256": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-7.png",
+   "destino": "plantillas/digito-banner-7.png",
+   "sha256": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422"
   },
   {
    "ruta_repo": "programa/plantillas/digito-banner-8.png",
@@ -202,21 +237,6 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "df62465c4efa17fc4363d500750bb31a06c1e3ffe6446bbecddc831acf95cf2b"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_ventana.py",
-   "destino": "whatsapp_ventana.py",
-   "sha256": "92200dec621619ddb8ed33377d1eec2956060cebb6f337b910a6af5f902927c3"
   }
  ]
 }

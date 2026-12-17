@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-18"
+PROGRAMA_VERSION = "2026.12.17-19"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -52,7 +52,66 @@ _log_lock = threading.Lock()
 _diag_lock = threading.Lock()  # un diagnóstico a la vez: no pisar el temporal
 _log_fh = open(LOG_PATH, "a", encoding="utf-8", buffering=1)  # line-buffered
 
-_salida_lineas = []          # últimas líneas para la ventana
+_salida_lineas = []          # (clase, linea) ultimas para la ventana
+# Jose 2026-12-17: outputs clasificados en 3: funcionamiento
+# (que esta haciendo/estados), errores (fallos, en rojo) y
+# logros (lo que va consiguiendo). Todo cae en una de las tres;
+# el diagnostico conserva cada evento con su clase.
+CLASES_SALIDA = ("funcionamiento", "errores", "logros")
+_LOGROS_EVENTOS = (
+    "APRENDIDO", "APRENDIZAJE", "DIGITO_APRENDIDO",
+    "AVISO_CARACTER_APRENDIDO", "PARTIDA_TERMINADA",
+    "ENTRADA_MINIJUEGO", "ITEM_ENCONTRADO",
+    "BOTON_ITEMS_ENCONTRADO", "INICIO_CONFIRMADO",
+    "MOVIMIENTO_CONFIRMADO", "MINERIA_RECOGIDO",
+    "MINERIA_MINERAL", "COOLDOWN_VENCIDO",
+    "DESARROLLO_ACTUALIZACION", "ACTUALIZAR_MANUAL_NUEVA",
+    "OCR_WINDOWS_OK", "IDLEON_AL_FRENTE", "DIAGNOSTICO")
+_ERRORES_MARCAS = (
+    "ERROR", "FALLO", "ILEGIBLE", "RECHAZAD", "NO_ENCONTRADO",
+    "NO_DISPONIBLE", "NO_OBSERVABLE", "NO_ARRANCA", "NO_ABRIO",
+    "NO_ENTRO", "NO_DETECTADO", "SIN_AVANCE", "SIN_CLIC",
+    "SIN_FOCO", "SIN_MINERAL", "SIN_LEER", "LOOP_DETECTADO",
+    "LOOP_DETENIDO", "PARADA_EMERGENCIA", "RECUPERACION_AGOTADA",
+    "OMITIDO", "AMBIGUO", "DEBIL", "PLANTILLA_FALTA",
+    "INALCANZABLE", "DESCARTADA", "NO_CONFIRMADO", "INCONSISTENTE",
+    "ACTUALIZAR_MANUAL_ERROR", "ADMIN_RECHAZADO", "SOSPECHOSA")
+
+def clasificar_salida(evento, datos=None):
+    """funcionamiento | errores | logros para un evento de log."""
+    datos = datos or {}
+    ev = str(evento or "").upper()
+    texto = " ".join("%s=%s" % kv for kv in datos.items()).lower()
+    resultado = str(datos.get("resultado", "")).lower()
+    if resultado in ("acierto", "entro", "bullseye", "ok",
+                     "mandado", "enviado"):
+        return "logros"
+    if (resultado in ("fallo", "error", "no_observable")
+            or datos.get("ok") is False
+            or "ok=false" in texto or "resultado=fallo" in texto):
+        return "errores"
+    if ev == "BANNER_LECTURA" and datos.get("segundos"):
+        return "logros"
+    if ev.startswith("XP_MINERIA"):
+        return "logros"
+    if ev.startswith(_LOGROS_EVENTOS) and not any(
+            m in ev for m in ("OMITIDO", "REPETIDO", "ILEGIBLE")):
+        return "logros"
+    if any(m in ev for m in _ERRORES_MARCAS):
+        return "errores"
+    if "no pude" in texto or "no confirm" in texto:
+        return "errores"
+    return "funcionamiento"
+
+def _linea_corta_salida(linea):
+    """Version corta para las 3 columnas de la ventana:
+    HH:MM:SS EVENTO datos... (el log completo va al diagnostico)."""
+    m = re.match(r"\d{4}-\d{2}-\d{2} (\d{2}:\d{2}:\d{2})\.\d+ "
+                 r"\[([^\]]+)\] ?(.*)", linea.strip())
+    if not m:
+        return linea.strip()[:110]
+    datos = re.sub(r"\s+", " ", m.group(3)).strip()
+    return ("%s %s %s" % (m.group(1), m.group(2), datos))[:110]
 # Jose 2026-12-17: «el diagnóstico tiene que ayudarte a hacer que
 # el programa quede totalmente funcional». Eventos estructurados
 # con hora (no solo texto de log): estados, tiros, cooldowns,
@@ -66,12 +125,14 @@ _EVENTOS_DIAG_CLAVES = (
     "INICIO", "CAPTURA", "DIAGNOSTICO", "ACTUALIZ", "SONDA")
 _salida_oyentes = []         # callbacks de la ventana (output)
 
-def _a_salida(linea):
-    _salida_lineas.append(linea.rstrip("\n"))
-    del _salida_lineas[:-60]
+def _a_salida(linea, clase="funcionamiento"):
+    if clase not in CLASES_SALIDA:
+        clase = "funcionamiento"
+    _salida_lineas.append((clase, linea.rstrip("\n")))
+    del _salida_lineas[:-300]
     for cb in list(_salida_oyentes):
         try:
-            cb(linea)
+            cb(linea, clase)
         except Exception:
             pass
 
@@ -84,19 +145,20 @@ def log(evento, **datos):
             v = f"{v:.2f}"
         partes.append(f"{k}={v}")
     linea = f"{ts} [{evento}]" + (" " + " ".join(partes) if partes else "") + "\n"
-    if evento.startswith(_EVENTOS_DIAG_CLAVES):
+    clase = clasificar_salida(evento, datos)
+    if True:  # diagnostico robusto: TODO evento, con su clase
         _EVENTOS_DIAG.append({
-            "hora": ts, "evento": evento,
+            "hora": ts, "evento": evento, "clase": clase,
             "datos": {k: (round(v, 2) if isinstance(v, float)
                           else str(v)[:400])
                       for k, v in datos.items()}})
-        del _EVENTOS_DIAG[:-600]
+        del _EVENTOS_DIAG[:-1500]
     with _log_lock:
         try:
             _log_fh.write(linea)
         except Exception:
             pass
-    _a_salida(linea)
+    _a_salida(linea, clase)
 
 def log_error(contexto):
     _exc = traceback.format_exc().strip().splitlines()
@@ -383,7 +445,7 @@ def _clasificar_glifo(bitmap, plantillas):
     puntajes.sort(reverse=True)
     mejor, digito = puntajes[0]
     segundo = puntajes[1][0] if len(puntajes) > 1 else 0.0
-    if mejor >= 0.55 and mejor - segundo >= 0.08:
+    if mejor >= 0.58 and mejor - segundo >= 0.09:
         return digito, round(mejor, 3)
     return None, round(mejor, 3)
 
@@ -416,6 +478,28 @@ def _deducir_digitos_temporal(observaciones):
                     aprendidos.setdefault(c, []).append(glifo)
             break
     return aprendidos
+
+def _consistencia_cooldown(previa, segundos, ahora,
+                           jugo_desde=False):
+    """Verificacion entre lecturas del banner. previa: dict
+    {t, segundos, actividad} de la ultima lectura aceptada de
+    ESA actividad. El cooldown baja 1/s: lo esperado ahora es
+    previa.segundos - dt. Si la lectura nueva se aleja >4 s de
+    lo esperado (salto arriba = banner de la otra o digito mal
+    leido; salto abajo = digito mal leido) y no se jugo la
+    actividad entre lecturas, es sospechosa: no se acepta hasta
+    que una segunda lectura la confirme contando hacia abajo.
+    Devuelve (ok, esperado|None, diferencia)."""
+    if not previa or jugo_desde or segundos is None:
+        return True, None, 0
+    dt = ahora - float(previa.get("t") or ahora)
+    if dt < 0 or dt > 180:
+        return True, None, 0
+    esperado = float(previa["segundos"]) - dt
+    if esperado <= 0:
+        return True, esperado, 0
+    dif = float(segundos) - esperado
+    return abs(dif) <= 4.0, esperado, dif
 
 def _respuesta_ctrl(pulsaciones_t, serie, umbral):
     """Respuestas por pulsación: movimiento en la zona del golpe
@@ -875,7 +959,7 @@ def _parsear_banner_ocr(texto):
         m = _re.search(r"another\s+([0-9oil|]{1,4})", t)
         if m:
             segundos = _num(m.group(1))
-    if segundos is not None and not (0 < segundos <= 7200):
+    if segundos is not None and not (0 < segundos <= 1200):
         segundos = None
     return segundos, actividad
 
@@ -2570,6 +2654,19 @@ class App:
         self._loop_disparado = False
         self._loop_info = None
         self._tiros_diag = []       # cada tiro: control/objetivo/resultado
+        # Ventana mockup (Jose aprobo): datos reales de sesion y
+        # de cada partida: acertadas/falladas, vidas, score,
+        # ultimo tiro, historial y de donde arranco el programa.
+        self._sesion_desde = time.time()
+        self._origen_arranque = "sin detectar aún"
+        self._origen_detectado = False
+        self._partidas = {m: self._partida_nueva(m)
+                          for m in ("darts", "hoops")}
+        self._historial_partidas = []
+        self._lecturas_cd = []      # cada lectura de banner (diag)
+        self._banner_aceptada = {}  # actividad -> {t, segundos}
+        self._banner_pendiente = {}  # lectura sospechosa por confirmar
+        self._ultima_partida_fin_t = {}
         self._sin_clic_historial = []
         self._loop_detecciones = 0
         self._loop_suprimir_hasta = 0
@@ -2730,6 +2827,85 @@ class App:
             log_error("abrir log")
             messagebox.showinfo("Log", f"El log está en:\n{LOG_PATH}")
 
+    @staticmethod
+    def _partida_nueva(modo):
+        return {"actividad": modo, "en_curso": False, "desde": None,
+                "aciertos": 0, "fallos": 0, "no_observables": 0,
+                "ultimo_tiro": "—", "terminada_hora": None,
+                "origen": None, "como_termino": None}
+
+    def _partida_iniciar(self, modo, origen):
+        pa = getattr(self, "_partidas", None)
+        if pa is None:
+            pa = self._partidas = {}
+        pa = pa.setdefault(modo, self._partida_nueva(modo))
+        if pa["en_curso"]:
+            return pa
+        pa.update(self._partida_nueva(modo))
+        pa["en_curso"] = True
+        pa["desde"] = time.time()
+        pa["origen"] = origen
+        log("PARTIDA_INICIADA", actividad=modo, origen=origen,
+            nota="conteo de acertadas/falladas y vidas desde aqui")
+        return pa
+
+    def _partida_cerrar(self, modo, como):
+        pa = getattr(self, "_partidas", None)
+        if pa is None:
+            pa = self._partidas = {}
+        pa = pa.setdefault(modo, self._partida_nueva(modo))
+        if not pa["en_curso"] and not (pa["aciertos"] or pa["fallos"]):
+            return pa
+        pa["en_curso"] = False
+        pa["terminada_hora"] = datetime.datetime.now().strftime("%H:%M")
+        pa["como_termino"] = como
+        self._ultima_partida_fin_t[modo] = time.time()
+        self._historial_partidas.insert(0, dict(pa))
+        del self._historial_partidas[12:]
+        log("PARTIDA_CERRADA", actividad=modo,
+            aciertos=pa["aciertos"], fallos=pa["fallos"],
+            vidas=max(0, 3 - pa["fallos"]), como=como)
+        return pa
+
+    def _texto_partida(self, modo):
+        pa = self._partidas.get(modo) or self._partida_nueva(modo)
+        nombre = "DARDOS" if modo == "darts" else "CANASTAS"
+        if pa["en_curso"]:
+            cab = "%s   EN CURSO" % nombre
+        elif pa["terminada_hora"]:
+            cab = "%s   terminada %s" % (nombre, pa["terminada_hora"])
+        else:
+            cab = "%s   sin partida en esta sesión" % nombre
+        vidas = max(0, 3 - pa["fallos"])
+        corazones = "♥" * vidas + "♡" * (3 - vidas)
+        objetivo = ("ángulo %.0f°" % self._angulo_objetivo_dardos()
+                    if modo == "darts" else
+                    "diferencia %.0f" % self._objetivo_hoops())
+        return ("%s\nScore: %d (aciertos)\n"
+                "Acertad%s: %d    Fallad%s: %d\n"
+                "Vidas: %s  (queda%s %d de 3)\n"
+                "Objetivo aprendido: %s\nÚltimo tiro: %s" % (
+                    cab, pa["aciertos"],
+                    "os" if modo == "darts" else "as", pa["aciertos"],
+                    "os" if modo == "darts" else "as", pa["fallos"],
+                    corazones, "" if vidas == 1 else "n", vidas,
+                    objetivo, pa["ultimo_tiro"]))
+
+    def _texto_historial(self):
+        if not self._historial_partidas:
+            return ("Hora   Juego      Score  Acert.  Fall.  "
+                    "Vidas  Cómo terminó\n"
+                    "— aún ninguna partida terminada en esta sesión —")
+        lineas = ["Hora   Juego      Score  Acert.  Fall.  "
+                  "Vidas  Cómo terminó"]
+        for pa in self._historial_partidas[:5]:
+            lineas.append("%s  %-9s  %-5d  %-6d  %-5d  %-5d  %s" % (
+                pa["terminada_hora"] or "--:--",
+                "Dardos" if pa["actividad"] == "darts" else "Canastas",
+                pa["aciertos"], pa["aciertos"], pa["fallos"],
+                max(0, 3 - pa["fallos"]), pa["como_termino"] or "—"))
+        return "\n".join(lineas)
+
     def _build_ui(self):
         # Interfaz mínima: Jose no ajusta nada. Solo estado y diagnóstico.
         # Todo el contenido dentro de un lienzo con scroll: al abrir
@@ -2765,51 +2941,92 @@ class App:
         self.root.bind_all("<MouseWheel>", _rueda)
         self._lienzo = lienzo
         self._etiquetas_wrap = []
-        ttk.Label(f, text="IdleOn minijuegos", font=("", 15, "bold")).pack(anchor="w")
+        # Jose aprobo el mockup (2026-12-17): ventana media
+        # pantalla con TODOS los datos reales y 3 salidas.
+        cab = ttk.Frame(f); cab.pack(fill="x")
+        ttk.Label(cab, text="IdleOn minijuegos",
+                  font=("", 17, "bold")).pack(side="left")
+        ttk.Label(cab, text="versión " + PROGRAMA_VERSION,
+                  font=("", 12, "bold"),
+                  foreground="#05a").pack(side="left", padx=18)
+        self.corrida_label = tk.StringVar(value="● EN PAUSA")
+        ttk.Label(cab, textvariable=self.corrida_label,
+                  font=("", 12, "bold"),
+                  foreground="#080").pack(side="left", padx=8)
+        self.sesion_label = tk.StringVar(value="sesión 00:00:00")
+        ttk.Label(cab, textvariable=self.sesion_label,
+                  font=("", 11)).pack(side="right")
+        self.estado_label = tk.StringVar(value="Estado: en pausa")
+        ttk.Label(f, textvariable=self.estado_label,
+                  font=("", 11)).pack(anchor="w", pady=(2, 0))
+        self.origen_label = tk.StringVar(
+            value="Arrancó desde: sin detectar aún")
+        ttk.Label(f, textvariable=self.origen_label,
+                  font=("", 10), foreground="#555").pack(anchor="w")
         self._etiquetas_wrap.append(ttk.Label(
-            f, text="Pulsa F8 y el programa hace todo solo. F9 lo detiene.",
-            wraplength=640))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 10))
-        ttk.Label(f, text="Qué quieres que haga:", font=("", 11, "bold")).pack(
-            anchor="w", pady=(2, 2))
-        modos_f = ttk.Frame(f); modos_f.pack(anchor="w", pady=(0, 6))
+            f, textvariable=self.status, wraplength=640,
+            foreground="#0a5", font=("", 11)))
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 4))
+        opc = ttk.LabelFrame(f, padding=6); opc.pack(fill="x")
+        fila1 = ttk.Frame(opc); fila1.pack(fill="x")
         for valor, texto in CHECKS_HACER.items():
-            ttk.Checkbutton(modos_f, text=texto,
-                            variable=self.checks_hacer[valor]).pack(
-                                side="left", padx=4)
-        dev_f = ttk.Frame(f); dev_f.pack(anchor="w", pady=(0, 2))
-        ttk.Checkbutton(
-            dev_f, text="Modo desarrollo (manda el diagnóstico solo "
-                        "y se actualiza solo)",
-            variable=self.check_desarrollo).pack(side="left", padx=4)
-        ttk.Label(dev_f, text="Chat de WhatsApp:").pack(
-            side="left", padx=(10, 2))
-        ttk.Entry(dev_f, textvariable=self.chat_whatsapp,
-                  width=18).pack(side="left")
+            ttk.Checkbutton(fila1, text=texto,
+                            variable=self.checks_hacer[valor],
+                            ).pack(side="left", padx=6)
+        ttk.Checkbutton(fila1, text="Modo desarrollo",
+                        variable=self.check_desarrollo).pack(
+                            side="left", padx=14)
+        ttk.Label(fila1, text="Chat de WhatsApp:").pack(
+            side="left", padx=(8, 2))
+        ttk.Entry(fila1, textvariable=self.chat_whatsapp,
+                  width=16).pack(side="left")
+        ttk.Label(opc, text="Tras enviar diagnóstico: regresa al "
+                            "juego y sigue solo minando",
+                  font=("", 9), foreground="#555").pack(anchor="w")
         self.dev_label = tk.StringVar(value="")
         self._etiquetas_wrap.append(ttk.Label(
             f, textvariable=self.dev_label, wraplength=640,
             font=("", 10)))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=(0, 4))
-        self._etiquetas_wrap.append(ttk.Label(
-            f, textvariable=self.status, wraplength=640,
-            foreground="#0a5", font=("", 11)))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=6)
-        # Cooldown de cada una + velocidad de minado calculada +
-        # estadísticas (ores/XP total y por hora), cada segundo.
-        # Jose 03:49: datos de mineria faciles de leer de un
-        # vistazo: numeros grandes, agrupados, sin linea larga.
-        self.cd_darts = tk.StringVar(value="Dardos: sin leer aún")
-        self.cd_hoops = tk.StringVar(value="Canastas: sin leer aún")
+        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 2))
+        ttk.Label(f, text="Cooldowns", font=("", 11, "bold")).pack(
+            anchor="w", pady=(4, 2))
+        cd_f = ttk.Frame(f); cd_f.pack(fill="x")
+        cd_f.columnconfigure(0, weight=1)
+        cd_f.columnconfigure(1, weight=1)
+        self.cd_darts = tk.StringVar(value="Dardos\nsin leer aún")
+        self.cd_hoops = tk.StringVar(value="Canastas\nsin leer aún")
+        for col, var in enumerate((self.cd_darts, self.cd_hoops)):
+            card = ttk.LabelFrame(cd_f, padding=8)
+            card.grid(row=0, column=col, sticky="nsew",
+                      padx=(0, 4) if col == 0 else (4, 0))
+            ttk.Label(card, textvariable=var,
+                      font=("", 12, "bold"),
+                      justify="left").pack(anchor="w")
+        ttk.Label(f, text="Partida actual",
+                  font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
+        pa_f = ttk.Frame(f); pa_f.pack(fill="x")
+        pa_f.columnconfigure(0, weight=1)
+        pa_f.columnconfigure(1, weight=1)
+        self.partida_darts = tk.StringVar(value="")
+        self.partida_hoops = tk.StringVar(value="")
+        for col, var in enumerate((self.partida_darts,
+                                   self.partida_hoops)):
+            card = ttk.LabelFrame(pa_f, padding=8)
+            card.grid(row=0, column=col, sticky="nsew",
+                      padx=(0, 4) if col == 0 else (4, 0))
+            ttk.Label(card, textvariable=var, font=("", 11),
+                      justify="left").pack(anchor="w")
+        ttk.Label(f, text="Historial de partidas (esta sesión)",
+                  font=("", 11, "bold")).pack(anchor="w", pady=(6, 2))
+        hist_f = ttk.LabelFrame(f, padding=6); hist_f.pack(fill="x")
+        self.historial_label = tk.StringVar(value="")
+        ttk.Label(hist_f, textvariable=self.historial_label,
+                  font=("Consolas", 10), justify="left").pack(anchor="w")
+        ttk.Label(f, text="Minería", font=("", 11, "bold")).pack(
+            anchor="w", pady=(6, 2))
         self.ctrl_label = tk.StringVar(value="")
         self.stats_label = tk.StringVar(value="")
-        cd_f = ttk.LabelFrame(f, text="Cooldowns", padding=8)
-        cd_f.pack(fill="x", pady=(4, 6))
-        ttk.Label(cd_f, textvariable=self.cd_darts,
-                  font=("", 13, "bold")).pack(side="left", padx=8)
-        ttk.Label(cd_f, textvariable=self.cd_hoops,
-                  font=("", 13, "bold")).pack(side="left", padx=8)
-        min_f = ttk.LabelFrame(f, text="Minería", padding=8)
+        min_f = ttk.LabelFrame(f, padding=8)
         min_f.pack(fill="x", pady=(0, 4))
         self.ores_label = tk.StringVar(value="0")
         self.ores_hora_label = tk.StringVar(value="—")
@@ -2836,53 +3053,61 @@ class App:
                             font=("", 11), wraplength=640)
         et_ctrl.grid(row=2, column=0, columnspan=5, sticky="w")
         self._etiquetas_wrap += [et_stats, et_ctrl]
-        btns = ttk.Frame(f); btns.pack(anchor="w", pady=12)
+        btns = ttk.Frame(f); btns.pack(anchor="w", pady=8)
         ttk.Button(btns, text="▶ Iniciar / Pausar (F8)", command=self.toggle).pack(side="left", padx=2)
         ttk.Button(btns, text="⛔ Detener (F9)", command=self.stop).pack(side="left", padx=2)
-        ttk.Button(btns, text="Crear diagnóstico para Natalia",
+        ttk.Button(btns, text="Crear diagnóstico",
                    command=self.create_diagnostic).pack(side="left", padx=2)
-        # Jose: botón para actualizar si él quiere, aunque el
-        # modo desarrollo esté apagado.
         self.btn_actualizar = ttk.Button(
             btns, text="⬆ Actualizar", command=self._actualizar_manual)
         self.btn_actualizar.pack(side="left", padx=2)
-        # Jose 2026-12-17: botón para probar el envío del
-        # diagnóstico por la misma vía WhatsApp, sin esperar
-        # recopilación ni datos nuevos.
         self.btn_probar_envio = ttk.Button(
             btns, text="✉ Probar envío a Natalia",
             command=self._probar_envio)
         self.btn_probar_envio.pack(side="left", padx=2)
-        # Jose: si tiene algún error, que salga en el output del
-        # programa. Últimas líneas del log, errores en rojo.
-        out_f = ttk.LabelFrame(f, text="Salida (errores y avisos)",
-                               padding=6)
-        out_f.pack(fill="x", pady=(2, 4))
-        self.salida = tk.Text(out_f, height=7, wrap="word",
-                              font=("Consolas", 9),
-                              state="disabled")
-        self.salida.tag_configure("error", foreground="#c00")
-        barra_out = ttk.Scrollbar(out_f, orient="vertical",
-                                  command=self.salida.yview)
-        self.salida.configure(yscrollcommand=barra_out.set)
-        barra_out.pack(side="right", fill="y")
-        self.salida.pack(side="left", fill="x", expand=True)
-        for linea in _salida_lineas[-30:]:
-            self._salida_agregar(linea + "\n")
+        self.diag_check = tk.StringVar(value="")
+        self.diag_check_label = ttk.Label(
+            f, textvariable=self.diag_check, font=("", 11, "bold"))
+        self.diag_check_label.pack(anchor="w", pady=(2, 4))
+        # 3 salidas en columnas, como el mockup aprobado.
+        ttk.Label(f, text="Salidas", font=("", 11, "bold")).pack(
+            anchor="w", pady=(2, 2))
+        sal_f = ttk.Frame(f); sal_f.pack(fill="both", expand=True)
+        self.salidas = {}
+        for col, (clase, titulo, color) in enumerate((
+                ("funcionamiento", "FUNCIONAMIENTO", "#05a"),
+                ("errores", "ERRORES", "#c00"),
+                ("logros", "LOGROS", "#080"))):
+            sal_f.columnconfigure(col, weight=1)
+            marco = ttk.LabelFrame(sal_f, padding=4)
+            marco.configure(labelwidget=ttk.Label(
+                marco, text=titulo, foreground=color,
+                font=("", 10, "bold")))
+            marco.grid(row=0, column=col, sticky="nsew",
+                       padx=2)
+            texto = tk.Text(marco, height=9, width=34, wrap="word",
+                            font=("Consolas", 8),
+                            state="disabled")
+            texto.tag_configure("clase", foreground=color)
+            barra = ttk.Scrollbar(marco, orient="vertical",
+                                  command=texto.yview)
+            texto.configure(yscrollcommand=barra.set)
+            barra.pack(side="right", fill="y")
+            texto.pack(side="left", fill="both", expand=True)
+            self.salidas[clase] = texto
+        self.salida = self.salidas["funcionamiento"]
+        for clase, linea in _salida_lineas[-120:]:
+            self._salida_agregar(linea + "\n", clase)
         _salida_oyentes.append(
-            lambda linea: self.root.after(
-                0, self._salida_agregar, linea))
+            lambda linea, clase="funcionamiento":
+                self.root.after(
+                    0, self._salida_agregar, linea, clase))
         self.health_labels = {}
         self.fps_label = ttk.Label(f, text="")
         self.vars = {}
         # Indicador inferior (pedido de Jose): check cuando ya hay
         # un diagnostico-natalia.zip listo para mandar. No es un
         # botón de ajuste, solo avisa; se actualiza solo.
-        self.diag_check = tk.StringVar(value="")
-        self.diag_check_label = ttk.Label(
-            f, textvariable=self.diag_check, font=("", 11, "bold"))
-        self.diag_check_label.pack(side="bottom", anchor="w",
-                                   pady=(10, 0))
         self._actualizar_check_diagnostico()
         self.root.after(1000, self._revisar_check_diagnostico)
         # Tamaño inicial: todo el contenido, sin pasarse de la
@@ -3003,11 +3228,83 @@ class App:
             mtime = None
         texto, color = _texto_check_diagnostico(mtime is not None,
                                                 mtime)
+        if mtime is not None:
+            dev = self.cfg.get("desarrollo") or {}
+            nuevos = max(0, getattr(self, "_aprendizaje_total", 0)
+                         - int(dev.get("aprendizaje_enviado") or 0))
+            texto += " · " + self._texto_criterio_envio(nuevos)
         try:
             self.diag_check.set(texto)
             self.diag_check_label.configure(foreground=color)
         except Exception:
             pass
+
+    def _texto_criterio_envio(self, nuevos=None):
+        """Que falta para que el diagnostico se mande solo,
+        visible en ventana (Jose: criterio claro)."""
+        dev = self.cfg.get("desarrollo") or {}
+        if not dev.get("activo"):
+            return ("envío: apagado (modo desarrollo off; "
+                    "diagnóstico local sí se genera)")
+        if getattr(self, "_dev_enviando", False):
+            return "envío: mandando ahora por WhatsApp…"
+        if nuevos is None:
+            nuevos = max(0, getattr(self, "_aprendizaje_total", 0)
+                         - int(dev.get("aprendizaje_enviado")
+                               or 0))
+        desde = getattr(self, "_dev_corrida_desde", None)
+        lleva = int(time.time() - desde) if desde else 0
+        proximo = getattr(self, "_dev_proximo_intento", 0) or 0
+        if proximo > time.time():
+            return ("envío: reintento en %d:%02d (datos nuevos: "
+                    "%d) o inmediato si me atasco"
+                    % ((proximo - time.time()) // 60,
+                       (proximo - time.time()) % 60, nuevos))
+        if lleva < 300:
+            falta = 300 - lleva
+            return ("envío: faltan %d:%02d corriendo y datos "
+                    "(nuevos: %d; a los 5 min con 8, a los 10 "
+                    "con 3; atasco/parada: ya)"
+                    % (falta // 60, falta % 60, nuevos))
+        if nuevos >= 8 or (lleva >= 600 and nuevos >= 3):
+            return ("envío: criterio cumplido (datos nuevos: "
+                    "%d), sale en la próxima revisión" % nuevos)
+        if lleva < 600:
+            return ("envío: datos nuevos %d/8 (o %d/3 a los "
+                    "10 min); atasco/parada: ya"
+                    % (nuevos, nuevos))
+        return ("envío: datos nuevos %d/3 para mandar; "
+                "atasco/parada: ya" % nuevos)
+
+    def _colocar_ventana_frente(self):
+        """Ventana del programa al frente en su mitad izquierda,
+        alto completo sin tapar barra de tareas ni pasar sobre
+        la mitad del juego (Jose 2026-12-17). Se llama cada vez
+        que el juego viene al frente; el juego conserva el foco
+        para Ctrl/clics porque esto solo levanta sin enfocar
+        (lift, sin focus_force)."""
+        def _hacer():
+            try:
+                w, h, gx, gy = _geometria_media_pantalla(
+                    self.root.winfo_screenwidth(),
+                    self.root.winfo_screenheight())
+                if (self.root.winfo_width(),
+                        self.root.winfo_height(),
+                        self.root.winfo_rootx(),
+                        self.root.winfo_rooty()) != (w, h, gx, gy):
+                    self._ventana_guardada = (w, h)
+                    self.root.geometry(
+                        "%dx%d+%d+%d" % (w, h, gx, gy))
+                self.root.lift()
+                log("VENTANA", nota="programa al frente en su "
+                    "mitad izquierda junto al juego",
+                    abierta="%dx%d+%d+%d" % (w, h, gx, gy))
+            except Exception:
+                pass
+        try:
+            self.root.after(0, _hacer)
+        except Exception:
+            _hacer()
 
     def _revisar_check_diagnostico(self):
         # Posición de la ventana del programa (hilo UI) para la
@@ -3034,10 +3331,27 @@ class App:
         ventana, actualizados cada segundo (hilo de la UI)."""
         ahora = time.time()
         try:
-            self.cd_darts.set(_texto_cooldown(
-                "Dardos", self._cd_estado.get("darts"), ahora))
-            self.cd_hoops.set(_texto_cooldown(
-                "Canastas", self._cd_estado.get("hoops"), ahora))
+            self.corrida_label.set(
+                "● CORRIENDO" if self.running else "● EN PAUSA")
+            seg_sesion = int(ahora - getattr(
+                self, "_sesion_desde", ahora))
+            self.sesion_label.set("sesión %02d:%02d:%02d" % (
+                seg_sesion // 3600, seg_sesion // 60 % 60,
+                seg_sesion % 60))
+            self.estado_label.set("Estado: %s%s" % (
+                self.estado,
+                (" · " + NOMBRES_ACTIVIDAD.get(self.actividad, ""))
+                if self.actividad else ""))
+            self.origen_label.set(
+                "Arrancó desde: " + getattr(
+                    self, "_origen_arranque", "sin detectar aún"))
+            self.cd_darts.set(self._texto_cd_card("Dardos", "darts",
+                                                  ahora))
+            self.cd_hoops.set(self._texto_cd_card("Canastas",
+                                                  "hoops", ahora))
+            self.partida_darts.set(self._texto_partida("darts"))
+            self.partida_hoops.set(self._texto_partida("hoops"))
+            self.historial_label.set(self._texto_historial())
             cal = self._mineria_cal_cfg()
             intervalo = self._mineria_intervalo_base()
             if getattr(self, "_cal", None):
@@ -3075,6 +3389,37 @@ class App:
         except Exception:
             pass
 
+    def _texto_cd_card(self, nombre, modo, ahora):
+        estado = self._cd_estado.get(modo) or {}
+        tipo = estado.get("tipo", "sin_leer")
+        conocidos = sorted(self._cargar_glifos("banner"))
+        faltan = [d for d in "0123456789" if d not in conocidos]
+        digitos = ("dígitos %s/10" % len(conocidos)
+                   + (" (faltan %s)" % "".join(faltan)
+                      if faltan else " ✓ todos"))
+        ultima = getattr(self, "_lectura_cd", {}).get(
+            "ultima_" + modo) or {}
+        conf = ultima.get("confianza")
+        conf_txt = (" · confianza %.0f%%" % (conf * 100)
+                    if conf else "")
+        if tipo == "cooldown":
+            falta = float(estado.get("hasta", 0)) - ahora
+            if falta <= 0:
+                return "%s\nlisto · %s" % (nombre, digitos)
+            if estado.get("confirmado"):
+                return ("%s\nen cooldown · restante: %s\n%s%s"
+                        % (nombre, _fmt_seg(falta), digitos,
+                           conf_txt))
+            return ("%s\nen cooldown, tiempo sin leer · "
+                    "reintento en %s\n%s" % (
+                        nombre, _fmt_seg(falta), digitos))
+        pa = self._partidas.get(modo) or {}
+        if pa.get("en_curso"):
+            return "%s\nen partida ahora · %s" % (nombre, digitos)
+        if tipo == "listo":
+            return "%s\nlisto · %s" % (nombre, digitos)
+        return "%s\nsin leer aún · %s" % (nombre, digitos)
+
     def _texto_stats_mineria(self, ahora=None):
         """Detalle bajo los numeros grandes: ores por tipo y
         de donde salio el conteo, en simple."""
@@ -3110,6 +3455,8 @@ class App:
             self._frente_fallo_episodio = False
             # totales de minería desde que inicia la corrida
             self._stats_mineria = self._stats_mineria_nuevas()
+            self._origen_detectado = False
+            self._origen_arranque = "detectando al dar F8…"
             self._dev_corrida_desde = time.time()
             self._active_since = time.time()
             self._last_periodic = time.time(); self._periodic_frames = 0
@@ -3619,6 +3966,14 @@ class App:
                 "lectura_cooldown": {
                     "digitos_conocidos": sorted(
                         self._cargar_glifos("banner")),
+                    "digitos_faltantes": [
+                        d for d in "0123456789"
+                        if d not in self._cargar_glifos("banner")],
+                    "lecturas": getattr(self, "_lecturas_cd", []),
+                    "ultima_por_actividad": {
+                        m: getattr(self, "_lectura_cd", {}).get(
+                            "ultima_" + m)
+                        for m in ("darts", "hoops")},
                     "digitos_aprendidos_sesion": getattr(
                         self, "_lectura_cd", {}).get("aprendidos", 0),
                     "lecturas_exitosas": getattr(
@@ -3757,6 +4112,23 @@ class App:
                                self._capture_dir, c))
                            >= _SESION_DESDE - 5],
                        "eventos": list(_EVENTOS_DIAG),
+                       "salidas": {
+                           "conteo": {
+                               c: sum(1 for e in _EVENTOS_DIAG
+                                      if e.get("clase") == c)
+                               for c in CLASES_SALIDA},
+                           "ultimas": {
+                               c: [_linea_corta_salida(l)
+                                   for cl, l in _salida_lineas
+                                   if cl == c][-40:]
+                               for c in CLASES_SALIDA}},
+                       "partidas": getattr(self, "_partidas", {}),
+                       "historial_partidas": getattr(
+                           self, "_historial_partidas", []),
+                       "origen_arranque": getattr(
+                           self, "_origen_arranque", None),
+                       "lecturas_cooldown": getattr(
+                           self, "_lecturas_cd", []),
                        "tiros": getattr(self, "_tiros_diag", []),
                        "sin_clic_historial": getattr(
                            self, "_sin_clic_historial", []),
@@ -3784,8 +4156,8 @@ class App:
                         lineas = fh.readlines()
                 except Exception:
                     lineas = []
-                if len(lineas) > 600:
-                    omitidas = lineas[:-600]
+                if len(lineas) > 1500:
+                    omitidas = lineas[:-1500]
                     conteo = {}
                     for l in omitidas:
                         m = re.search(r"\[([A-Z_]+)\]", l)
@@ -3794,7 +4166,7 @@ class App:
                                 m.group(1), 0) + 1
                     descartado["log_lineas_omitidas"] = len(omitidas)
                     descartado["log_omitido_por_etiqueta"] = conteo
-                    lineas = lineas[-600:]
+                    lineas = lineas[-1500:]
                 z.writestr("log/" + os.path.basename(LOG_PATH),
                            "".join(lineas))
                 z.writestr("ajustes-y-resumen.json",
@@ -3808,8 +4180,11 @@ class App:
                            f"Actualizado: {generado}.\n"
                            "Este archivo siempre se llama diagnostico-natalia.zip "
                            "y se sobrescribe en cada generación: trae lo último.\n"
-                           "Trae: eventos con hora, cada tiro (ángulo/dy, objetivo,\n"
+                           "Trae: eventos con hora y clase (funcionamiento/\n"
+                           "errores/logros), cada tiro (ángulo/dy, objetivo,\n"
                            "resultado, error), historial sin-clic, cooldowns, minería,\n"
+                           "cada lectura de cooldown (patrón, confianza por\n"
+                           "dígito, aceptada o sospechosa) con recorte del banner,\n"
                            "pasos del envío WhatsApp, loop, aprendizaje/tablas, sonda\n"
                            "de datos directos, log, ajustes/calibración y capturas\n"
                            "anotadas por evento a resolucion real con motivo/hora;\n"
@@ -4177,6 +4552,9 @@ class App:
         (Jose 2026-12-17)."""
         if self._traer_idleon_al_frente(contexto):
             self._frente_fallo_episodio = False
+            # Jose: al traer el juego al frente, tambien la
+            # ventana del programa, en su mitad izquierda.
+            self._colocar_ventana_frente()
             return True
         if not getattr(self, "_frente_fallo_episodio", False):
             self._frente_fallo_episodio = True
@@ -4700,20 +5078,19 @@ class App:
         log("DESARROLLO_REINICIO", version=nueva.get("version"))
         os._exit(0)
 
-    def _salida_agregar(self, linea):
+    def _salida_agregar(self, linea, clase="funcionamiento"):
         try:
-            self.salida.configure(state="normal")
-            es_error = ("[ERROR]" in linea or "ok=False" in linea
-                        or "FALLO" in linea or "RECHAZADO" in linea
-                        or "no pude" in linea.lower())
-            self.salida.insert("end", linea,
-                               "error" if es_error else None)
-            # solo las últimas ~80 líneas
-            total = int(self.salida.index("end-1c").split(".")[0])
-            if total > 80:
-                self.salida.delete("1.0", "%d.0" % (total - 80))
-            self.salida.see("end")
-            self.salida.configure(state="disabled")
+            texto = (getattr(self, "salidas", {}) or {}).get(
+                clase) or self.salida
+            texto.configure(state="normal")
+            texto.insert("end", _linea_corta_salida(linea) + "\n",
+                         "clase" if clase != "funcionamiento"
+                         else None)
+            total = int(texto.index("end-1c").split(".")[0])
+            if total > 120:
+                texto.delete("1.0", "%d.0" % (total - 120))
+            texto.see("end")
+            texto.configure(state="disabled")
         except Exception:
             pass
 
@@ -5619,6 +5996,7 @@ class App:
             term = self._terminada_sin_cd = {}
         term[modo] = time.time()
         self._game_over_bloqueo_hasta = time.time() + 15
+        self._partida_cerrar(modo, "Game over → EXIT")
         log("PARTIDA_TERMINADA", actividad=modo, origen=origen,
             game_over=det.get("game_over"), intentos=reg,
             nota="«Game over» en pantalla: clic en EXIT para reclamar "
@@ -5695,6 +6073,7 @@ class App:
         reg["fallos"] = 0
         self.sin_confirmar[modo] = 0
         self.actividad = modo
+        self._partida_iniciar(modo, "partida en curso detectada")
         log("MINIJUEGO_VISIBLE_PRIORIDAD", actividad=modo,
             estado_previo=estado_previo, origen=origen,
             cooldown_descartado=tenia_cd,
@@ -7780,12 +8159,14 @@ try {
         if not (1 <= len(numero) <= 4):
             return None, [], actividad
         glifos = self._cargar_glifos("banner")
-        patron, bitmaps = "", []
+        patron, bitmaps, confianzas = "", [], []
         for c in numero:
             bmp = sub[c["y"]:c["y"] + c["h"], c["x"]:c["x"] + c["w"]]
             bitmaps.append(bmp)
-            digito, _conf = _clasificar_glifo(bmp, glifos)
+            digito, conf = _clasificar_glifo(bmp, glifos)
             patron += digito or "?"
+            confianzas.append(conf)
+        self._banner_confianzas = confianzas
         return patron, bitmaps, actividad
 
     def _aprender_digitos_banner(self):
@@ -7823,19 +8204,68 @@ try {
                                           obs["glifos"]):
                             self._guardar_digito_aprendido(
                                 "banner", c, bmp)
-                    self._banner_obs.append(
-                        {"t": t_obs, "patron": str(segundos),
-                         "glifos": []})
+                    if obs is None or len(str(segundos)) == len(
+                            obs.get("patron") or ""):
+                        self._banner_obs.append(
+                            {"t": t_obs,
+                             "patron": str(segundos),
+                             "glifos": []})
+                    else:
+                        log("BANNER_OCR_DESCARTADO",
+                            segundos=segundos,
+                            patron_glifos=obs.get("patron"),
+                            nota="OCR no cuadra con los glifos "
+                                 "vistos: no etiqueta ni manda")
                     self._aprender_digitos_banner()
                     restante = segundos - (time.time() - t_obs)
-                    if restante > 0:
-                        self._cd_visto_en_banner(
-                            actividad, restante)
+                    if restante > 0 and actividad in (
+                            "darts", "hoops"):
+                        ok_cons, esperado, dif = \
+                            _consistencia_cooldown(
+                                self._banner_aceptada.get(
+                                    actividad), restante,
+                                time.time())
+                        if ok_cons:
+                            self._banner_aceptada[actividad] = {
+                                "t": time.time(),
+                                "segundos": restante}
+                            self._cd_visto_en_banner(
+                                actividad, restante)
+                        else:
+                            log("BANNER_OCR_INCONSISTENTE",
+                                actividad=actividad,
+                                segundos=round(restante),
+                                esperado=round(esperado)
+                                if esperado else None,
+                                nota="OCR no cuadra con la "
+                                     "cuenta anterior: no lo "
+                                     "acepto como tiempo")
             except Exception:
                 log_error("OCR banner async")
             finally:
                 self._ocr_banner_pendiente = None
         threading.Thread(target=_hilo, daemon=True).start()
+
+    def _registrar_lectura_cd(self, t, patron, segundos,
+                              actividad, fuente, confianza,
+                              confianzas, aceptada):
+        """Cada lectura de cooldown al diagnostico robusto:
+        patron, digitos, confianza por digito, fuente y si se
+        acepto o quedo sospechosa. Sin perder evidencia."""
+        conocidos = sorted(self._cargar_glifos("banner"))
+        if not hasattr(self, "_lecturas_cd"):
+            self._lecturas_cd = []
+        self._lecturas_cd.append({
+            "hora": datetime.datetime.fromtimestamp(t).isoformat(
+                timespec="seconds"),
+            "t": round(t, 2), "patron": patron,
+            "segundos": segundos, "actividad": actividad,
+            "fuente": fuente, "confianza_min": confianza,
+            "confianzas": confianzas, "aceptada": aceptada,
+            "digitos_conocidos": conocidos,
+            "digitos_faltantes": [d for d in "0123456789"
+                                  if d not in conocidos]})
+        del self._lecturas_cd[:-200]
 
     def _detectar_banner(self, frame):
         """Banner azul arriba a la derecha con 'wait another N seconds'.
@@ -7918,6 +8348,70 @@ try {
                 patron = str(segundos)
             if segundos is None:
                 self._ocr_banner_async(zona, t0)
+        # Verificacion entre lecturas: si no cuadra con la
+        # cuenta regresiva de la lectura anterior de ESTA
+        # actividad (y no se jugo entre medias), es sospechosa
+        # (digito mal leido o banner de la otra): no se acepta
+        # hasta que otra lectura la confirme bajando.
+        fuente_lectura = ("glifos" if patron and "?" not in patron
+                          else "plantillas" if segundos
+                          else "sin_leer")
+        confianzas = getattr(self, "_banner_confianzas", []) or []
+        confianza = (round(min(confianzas), 3)
+                     if confianzas and segundos else None)
+        if segundos and actividad in ("darts", "hoops"):
+            jugo = ((getattr(self, "_ultima_partida_fin_t", {}) or {}).get(actividad, 0)
+                    > ((getattr(self, "_banner_aceptada", {}) or {}).get(actividad) or {}).get("t", 0))
+            ok_cons, esperado, dif = _consistencia_cooldown(
+                (getattr(self, "_banner_aceptada", {}) or {}).get(actividad), segundos,
+                t0, jugo_desde=jugo)
+            if not ok_cons:
+                pend = (getattr(self, "_banner_pendiente", {}) or {}).get(actividad)
+                ok_pend, _e, _d = _consistencia_cooldown(
+                    pend, segundos, t0)
+                if pend and ok_pend and t0 - pend["t"] <= 30:
+                    log("BANNER_LECTURA_CONFIRMADA",
+                        actividad=actividad, segundos=segundos,
+                        nota="segunda lectura consistente con la "
+                             "sospechosa: ahora si se acepta")
+                    self._banner_pendiente.pop(actividad, None)
+                else:
+                    if not hasattr(self, "_banner_pendiente"):
+                        self._banner_pendiente = {}
+                    self._banner_pendiente[actividad] = {
+                        "t": t0, "segundos": segundos}
+                    log("BANNER_LECTURA_SOSPECHOSA",
+                        actividad=actividad, segundos=segundos,
+                        esperado=round(esperado) if esperado
+                        else None, diferencia=round(dif),
+                        patron=patron, confianzas=confianzas,
+                        nota="no cuadra con la cuenta regresiva "
+                             "anterior: no la acepto hasta que "
+                             "otra lectura la confirme; recorte "
+                             "del banner al diagnostico")
+                    self._captura_fallo(
+                        "cooldown-lectura-sospechosa-" + actividad,
+                        actividad,
+                        motivo="lectura %s s no cuadra con lo "
+                               "esperado %s s" % (
+                                   segundos,
+                                   round(esperado) if esperado
+                                   else "?"))
+                    self._registrar_lectura_cd(
+                        t0, patron, segundos, actividad,
+                        fuente_lectura, confianza, confianzas,
+                        aceptada=False)
+                    return None, actividad
+            if not hasattr(self, "_banner_aceptada"):
+                self._banner_aceptada = {}
+            self._banner_aceptada[actividad] = {
+                "t": t0, "segundos": segundos}
+            self._lectura_cd["ultima_" + actividad] = {
+                "t": t0, "segundos": segundos, "patron": patron,
+                "confianza": confianza, "fuente": fuente_lectura}
+        self._registrar_lectura_cd(
+            t0, patron, segundos, actividad, fuente_lectura,
+            confianza, confianzas, aceptada=bool(segundos))
         ms = (time.time() - t0) * 1000
         self._lectura_cd["tiempos_ms"].append(round(ms, 1))
         self._lectura_cd["tiempos_ms"] = \
@@ -8617,6 +9111,25 @@ try {
         if estado != self._estado_completo:
             log("ESTADO_COMPLETO", **estado)
             self._estado_completo = estado
+        if not getattr(self, "_origen_detectado", False) \
+                and getattr(self, "running", False):
+            self._origen_detectado = True
+            if modo_visto:
+                self._origen_arranque = (
+                    "juego ya iniciado (%s en partida) — se "
+                    "continuó desde ahí, sin reiniciar"
+                    % NOMBRES_ACTIVIDAD.get(modo_visto, modo_visto))
+                self._partida_iniciar(
+                    modo_visto, "juego ya iniciado al dar F8")
+            elif balon or dardos:
+                self._origen_arranque = "inventario abierto"
+            elif banner:
+                self._origen_arranque = "cooldown visible en banner"
+            elif items_btn:
+                self._origen_arranque = "mapa (botón ITEMS visible)"
+            else:
+                self._origen_arranque = "mapa / sin minijuego visible"
+            log("ORIGEN_ARRANQUE", origen=self._origen_arranque)
         self._ultimo_estado_completo = time.time()
         return estado
 
@@ -8777,6 +9290,22 @@ try {
         self._marcar_avance(f"resultado observado: {resultado} ({modo})",
                             forzar=True)
         detalle = detalle or {}
+        pa = self._partida_iniciar(modo, "partida en curso")
+        error_txt = detalle.get("error_y", detalle.get("error_x"))
+        if resultado == "acierto":
+            pa["aciertos"] += 1
+            pa["ultimo_tiro"] = "acertó" + (
+                " (error %+d px)" % round(float(error_txt))
+                if error_txt is not None else "")
+        elif resultado == "no_observable":
+            pa["no_observables"] += 1
+            pa["ultimo_tiro"] = "no se vio el resultado"
+        else:
+            pa["fallos"] += 1
+            pa["ultimo_tiro"] = "%s%s" % (
+                resultado.replace("_", " "),
+                " (%+d px)" % round(float(error_txt))
+                if error_txt is not None else "")
         self._feedback_counts[resultado] = self._feedback_counts.get(resultado, 0) + 1
         reg = self.intentos.setdefault(modo, {"clics": 0, "aciertos": 0, "fallos": 0})
         if resultado == "acierto":
