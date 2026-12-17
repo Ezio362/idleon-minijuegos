@@ -1,27 +1,37 @@
 {
- "version": "2026.12.17-4",
- "fecha": "2026-12-17 11:13",
- "notas": "Autoactualización arreglada: calibracion.json ya no va en la lista y un archivo protegido en la lista se ignora en vez de bloquear toda la actualización. Velocidad de Ctrl elegida 0.3 s por EXP/s medido.",
+ "version": "2026.12.17-5",
+ "fecha": "2026-12-17 11:24",
+ "notas": "Cooldown sin tiempo de mas (canastas ya no hereda el banner de dardos), boton Actualizar manual, salida de errores en la ventana, recopila datos un rato antes de mandar y el fallo de WhatsApp queda en el diagnostico.",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
    "destino": "LEEME.txt",
-   "sha256": "3e7ce1f3f1cf42685f9d6126a56966a4487bdcd00fcc27b41b6f433427c3ba60"
+   "sha256": "e83ea5adf2680a949ab3b638669e98dc65ec5a24da52690a057272cf4b2730dc"
   },
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "25df4bb4c87f8dc9c6eabfa25b3481432e5f20d8b4069787b14648ba56cf8300"
+   "sha256": "e92d31d29893d155588b524f9551335d37417f2ebfd0b4ef303e569a42b89198"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "ceb3b56267c6ffd0ce4e3de1eb18ed8d7cb6aeae20cf5850b14c4c767491a16a"
+   "sha256": "bb8b2aaeb26d3a0448a1310b7dccb242b00b9aa84dfe650cd4d368d05827123d"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "76193ba48fb7de70dde4de028b5d5ffa6f3754f0cd26caf9fad3e33eac07817b"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "c8bd6a2aa68bd9b7279a3603bc183b960a158f5882a7fcc5b02ea820748fa5bb"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -202,16 +212,6 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "1bbd36862cb8a31c439bca4faf525a24dc3f98f5cba772bbe37b1264dbee92c2"
   }
  ]
 }

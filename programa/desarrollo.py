@@ -16,6 +16,10 @@ REPO = "Ezio362/idleon-minijuegos"
 RAW = "https://raw.githubusercontent.com/" + REPO + "/main/"
 
 APRENDIZAJE_MINIMO = 8
+# Jose 2026-12-17: que recopile datos por un rato, no solo
+# recién inicie el programa. Nada se manda antes de este
+# tiempo corriendo (salvo atasco de verdad).
+TIEMPO_RECOPILANDO_S = 300.0
 TIEMPO_MINIMO_S = 600.0
 APRENDIZAJE_CON_TIEMPO = 3
 
@@ -25,7 +29,9 @@ def datos_suficientes(aprendizaje_nuevo, segundos_corriendo,
     """(suficiente, motivo) con evidencia, sin inventar."""
     if atasco:
         return True, "atasco"
-    if ctrl_recien_medida and aprendizaje_nuevo >= 1:
+    if segundos_corriendo < TIEMPO_RECOPILANDO_S:
+        return False, "recopilando"
+    if ctrl_recien_medida and aprendizaje_nuevo >= 3:
         return True, "velocidad_ctrl_medida"
     if aprendizaje_nuevo >= APRENDIZAJE_MINIMO:
         return True, "aprendizaje_nuevo_%d" % aprendizaje_nuevo

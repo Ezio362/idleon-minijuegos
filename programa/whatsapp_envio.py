@@ -76,8 +76,26 @@ def _hay_qr(page):
     return _primero(page, SEL_QR, timeout_ms=1500) is not None
 
 
+def _captura_fallo(page, captura_ruta):
+    """Captura de WhatsApp al fallar, con la lista de chats
+    (izquierda) difuminada: evidencia sin datos de otros chats."""
+    if not captura_ruta:
+        return
+    try:
+        page.screenshot(path=captura_ruta)
+        from PIL import Image, ImageFilter
+        img = Image.open(captura_ruta).convert("RGB")
+        w, h = img.size
+        zona = img.crop((0, 0, int(w * 0.38), h)).filter(
+            ImageFilter.GaussianBlur(18))
+        img.paste(zona, (0, 0))
+        img.save(captura_ruta, quality=82)
+    except Exception:
+        pass
+
+
 def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
-                     espera_sesion_s=120):
+                     espera_sesion_s=120, captura_ruta=None):
     """Con la página de WhatsApp Web ya abierta: espera sesión
     (QR), busca el chat por nombre exacto, adjunta el zip con el
     mensaje y verifica que salió en el chat. Devuelve
@@ -87,6 +105,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         if _primero(page, SEL_BUSCAR, timeout_ms=2000) is not None:
             break
         if time.time() > limite:
+            _captura_fallo(page, captura_ruta)
             return "qr", "Escanea el QR de WhatsApp Web"
         page.wait_for_timeout(2000)
     buscar = _primero(page, SEL_BUSCAR)
@@ -105,11 +124,13 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         except Exception:
             continue
     if chat is None:
+        _captura_fallo(page, captura_ruta)
         return "chat_no_encontrado", nombre_chat
     chat.click()
     page.wait_for_timeout(1200)
     adjuntar = _primero(page, SEL_ADJUNTAR)
     if adjuntar is None:
+        _captura_fallo(page, captura_ruta)
         return "fallo", "no vi el botón de adjuntar"
     adjuntar.click()
     page.wait_for_timeout(800)
@@ -135,6 +156,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
     else:
         entrada.set_input_files(ruta_zip)
     if entrada is None:
+        _captura_fallo(page, captura_ruta)
         return "fallo", "no pude adjuntar el archivo"
     page.wait_for_timeout(1500)
     caption = _primero(page, SEL_CAPTION, timeout_ms=5000)
@@ -146,6 +168,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
             pass
     enviar = _primero(page, SEL_ENVIAR, timeout_ms=5000)
     if enviar is None:
+        _captura_fallo(page, captura_ruta)
         return "fallo", "no vi el botón de enviar"
     enviar.click()
     # verificar que el mensaje/archivo apareció en el chat
@@ -162,6 +185,7 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         except Exception:
             pass
         page.wait_for_timeout(1000)
+    _captura_fallo(page, captura_ruta)
     return "fallo", "no confirmé que el mensaje salió"
 
 
@@ -205,7 +229,7 @@ def _cdp_es_chrome(puerto):
         return False
 
 
-def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje):
+def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta=None):
     """Chrome/Edge ya abierto con depuración: usar esa sesión."""
     for puerto in PUERTOS_CDP:
         if not _cdp_es_chrome(puerto):
@@ -237,7 +261,7 @@ def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje):
             page.bring_to_front()
             res, det = enviar_en_pagina(
                 page, nombre_chat, ruta_zip, mensaje,
-                espera_sesion_s=25)
+                espera_sesion_s=25, captura_ruta=captura_ruta)
             return res, "tu WhatsApp ya abierto en Chrome: " + det
         except Exception:
             continue
@@ -245,7 +269,7 @@ def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje):
 
 
 def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
-                     mensaje, espera_sesion_s):
+                     mensaje, espera_sesion_s, captura_ruta=None):
     contexto = None
     ultimo_error = None
     for channel in channels:
@@ -266,7 +290,7 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
             else contexto.new_page()
         page.goto(URL, wait_until="domcontentloaded", timeout=60000)
         return enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
-                                espera_sesion_s)
+                                espera_sesion_s, captura_ruta)
     except Exception as e:
         return "fallo", str(e)
     finally:
@@ -278,7 +302,7 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
 
 def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                                 ruta_zip, mensaje,
-                                espera_sesion_s=180, registro=None):
+                                espera_sesion_s=180, registro=None, captura_ruta=None):
     """Manda el zip por el WhatsApp Web de Jose, usando primero
     su sesión ya iniciada. Devuelve (resultado, detalle)."""
     try:
@@ -294,7 +318,7 @@ def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
                 pass
     with sync_playwright() as pw:
         # 1) WhatsApp ya abierto en Chrome: esa misma pestaña
-        intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje)
+        intento = _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta)
         if intento is not None:
             _reg("chrome_ya_abierto", intento[1])
             if intento[0] == "ok":
@@ -313,7 +337,7 @@ def enviar_diagnostico_whatsapp(carpeta_programa, nombre_chat,
         for channel, perfil in perfiles_reales():
             res, det = _intentar_perfil(
                 pw, perfil, ("chrome",), nombre_chat, ruta_zip,
-                mensaje, espera_sesion_s=25)
+                mensaje, espera_sesion_s=25, captura_ruta=captura_ruta)
             _reg("perfil_real_chrome", det)
             if res == "ok":
                 return res, "tu sesión de Chrome: " + det

@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.17-4"
+PROGRAMA_VERSION = "2026.12.17-5"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -52,6 +52,18 @@ _log_lock = threading.Lock()
 _diag_lock = threading.Lock()  # un diagnóstico a la vez: no pisar el temporal
 _log_fh = open(LOG_PATH, "a", encoding="utf-8", buffering=1)  # line-buffered
 
+_salida_lineas = []          # últimas líneas para la ventana
+_salida_oyentes = []         # callbacks de la ventana (output)
+
+def _a_salida(linea):
+    _salida_lineas.append(linea.rstrip("\n"))
+    del _salida_lineas[:-60]
+    for cb in list(_salida_oyentes):
+        try:
+            cb(linea)
+        except Exception:
+            pass
+
 def log(evento, **datos):
     """Escribe una línea con hora y ms: 2026-12-17 00:10:26.123 [EVENTO] clave=valor ..."""
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
@@ -66,9 +78,12 @@ def log(evento, **datos):
             _log_fh.write(linea)
         except Exception:
             pass
+    _a_salida(linea)
 
 def log_error(contexto):
-    log("ERROR", contexto=contexto)
+    _exc = traceback.format_exc().strip().splitlines()
+    log("ERROR", contexto=contexto,
+        detalle=_exc[-1] if _exc else "")
     with _log_lock:
         try:
             _log_fh.write(traceback.format_exc())
@@ -2529,6 +2544,30 @@ class App:
         ttk.Button(btns, text="⛔ Detener (F9)", command=self.stop).pack(side="left", padx=2)
         ttk.Button(btns, text="Crear diagnóstico para Natalia",
                    command=self.create_diagnostic).pack(side="left", padx=2)
+        # Jose: botón para actualizar si él quiere, aunque el
+        # modo desarrollo esté apagado.
+        self.btn_actualizar = ttk.Button(
+            btns, text="⬆ Actualizar", command=self._actualizar_manual)
+        self.btn_actualizar.pack(side="left", padx=2)
+        # Jose: si tiene algún error, que salga en el output del
+        # programa. Últimas líneas del log, errores en rojo.
+        out_f = ttk.LabelFrame(f, text="Salida (errores y avisos)",
+                               padding=6)
+        out_f.pack(fill="x", pady=(2, 4))
+        self.salida = tk.Text(out_f, height=7, wrap="word",
+                              font=("Consolas", 9),
+                              state="disabled")
+        self.salida.tag_configure("error", foreground="#c00")
+        barra_out = ttk.Scrollbar(out_f, orient="vertical",
+                                  command=self.salida.yview)
+        self.salida.configure(yscrollcommand=barra_out.set)
+        barra_out.pack(side="right", fill="y")
+        self.salida.pack(side="left", fill="x", expand=True)
+        for linea in _salida_lineas[-30:]:
+            self._salida_agregar(linea + "\n")
+        _salida_oyentes.append(
+            lambda linea: self.root.after(
+                0, self._salida_agregar, linea))
         self.health_labels = {}
         self.fps_label = ttk.Label(f, text="")
         self.vars = {}
@@ -3199,6 +3238,14 @@ class App:
                        "modo_desarrollo": bool(
                            (self.cfg.get("desarrollo") or {})
                            .get("activo")),
+                       "envio_whatsapp": {
+                           "intentos": (self.cfg.get("desarrollo")
+                                        or {}).get(
+                                            "envio_intentos", []),
+                           "nota": "cada intento de mandar el "
+                                   "diagnóstico por WhatsApp Web: "
+                                   "vía, paso donde falló, error, "
+                                   "hora y reintentos"},
                        "sin_avance": self._sin_avance_info,
                        "loop": self._loop_info,
                        "progreso": self._info_progreso(),
@@ -3534,6 +3581,14 @@ class App:
         if (suficiente and not self._dev_enviando
                 and time.time() >= self._dev_proximo_intento):
             self._dev_enviar(motivo, cal)
+        elif not dev.get("esperando_actualizacion"):
+            lleva = int(time.time() - self._dev_corrida_desde)
+            self._dev_estado = (
+                "Modo desarrollo: recopilando datos, llevo %d:%02d "
+                "corriendo (%d datos nuevos). Mando el archivo "
+                "cuando junte suficientes, no recién iniciado."
+                % (lleva // 60, lleva % 60, aprendizaje_nuevo))
+            self._dev_reflejar()
 
     def _dev_enviar(self, motivo, cal):
         """Manda el diagnóstico por WhatsApp Web desde esta PC.
@@ -3563,13 +3618,41 @@ class App:
             self._dev_reflejar()
             log("DESARROLLO_ENVIO_INICIO", chat=nombre_chat,
                 motivo=motivo)
+            vias = []
+            def _reg(via, det=""):
+                vias.append({"via": via, "detalle": det})
+                log("DESARROLLO_WHATSAPP_VIA", via=via, detalle=det)
+            captura = os.path.join(
+                self._capture_dir,
+                "whatsapp-fallo-%s.jpg" % datetime.datetime.now(
+                ).strftime("%Y%m%d-%H%M%S"))
             resultado, detalle = \
                 _whatsapp.enviar_diagnostico_whatsapp(
                     EXE_DIR, nombre_chat, ruta,
                     "diagnóstico IdleOn v" + PROGRAMA_VERSION,
-                    registro=lambda via, det="": log(
-                        "DESARROLLO_WHATSAPP_VIA", via=via,
-                        detalle=det))
+                    registro=_reg, captura_ruta=captura)
+            # Jose: si no logra mandarlo por WhatsApp, el detalle
+            # va agregándose al diagnóstico en cada intento.
+            intentos = dev.setdefault("envio_intentos", [])
+            intentos.append({
+                "hora": datetime.datetime.now().isoformat(
+                    timespec="seconds"),
+                "resultado": resultado, "detalle": detalle,
+                "vias_intentadas": vias, "chat": nombre_chat,
+                "motivo": motivo,
+                "captura": (os.path.basename(captura)
+                            if os.path.exists(captura) else None),
+                "version": PROGRAMA_VERSION})
+            del intentos[:-20]
+            self._persistir()
+            if resultado != "ok":
+                log("DESARROLLO_ENVIO_FALLO_EN_DIAGNOSTICO",
+                    resultado=resultado, detalle=detalle,
+                    nota="detalle agregado al diagnóstico; "
+                         "también sale en la salida de la ventana")
+                self.create_diagnostic(
+                    "envio_whatsapp_" + resultado,
+                    automatico=True)
             log("DESARROLLO_ENVIO_WHATSAPP",
                 resultado=resultado, detalle=detalle,
                 motivo=motivo)
@@ -3659,6 +3742,61 @@ class App:
                   cwd=EXE_DIR)
         log("DESARROLLO_REINICIO", version=nueva.get("version"))
         os._exit(0)
+
+    def _salida_agregar(self, linea):
+        try:
+            self.salida.configure(state="normal")
+            es_error = ("[ERROR]" in linea or "ok=False" in linea
+                        or "FALLO" in linea or "RECHAZADO" in linea
+                        or "no pude" in linea.lower())
+            self.salida.insert("end", linea,
+                               "error" if es_error else None)
+            # solo las últimas ~80 líneas
+            total = int(self.salida.index("end-1c").split(".")[0])
+            if total > 80:
+                self.salida.delete("1.0", "%d.0" % (total - 80))
+            self.salida.see("end")
+            self.salida.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _actualizar_manual(self):
+        """Botón Actualizar (Jose): revisa GitHub y actualiza si
+        hay versión nueva, aunque modo desarrollo esté apagado."""
+        if getattr(self, "_actualizando_manual", False):
+            return
+        self._actualizando_manual = True
+        self._dev_estado = "Buscando actualización…"
+        self._dev_reflejar()
+        log("ACTUALIZAR_MANUAL", nota="Jose dio al botón Actualizar")
+        def trabajo():
+            try:
+                if _desarrollo is None:
+                    self._dev_estado = ("No pude revisar: falta la "
+                                        "parte de actualización.")
+                    log("ACTUALIZAR_MANUAL_ERROR",
+                        detalle="sin modulo desarrollo")
+                    return
+                cliente = _desarrollo.GitHubLectura()
+                nueva = _desarrollo.hay_version_nueva(
+                    cliente, PROGRAMA_VERSION)
+                if not nueva:
+                    self._dev_estado = (
+                        "Ya estás en la última versión (%s)."
+                        % PROGRAMA_VERSION)
+                    log("ACTUALIZAR_MANUAL_SIN_NUEVA",
+                        version=PROGRAMA_VERSION)
+                    return
+                log("ACTUALIZAR_MANUAL_NUEVA",
+                    version=nueva.get("version"))
+                self._dev_actualizar(cliente, nueva)
+            except Exception as e:
+                self._dev_estado = ("Error al actualizar: %s" % e)
+                log("ACTUALIZAR_MANUAL_ERROR", detalle=str(e))
+            finally:
+                self._actualizando_manual = False
+                self._dev_reflejar()
+        threading.Thread(target=trabajo, daemon=True).start()
 
     def _dev_reflejar(self):
         try:
@@ -4484,6 +4622,35 @@ class App:
         segundos = float(segundos)
         hasta = ahora + segundos
         previo = self.cooldown_hasta.get(modo, 0)
+        if tiempo_confirmado and segundos:
+            # diag-1532: canastas heredó el banner de dardos
+            # (828 s, vencía el mismo segundo que dardos) cuando
+            # le quedaban 241 s: tiempo de más inventado. Un
+            # cooldown no puede SALTAR hacia arriba si la
+            # actividad no se jugó desde que se registró, ni
+            # vencer justo cuando vence la otra: eso es el
+            # banner de la otra actividad mal atribuido.
+            otra = "hoops" if modo == "darts" else "darts"
+            otra_hasta = self.cooldown_hasta.get(otra, 0)
+            salto = previo > ahora and segundos > (previo - ahora) + 30
+            misma_hora = (otra_hasta > ahora
+                          and abs(hasta - otra_hasta) <= 6
+                          and (previo <= ahora
+                               or abs(previo - otra_hasta) > 60))
+            if salto or misma_hora:
+                log("BANNER_TIEMPO_DE_MAS_RECHAZADO", actividad=modo,
+                    segundos_leidos=int(segundos),
+                    restante_previo_s=(round(previo - ahora)
+                                       if previo > ahora else None),
+                    otra=otra,
+                    nota="el banner leído es de la otra actividad "
+                         "o saltó hacia arriba: conservo el tiempo "
+                         "real que ya tenía, sin agregar de más")
+                self._set_status(
+                    "Ese banner era de la otra actividad; no le "
+                    "agrego tiempo de más a %s." % (
+                        "dardos" if modo == "darts" else "canastas"))
+                return False
         ya_confirmado = modo in self.cooldown_confirmado
         # Relectura del mismo banner: vencimiento casi igual al ya
         # registrado y confirmado. Se ajusta sin contar avance otra vez.
@@ -4547,6 +4714,25 @@ class App:
         ahora = time.time() if ahora is None else ahora
         self._asegurar_cd()
         self._asegurar_cd()
+        otra = "hoops" if actividad == "darts" else "darts"
+        otra_hasta = self.cooldown_hasta.get(otra, 0)
+        previo = self.cooldown_hasta.get(actividad, 0)
+        if (otra_hasta > ahora
+                and abs((ahora + segundos) - otra_hasta) <= 6
+                and (previo <= ahora
+                     or abs(previo - otra_hasta) > 60)):
+            log("BANNER_DE_LA_OTRA_IGNORADO", actividad=actividad,
+                segundos=int(segundos), otra=otra,
+                nota="vence igual que la otra: es su banner, "
+                     "no le pongo ese tiempo a esta")
+            return
+        if previo > ahora and segundos > (previo - ahora) + 30:
+            log("BANNER_SALTO_IGNORADO", actividad=actividad,
+                segundos=int(segundos),
+                restante_previo_s=round(previo - ahora),
+                nota="un cooldown no salta hacia arriba sin "
+                     "jugar: conservo el tiempo real")
+            return
         actual = self._cd_estado.get(actividad) or {}
         if actual.get("tipo") == "cooldown" and actual.get(
                 "confirmado") and abs(
@@ -6426,7 +6612,15 @@ try {
         # Basketball ~23% en las capturas reales)
         ancho_titulo = (max(c["x"] + c["w"] for c in titulo)
                         - min(c["x"] for c in titulo))
-        actividad = "hoops" if ancho_titulo > w * 0.18 else "darts"
+        ratio_titulo = ancho_titulo / max(1, w)
+        if ratio_titulo > 0.21:
+            actividad = "hoops"
+        elif ratio_titulo < 0.15:
+            actividad = "darts"
+        else:
+            # Entre Darts (~13%) y Basketball (~23%): título
+            # fusionado con QUEST HELPER, no adivino la actividad.
+            actividad = None
         # palabras de la línea de espera por huecos entre letras
         esc = max(0.5, w / 260.0)
         palabras = [[espera[0]]]

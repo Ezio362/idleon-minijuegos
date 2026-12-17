@@ -231,3 +231,5 @@ El programa corre con el juego ya iniciado en cualquier punto:
 mapa, inventario abierto, minijuego empezado o en curso, diálogo
 de canastas, partida terminada o cooldown visible. Al dar F8
 detecta dónde está y sigue desde ahí.
+
+Botón Actualizar: revisa si hay versión nueva y actualiza si quieres, aunque el modo desarrollo esté apagado. Abajo, «Salida» muestra errores y avisos. En modo desarrollo primero recopila datos un rato antes de mandar el archivo; si WhatsApp falla, el detalle queda dentro del diagnóstico.
