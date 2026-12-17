@@ -89,13 +89,18 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
         destino = item.get("destino") or ""
         if any(destino.split("/")[0] == p or
                os.path.basename(destino) == p for p in PROTEGIDOS):
-            return False, "archivo protegido en la lista: " + destino
+            # Protegido en la lista (pasó en 2026.12.17-3 con
+            # calibracion.json): se ignora ese archivo, no se
+            # bloquea toda la actualización.
+            continue
         contenido = cliente.leer_archivo(item["ruta_repo"])
         if contenido is None:
             return False, "no se pudo bajar " + item["ruta_repo"]
         if sha256_hex(contenido) != item.get("sha256"):
             return False, "hash no coincide: " + item["ruta_repo"]
         descargados.append((destino, contenido))
+    if not descargados:
+        return False, "version.json sin archivos actualizables"
     for destino, contenido in descargados:
         ruta = os.path.join(carpeta_programa, destino)
         os.makedirs(os.path.dirname(ruta) or carpeta_programa,
