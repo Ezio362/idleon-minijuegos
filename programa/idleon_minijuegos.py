@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-40"
+PROGRAMA_VERSION = "2026.12.18-41"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -176,7 +176,8 @@ def log(evento, **datos):
 def log_error(contexto):
     _exc = traceback.format_exc().strip().splitlines()
     log("ERROR", contexto=contexto,
-        detalle=_exc[-1] if _exc else "")
+        detalle=_exc[-1] if _exc else "",
+        traceback=" | ".join(_exc[-8:])[:900])
     with _log_lock:
         try:
             _log_fh.write(traceback.format_exc())
@@ -384,6 +385,11 @@ CHECKS_HACER = {"minar": "Minar", "darts": "Dardos", "hoops": "Canastas"}
 MINERIA_CTRL_INTERVALO_S = 0.5
 MINERIA_CTRL_MIN_S = 0.15
 MINERIA_CTRL_MAX_S = 0.8
+# Botones -/+ de la tarjeta MINERIA (mockup aprobado por Jose
+# 2026-12-18): + mina mas rapido (Ctrl mas seguido, intervalo
+# menor), - mas lento. Paso de 0.05 s; el valor manual manda
+# sobre la calibracion automatica y no lo pisa.
+MINERIA_CTRL_PASO_MANUAL_S = 0.05
 # Orden del barrido: primero 0.5 y valores que acotan rápido el
 # cooldown probable, para que una tabla parcial (venció un
 # cooldown a mitad) ya diga algo; se reanuda en la próxima minería.
@@ -2051,36 +2057,44 @@ def _contar_vidas(frame):
             frame, (960, max(1, int(H * 960 / W))),
             interpolation=cv2.INTER_NEAREST)
         H, W = frame.shape[:2]
-    _v, info = _segmentar_score(frame)
-    fila_y = info.get("fila_y")
-    if fila_y is not None:
-        y0 = max(0, int(fila_y + 14))
-        y1 = min(H, int(fila_y + 85))
-    else:
-        y0, y1 = int(H * 0.06), int(H * 0.40)
-    zona = frame[y0:y1, int(W * 0.72):int(W * 0.97)]
-    if zona.size == 0:
-        return None
-    hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
-    rojo = cv2.inRange(hsv, np.array([0, 140, 120]),
-                       np.array([8, 255, 255])) | cv2.inRange(
-        hsv, np.array([172, 140, 120]), np.array([180, 255, 255]))
-    corazones = [c for c in _components(rojo)
-                 if c["area"] >= 35
-                 and 9 <= c["w"] <= 55 and 7 <= c["h"] <= 28
-                 and c["area"] / max(c["w"] * c["h"], 1) >= 0.40]
-    if not corazones:
-        return None
-    mejor = None
-    for c in corazones:
-        fila = [d for d in corazones
-                if abs(d["cy"] - c["cy"]) <= 8
-                and abs(d["w"] - c["w"]) <= 8]
-        if mejor is None or len(fila) > len(mejor):
-            mejor = fila
-    if not mejor or len(mejor) > 10:
-        return None
-    return len(mejor)
+    # diag-63240a1a: anclar a la fila Score fallaba (fila_y
+    # de Best/otra fila) y vidas salia None o contaba letras
+    # del titulo. Geometria real del contenido 960x573
+    # centrado: corazones x~850+, y contenido 70-96, bajo el
+    # titulo (y 48-60) y a la derecha de «Lives Left:».
+    _sj = min(W / 960.0, H / 573.0)
+    _top = max(0.0, (H - 573.0 * _sj) / 2.0)
+    # zona principal (ventana Jose) y respaldo ancho (video
+    # telefono, otra relacion de aspecto)
+    for (y0, y1, x0, area_min, w_min, h_min) in (
+            (int(_top + 58 * _sj), int(_top + 118 * _sj),
+             int(W * 0.83), 60, 9, 8),
+            (0, int(H * 0.18), int(W * 0.78), 35, 8, 7)):
+        y0, y1 = max(0, y0), min(H, y1)
+        zona = frame[y0:y1, x0:int(W * 0.97)]
+        if zona.size == 0:
+            continue
+        hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
+        rojo = cv2.inRange(hsv, np.array([0, 140, 120]),
+                           np.array([8, 255, 255])) | cv2.inRange(
+            hsv, np.array([172, 140, 120]),
+            np.array([180, 255, 255]))
+        corazones = [c for c in _components(rojo)
+                     if c["area"] >= area_min
+                     and w_min <= c["w"] <= 20 and h_min <= c["h"] <= 18
+                     and c["area"] / max(c["w"] * c["h"], 1) >= 0.45]
+        if not corazones:
+            continue
+        mejor = None
+        for c in corazones:
+            fila = [d for d in corazones
+                    if abs(d["cy"] - c["cy"]) <= 8
+                    and abs(d["w"] - c["w"]) <= 8]
+            if mejor is None or len(fila) > len(mejor):
+                mejor = fila
+        if mejor and len(mejor) <= 10:
+            return len(mejor)
+    return None
 
 def _contar_vidas_dardos(frame):
     return _contar_vidas(frame)
@@ -5590,6 +5604,10 @@ class App:
             self._viento_gen = getattr(self, "_viento_gen", 0) + 1
         self._score_ultimo = None
         self._game_over_sospecha = None
+        if str(como).startswith("Game over"):
+            # diag-63240a1a: cerraba con vidas_est=1 y parecia
+            # salida con una vida; el ultimo fallo la gasto.
+            pa["vidas_est"] = 0
         pa["terminada_hora"] = datetime.datetime.now().strftime("%H:%M")
         pa["como_termino"] = como
         if not hasattr(self, "_ultima_partida_fin_t"):
@@ -5770,7 +5788,7 @@ class App:
                    "Capturas","Datos"]),
                  ("mineria","MINERÍA","#38bdf8",
                   ["Ores/hora","Exp/hora","Ores recogidos",
-                   "Exp ganada","Tiempo","Datos"])]
+                   "Exp ganada","Tiempo","Velocidad","Datos"])]
         for modo,nombre,acento,cols in modulos:
             card=tarjeta(f); card.pack(fill="x",pady=2)
             tk.Frame(card,bg=acento,width=6).pack(side="left",fill="y")
@@ -5799,7 +5817,28 @@ class App:
                 celda.grid(row=0,column=i,sticky="w")
                 lab(celda,titulo,size=9,color=MUT,bg=CARD).pack(anchor="w")
                 v=tk.StringVar(value="0"); vars_cols.append(v)
-                lab(celda,var=v,size=14,bold=True,bg=CARD).pack(anchor="w")
+                if modo=="mineria" and titulo=="Velocidad":
+                    # mockup: [-] 0.50 s [+] entre Tiempo y Datos
+                    fila_v=tk.Frame(celda,bg=CARD)
+                    fila_v.pack(anchor="w")
+                    estilo=dict(bg="#232b38",fg="#7dd3fc",
+                        activebackground="#2d3a4d",
+                        activeforeground="#7dd3fc",relief="solid",
+                        bd=1,highlightbackground="#7dd3fc",
+                        highlightthickness=1,width=2,
+                        font=("Segoe UI",14,"bold"),padx=2,pady=0)
+                    tk.Button(fila_v,text="−",command=lambda:
+                        self._mineria_ajustar_velocidad(-1),
+                        **estilo).pack(side="left")
+                    lab(fila_v,var=v,size=13,bold=True,
+                        bg=CARD).pack(side="left",padx=4)
+                    tk.Button(fila_v,text="+",command=lambda:
+                        self._mineria_ajustar_velocidad(1),
+                        **estilo).pack(side="left")
+                    self._velocidad_mineria_label=v
+                else:
+                    lab(celda,var=v,size=14,bold=True,
+                        bg=CARD).pack(anchor="w")
             self._mod_ui[modo]={"main":main,"pct":pct,"bar":bar,
                 "acento":acento,"cols":vars_cols,"nota":nota,
                 "nota_w":nota_w,"grilla":grilla}
@@ -5814,8 +5853,8 @@ class App:
         lab(f,"Dardos/Canastas: 40 tiros confirmados Y 4 "
               "partidas completas, ambos criterios.  Minería: 3:00.",
             size=10,color="#c8d2dc").pack(anchor="w")
-        lab(f,"Módulo completo = deja de recoger datos de ese "
-              "módulo y pasa al que falte.",
+        lab(f,"Módulo completo = deja de recoger datos.  "
+              "Velocidad minería: + mina más rápido, − más lento.",
             size=10,color="#c8d2dc").pack(anchor="w")
         lab(f,"Cooldowns (leídos del banner)",size=13,bold=True).pack(
             anchor="w",pady=(6,2))
@@ -5994,6 +6033,9 @@ class App:
                   ("{:,}".format(tasas["xp_ganada"])
                    if tasas["xp_ganada"] is not None else "—"),
                   "%d:%02d"%(int(tm)//60,int(tm)%60),
+                  "%.2f s"%(getattr(self,"_ctrl_intervalo",0.5)
+                             if getattr(self,"_cal",None)
+                             else self._mineria_intervalo_base()),
                   "%.1f MB"%((v.get("bytes") or 0)/1048576)]
             for var,val in zip(ui["cols"],vals): var.set(val)
             bar=ui["bar"]; bar.delete("all")
@@ -6430,7 +6472,11 @@ class App:
             self.historial_label.set(self._texto_historial())
             cal = self._mineria_cal_cfg()
             intervalo = self._mineria_intervalo_base()
-            if getattr(self, "_cal", None):
+            if self._mineria_intervalo_manual() is not None:
+                texto_ctrl = ("Velocidad de minado: Ctrl cada "
+                              "%.2f s (manual, botones −/+)"
+                              % intervalo)
+            elif getattr(self, "_cal", None):
                 texto_ctrl = ("Velocidad de minado: midiendo… "
                               "(probando Ctrl cada %.2f s)"
                               % self._ctrl_intervalo)
@@ -7316,6 +7362,8 @@ class App:
                 "mineria": {"activa": getattr(self, "_mineria_activa", False),
                             "intervalo_ctrl_s": getattr(
                                 self, "_ctrl_intervalo", MINERIA_CTRL_INTERVALO_S),
+                            "intervalo_manual_s":
+                                self._mineria_intervalo_manual(),
                             "pulsaciones_ctrl": getattr(
                                 self, "_ctrl_pulsaciones", 0),
                             "minerales_detectados": getattr(
@@ -11224,9 +11272,75 @@ class App:
                 cfg["mineria_ctrl_calibracion"] = cal
         return cal
 
+    def _mineria_intervalo_manual(self):
+        """Intervalo fijado por Jose con los botones -/+ de la
+        tarjeta MINERIA, o None si nunca lo toco. Manda sobre
+        la calibracion automatica: esta no lo pisa."""
+        guardado = (getattr(self, "cfg", {}) or {}).get(
+            "mineria_ctrl_manual_s")
+        if guardado is None:
+            return None
+        try:
+            return max(MINERIA_CTRL_MIN_S,
+                       min(MINERIA_CTRL_MAX_S, float(guardado)))
+        except (TypeError, ValueError):
+            return None
+
+    def _mineria_ajustar_velocidad(self, direccion):
+        """Botones -/+ (mockup): +1 mina mas rapido (intervalo
+        -0.05 s), -1 mas lento (+0.05 s), entre 0.15 y 0.80 s.
+        Queda manual y persistido; la calibracion automatica
+        ya no corre ni lo pisa. Si estaba calibrando, el
+        barrido se corta y la tabla parcial queda guardada."""
+        self._asegurar_mineria()
+        if not isinstance(getattr(self, "cfg", None), dict):
+            self.cfg = {}
+        actual = self._mineria_intervalo_manual()
+        if actual is None:
+            actual = self._mineria_intervalo_base()
+        nuevo = round(max(MINERIA_CTRL_MIN_S, min(
+            MINERIA_CTRL_MAX_S,
+            actual - direccion * MINERIA_CTRL_PASO_MANUAL_S)), 2)
+        if getattr(self, "_cal", None):
+            self._mineria_cal_persistir(completa=False)
+            log("MINERIA_CALIBRACION", fase="cortada_manual",
+                nota="Jose fijo la velocidad a mano: el barrido "
+                     "se corta y no pisa su valor")
+            self._cal = None
+            self._cal_prev_zona = None
+        self.cfg["mineria_ctrl_manual_s"] = nuevo
+        self._ctrl_intervalo_base = nuevo
+        self._ctrl_intervalo = nuevo
+        ahora = time.time()
+        if getattr(self, "_mineria_activa", False):
+            self._ctrl_proximo = min(
+                getattr(self, "_ctrl_proximo", ahora) or ahora,
+                ahora + nuevo)
+        try:
+            self._persistir()
+        except Exception:
+            pass
+        var = getattr(self, "_velocidad_mineria_label", None)
+        if var is not None:
+            try:
+                var.set("%.2f s" % nuevo)
+            except Exception:
+                pass
+        log("MINERIA_VELOCIDAD_MANUAL", intervalo_s=nuevo,
+            direccion=direccion,
+            nota="+ mina mas rapido, - mas lento; paso 0.05 s; "
+                 "la calibracion automatica no lo pisa")
+        self._set_status("Velocidad de minería: Ctrl cada "
+                         "%.2f s (manual)" % nuevo)
+        return nuevo
+
     def _mineria_intervalo_base(self):
-        """Intervalo eficiente guardado si la calibración fue
-        confiable; si no, el 0.5 s de siempre."""
+        """Intervalo en uso: el manual de Jose si lo fijo con
+        los botones -/+; si no, el eficiente guardado si la
+        calibración fue confiable; si no, el 0.5 s de siempre."""
+        manual = self._mineria_intervalo_manual()
+        if manual is not None:
+            return manual
         cal = self._mineria_cal_cfg()
         if cal and cal.get("version") != MINERIA_CAL_VERSION:
             # Elegido v3 por EXP: Jose lo descartó, no se usa;
@@ -11244,6 +11358,8 @@ class App:
 
 
     def _mineria_necesita_calibracion(self):
+        if self._mineria_intervalo_manual() is not None:
+            return False    # manual de Jose: no calibrar encima
         cal = self._mineria_cal_cfg()
         if cal.get("version") != MINERIA_CAL_VERSION:
             return True     # métrica nueva: la tabla v1 no sirve
@@ -11351,7 +11467,8 @@ class App:
                         "confianza", "baja")
         try:
             self.cfg["mineria_ctrl_calibracion"] = datos
-            if datos.get("elegido"):
+            if datos.get("elegido") and \
+                    self._mineria_intervalo_manual() is None:
                 self.cfg["mineria_ctrl_intervalo_s"] = datos["elegido"]
             self._persistir()
         except Exception:
@@ -11748,8 +11865,10 @@ class App:
                                  "capturas_impacto":
                                      cal.get("capturas_impacto", 0)}
         datos.setdefault("tabla", {})
-        datos["intervalo_en_uso_s"] = getattr(
-            self, "_ctrl_intervalo_base", MINERIA_CTRL_INTERVALO_S)
+        datos["intervalo_manual_s"] = \
+            self._mineria_intervalo_manual()
+        datos["intervalo_en_uso_s"] = \
+            self._mineria_intervalo_base()
         datos["zona_medida_frac"] = datos.get("zona_golpe_frac") \
             or list(MINERIA_CAL_ZONA)
         if datos.get("version") == MINERIA_CAL_VERSION:
@@ -11778,6 +11897,8 @@ class App:
         intervalo base (el calibrado, o 0.5 sin calibración)."""
         if getattr(self, "_cal", None):
             return      # el barrido manda el intervalo
+        if self._mineria_intervalo_manual() is not None:
+            return      # manual de Jose: exacto, no se adapta
         H, W = frame.shape[:2]
         zona = frame[int(H * 0.08):int(H * 0.86)]
         chico = cv2.resize(cv2.cvtColor(zona, cv2.COLOR_RGB2GRAY),
@@ -11959,81 +12080,86 @@ class App:
                 for d in drops]
             # verificar el clic anterior: ¿desapareció ese drop?
             if self._mineria_pendiente:
-                pend = self._mineria_pendiente
-                px, py = pend[0], pend[1]
-                tipo_pend = pend[2] if len(pend) > 2 else "otro"
-                spot_pend = pend[3] if len(pend) > 3 else None
+                # diag-63240a1a: rafaga de recogida, verificar
+                # TODOS los clicados, no solo uno.
+                _pends = self._mineria_pendiente
+                if isinstance(_pends, tuple):
+                    _pends = [_pends]
                 self._mineria_pendiente = None
-                if self._mineria_inv_abierto:
-                    log("MINERIA_DROP_SIN_VERIFICAR",
-                        nota="inventario abierto: no cuento recogido")
-                    self._mineria_pendiente = pend
-                elif any(abs(d["x"] - px) < 14 and abs(d["y"] - py) < 14
-                       for d in drops):
-                    log("MINERIA_DROP_SIGUE", pos=[round(px),
-                        round(py)],
-                        nota="clicado y sigue ahí (o cayó otro en "
-                             "el mismo sitio): reintento con "
-                             "desplazamiento")
-                    _int_pend = pend[4] if len(pend) > 4 else 0
-                    if _int_pend >= len(MINERIA_DROP_OFFSETS):
-                        # Verificado: sigue tras agotar offsets.
+                for pend in _pends:
+                    px, py = pend[0], pend[1]
+                    tipo_pend = pend[2] if len(pend) > 2 else "otro"
+                    spot_pend = pend[3] if len(pend) > 3 else None
+                    if self._mineria_inv_abierto:
+                        log("MINERIA_DROP_SIN_VERIFICAR",
+                            nota="inventario abierto: no cuento recogido")
+                        self._mineria_pendiente = _pends
+                    elif any(abs(d["x"] - px) < 14 and abs(d["y"] - py) < 14
+                           for d in drops):
+                        log("MINERIA_DROP_SIGUE", pos=[round(px),
+                            round(py)],
+                            nota="clicado y sigue ahí (o cayó otro en "
+                                 "el mismo sitio): reintento con "
+                                 "desplazamiento")
+                        _int_pend = pend[4] if len(pend) > 4 else 0
+                        if _int_pend >= len(MINERIA_DROP_OFFSETS):
+                            # Verificado: sigue tras agotar offsets.
+                            if spot_pend is not None:
+                                self._mineria_sitio_pausa[spot_pend] = (
+                                    ahora + MINERIA_DROP_PAUSA_SITIO_S)
+                                self._mineria_clics_spot[spot_pend] = 0
+                                self._mineria_sitios_no_recogidos.add(
+                                    spot_pend)
+                            self._mineria_no_recogidos += 1
+                            if len(self._mineria_sitios_no_recogidos) >= 2:
+                                self._mineria_recogida_pausa_hasta = (
+                                    ahora + 300.0)
+                                self._mineria_sitios_no_recogidos = set()
+                                log("MINERIA_INVENTARIO_LLENO_SOSPECHA",
+                                    nota="2 sitios verificados sin "
+                                         "recoger: pauso la recogida "
+                                         "5 min, sigo minando con Ctrl")
+                                self._set_status(
+                                    "Parece inventario lleno: dejo de "
+                                    "clicar drops 5 min y sigo minando.")
+                            log("MINERIA_NO_RECOGIDO",
+                                pos=[round(px), round(py)],
+                                nota="verificado tras agotar offsets: "
+                                     "pausa de sitio y sigo con otros")
+                            if not self._mineria_diag_no_recogido:
+                                self._mineria_diag_no_recogido = True
+                                self._queue_annotated(
+                                    frame, "mineria",
+                                    "mineria-drop-no-recogido",
+                                    {"minerales":
+                                     self._mineria_ultimos_drops})
+                    else:
+                        self._mineria_recogidos += 1
+                        self._mineria_sitios_no_recogidos = set()
+                        self._mineria_recogida_pausa_hasta = 0.0
+                        # ore ganado verificado, por tipo; el sitio
+                        # vuelve a cero intentos (diag-0331: un drop
+                        # nuevo en el mismo sitio heredaba los
+                        # intentos del anterior y acababa en pausa)
+                        self._asegurar_cd()
+                        stats = self._stats_mineria
+                        stats["ores_total"] += 1
+                        stats["ores_por_tipo"][tipo_pend] = \
+                            stats["ores_por_tipo"].get(tipo_pend, 0) + 1
                         if spot_pend is not None:
-                            self._mineria_sitio_pausa[spot_pend] = (
-                                ahora + MINERIA_DROP_PAUSA_SITIO_S)
                             self._mineria_clics_spot[spot_pend] = 0
-                            self._mineria_sitios_no_recogidos.add(
-                                spot_pend)
-                        self._mineria_no_recogidos += 1
-                        if len(self._mineria_sitios_no_recogidos) >= 2:
-                            self._mineria_recogida_pausa_hasta = (
-                                ahora + 300.0)
-                            self._mineria_sitios_no_recogidos = set()
-                            log("MINERIA_INVENTARIO_LLENO_SOSPECHA",
-                                nota="2 sitios verificados sin "
-                                     "recoger: pauso la recogida "
-                                     "5 min, sigo minando con Ctrl")
-                            self._set_status(
-                                "Parece inventario lleno: dejo de "
-                                "clicar drops 5 min y sigo minando.")
-                        log("MINERIA_NO_RECOGIDO",
-                            pos=[round(px), round(py)],
-                            nota="verificado tras agotar offsets: "
-                                 "pausa de sitio y sigo con otros")
-                        if not self._mineria_diag_no_recogido:
-                            self._mineria_diag_no_recogido = True
-                            self._queue_annotated(
-                                frame, "mineria",
-                                "mineria-drop-no-recogido",
-                                {"minerales":
-                                 self._mineria_ultimos_drops})
-                else:
-                    self._mineria_recogidos += 1
-                    self._mineria_sitios_no_recogidos = set()
-                    self._mineria_recogida_pausa_hasta = 0.0
-                    # ore ganado verificado, por tipo; el sitio
-                    # vuelve a cero intentos (diag-0331: un drop
-                    # nuevo en el mismo sitio heredaba los
-                    # intentos del anterior y acababa en pausa)
-                    self._asegurar_cd()
-                    stats = self._stats_mineria
-                    stats["ores_total"] += 1
-                    stats["ores_por_tipo"][tipo_pend] = \
-                        stats["ores_por_tipo"].get(tipo_pend, 0) + 1
-                    if spot_pend is not None:
-                        self._mineria_clics_spot[spot_pend] = 0
-                        self._mineria_sitio_pausa.pop(spot_pend, None)
-                    log("MINERIA_RECOGIDO", pos=[round(px),
-                        round(py)], tipo=tipo_pend,
-                        recogidos=self._mineria_recogidos,
-                        ores_total=stats["ores_total"],
-                        nota="el drop desapareció tras el clic; "
-                             "el conteo bueno de ores sale del "
-                             "aviso abajo a la izquierda")
-                    self._marcar_aprendizaje(
-                        "drop recogido (%s)" % tipo_pend,
-                        "Aprendiendo: recogi un mineral %s."
-                        % tipo_pend)
+                            self._mineria_sitio_pausa.pop(spot_pend, None)
+                        log("MINERIA_RECOGIDO", pos=[round(px),
+                            round(py)], tipo=tipo_pend,
+                            recogidos=self._mineria_recogidos,
+                            ores_total=stats["ores_total"],
+                            nota="el drop desapareció tras el clic; "
+                                 "el conteo bueno de ores sale del "
+                                 "aviso abajo a la izquierda")
+                        self._marcar_aprendizaje(
+                            "drop recogido (%s)" % tipo_pend,
+                            "Aprendiendo: recogi un mineral %s."
+                            % tipo_pend)
             if drops:
                 self._mineria_sin_mineral_desde = ahora
                 self._mineria_detectados = max(
@@ -12087,55 +12213,62 @@ class App:
                     # Recogida cada 10 s intercalada: un clic y a
                     # seguir minando; el horario del Ctrl NO se
                     # reinicia ni se pausa por recoger.
+                    # diag-63240a1a Jose: dejaba varios ores
+                    # tirados: recogia 1 cada 10 s habiendo 3
+                    # visibles. Ahora rafaga: todos los
+                    # visibles en la recogida de los 10 s.
                     candidatos.sort(key=lambda c: (c[0], c[1]))
-                    intentos, _x, spot, mineral = candidatos[0]
-                    if intentos == 0:
-                        self._mineria_vistos += 1
-                    ox, oy = MINERIA_DROP_OFFSETS[
-                        min(intentos, len(MINERIA_DROP_OFFSETS) - 1)]
-                    cx, cy = mineral["x"] + ox, mineral["y"] + oy
-                    self._mineria_clics_spot[spot] = intentos + 1
-                    log("MINERIA_MINERAL", tipo=mineral["tipo"],
-                        pos=[round(cx), round(cy)],
-                        drop=[round(mineral["x"]),
-                              round(mineral["y"])],
-                        visibles=len(drops), intento=intentos + 1,
-                        confianza=mineral["confianza"],
-                        fuente=mineral.get("fuente"),
-                        nota="recogida cada %.0f s: clic y sigo "
-                             "con Ctrl a su ritmo, sin pausar la "
-                             "mineria" % MINERIA_RECOGIDA_CADA_S)
-                    clic_ok = True
-                    if not self._es_prueba():
-                        _pos, pantalla = self._click(
-                            (cx, cy), espera_mouse=0.12, duracion=0.09)
-                        if pantalla is None:
-                            clic_ok = False
-                            log("MINERIA_RECOGIDA_SIN_CLIC",
-                                pos=[round(cx), round(cy)],
-                                nota="clic de recogida no salio; "
-                                     "sigo minando con Ctrl y "
-                                     "reintento en la proxima "
-                                     "recogida")
-                        else:
-                            self._mineria_mouse_esperado = pantalla
                     self._mineria_recogida_proxima = (
                         ahora + MINERIA_RECOGIDA_CADA_S)
-                    if clic_ok:
-                        self._mineria_pendiente = (
-                            mineral["x"], mineral["y"],
-                            mineral.get("tipo", "otro"), spot,
-                            intentos + 1)
-                        self._mineria_clics += 1
-                        if getattr(self, "_cal", None):
-                            self._cal["clics_mineral"] += 1
-                            self._cal.setdefault(
-                                "clics_t", []).append(
-                                    self._cal["t_activo"])
-                        # No-recogido/inventario-lleno se decide
-                        # al verificar el proximo scan, no aqui.
-                    # sin return: cae al Ctrl de abajo en este
-                    # mismo paso si ya toca
+                    _pendientes = []
+                    for intentos, _x, spot, mineral in candidatos[:12]:
+                        if intentos == 0:
+                            self._mineria_vistos += 1
+                        ox, oy = MINERIA_DROP_OFFSETS[
+                            min(intentos, len(MINERIA_DROP_OFFSETS) - 1)]
+                        cx, cy = mineral["x"] + ox, mineral["y"] + oy
+                        self._mineria_clics_spot[spot] = intentos + 1
+                        log("MINERIA_MINERAL", tipo=mineral["tipo"],
+                            pos=[round(cx), round(cy)],
+                            drop=[round(mineral["x"]),
+                                  round(mineral["y"])],
+                            visibles=len(drops), intento=intentos + 1,
+                            confianza=mineral["confianza"],
+                            fuente=mineral.get("fuente"),
+                            nota="recogida cada %.0f s: clic y sigo "
+                                 "con Ctrl a su ritmo, sin pausar la "
+                                 "mineria" % MINERIA_RECOGIDA_CADA_S)
+                        clic_ok = True
+                        if not self._es_prueba():
+                            _pos, pantalla = self._click(
+                                (cx, cy), espera_mouse=0.12, duracion=0.09)
+                            if pantalla is None:
+                                clic_ok = False
+                                log("MINERIA_RECOGIDA_SIN_CLIC",
+                                    pos=[round(cx), round(cy)],
+                                    nota="clic de recogida no salio; "
+                                         "sigo minando con Ctrl y "
+                                         "reintento en la proxima "
+                                         "recogida")
+                            else:
+                                self._mineria_mouse_esperado = pantalla
+                        if clic_ok:
+                            _pendientes.append((
+                                mineral["x"], mineral["y"],
+                                mineral.get("tipo", "otro"), spot,
+                                intentos + 1))
+                            self._mineria_clics += 1
+                            if getattr(self, "_cal", None):
+                                self._cal["clics_mineral"] += 1
+                                self._cal.setdefault(
+                                    "clics_t", []).append(
+                                        self._cal["t_activo"])
+                            # No-recogido/inventario-lleno se decide
+                            # al verificar el proximo scan, no aqui.
+                        # sin return: cae al Ctrl de abajo en este
+                        # mismo paso si ya toca
+                    if _pendientes:
+                        self._mineria_pendiente = _pendientes
                 elif candidatos:
                     if ahora - getattr(
                             self, "_mineria_recogida_espera_log_t",
@@ -14163,7 +14296,12 @@ try {
         # el orden: canastas disponible (no bloqueada) va
         # siempre antes que dardos, y minería solo cuando
         # ningún minijuego marcado está disponible.
-        candidatos.sort(key=lambda m: orden.index(m))
+        # diag-63240a1a: ordenar solo por prioridad re-elegia
+        # canastas recien terminada (rango 2) sobre dardos libre
+        # (rango 0): presionaba el balon en cooldown, banner
+        # sin leer, bloqueo inventado y loop. Rango primero;
+        # prioridad canastas>dardos dentro del mismo rango.
+        candidatos.sort(key=lambda m: (rango(m), orden.index(m)))
         return candidatos[0]
 
     def _abrir_inventario(self, frame, modo):
@@ -15307,6 +15445,12 @@ try {
         # Recorte anclado al HUD: con bandas, el 30% superior
         # era bosque y el OCR no leía el viento (diag-1e716141).
         esc_w = _escala_juego(W)
+        if hud_y is None:
+            # diag-63240a1a: sin fila Score el recorte OCR era
+            # titulo/ventana («uteOn»). Anclar a la geometria
+            # del contenido 960x573 centrado (HUD dardos).
+            hud_y = (max(0.0, (H - 573.0 * esc_w) / 2.0)
+                     + 75 * esc_w)
         y_top = int(max(0, (hud_y - 70 * esc_w)
                         if hud_y is not None else 0))
         y_bot = int(min(H, (hud_y + 110 * esc_w)

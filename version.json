@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-40",
-  "fecha": "2026-12-18T20:51:38",
-  "notas": "mockup nuevo 100%: app mitad izquierda juego derecha, datos por modulo, canastas/dardos 40 confirmados Y 4 partidas ambos, mineria 3:00 ores/hora Exp/hora ores recogidos Exp ganada, modulo completo deja recoger, cooldown banner ampliado+OCR, ores antes de minijuego solo si Minar; nunca UAC solo zip+texto version",
+  "version": "2026.12.18-41",
+  "fecha": "2026-12-18 15:35",
+  "notas": "Velocidad mineria +/- mockup; diag 63240a1a: rafaga recoge todos los ores, vidas por geometria y cierre Game over en 0, actividad libre antes que terminada sin cooldown leido, viento anclado a contenido, traceback en errores.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "b01ebae02e12dcbb5f67561d3a4acce863e767ce0a1901e516d71040b98dd1b1"
+      "sha256": "dec8eed564d7fbd176c80c9a3f160f87d274fb1027704b67b79964b78bca6b08"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
