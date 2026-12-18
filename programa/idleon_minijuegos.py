@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-39"
+PROGRAMA_VERSION = "2026.12.18-40"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -5685,7 +5685,7 @@ class App:
         estilo.map("TCheckbutton",background=[("active",CARD)])
         estilo.configure("TButton",background="#232b38",
                          foreground=TXT,bordercolor="#4b5564",
-                         relief="flat",padding=(10,6),
+                         relief="flat",padding=(10,5),
                          font=("Segoe UI",10,"bold"))
         estilo.map("TButton",background=[("active","#2b3648"),
                    ("pressed","#334155")])
@@ -5698,7 +5698,7 @@ class App:
         lienzo.configure(yscrollcommand=barra.set)
         self._barra_ventana=barra
         lienzo.pack(side="left",fill="both",expand=True)
-        f=tk.Frame(lienzo,bg=BG,padx=16,pady=6)
+        f=tk.Frame(lienzo,bg=BG,padx=16,pady=4)
         ventana_id=lienzo.create_window((0,0),window=f,anchor="nw")
         def _al_redimensionar(evento):
             lienzo.itemconfigure(ventana_id,width=evento.width)
@@ -5745,8 +5745,8 @@ class App:
         lab(f,var=self.origen_label,size=10,color=MUT).pack(anchor="w")
         # status interno (no sale en mockup: va a Funcionamiento)
         self._etiquetas_wrap.append(lab(f,var=self.status,size=1,color=BG))
-        opc=tarjeta(f); opc.pack(fill="x",pady=(8,0))
-        fila1=tk.Frame(opc,bg=CARD); fila1.pack(fill="x",padx=10,pady=8)
+        opc=tarjeta(f); opc.pack(fill="x",pady=(6,0))
+        fila1=tk.Frame(opc,bg=CARD); fila1.pack(fill="x",padx=10,pady=6)
         for valor,texto in CHECKS_HACER.items():
             ttk.Checkbutton(fila1,text=texto,
                 variable=self.checks_hacer[valor]).pack(side="left",padx=6)
@@ -5757,7 +5757,7 @@ class App:
         lab(fila1,"Chat:",size=10,color=MUT,bg=CARD).pack(
             side="right",padx=(8,4))
         self.dev_label=tk.StringVar(value="")
-        cab2=tk.Frame(f,bg=BG); cab2.pack(fill="x",pady=(8,2))
+        cab2=tk.Frame(f,bg=BG); cab2.pack(fill="x",pady=(6,1))
         lab(cab2,"DATOS RECOPILADOS POR MÓDULO",size=15,
             color="#fbbf24",bold=True).pack(side="left")
         lab(cab2,"meta por módulo ↓",size=10,color=MUT).pack(side="right")
@@ -5772,11 +5772,11 @@ class App:
                   ["Ores/hora","Exp/hora","Ores recogidos",
                    "Exp ganada","Tiempo","Datos"])]
         for modo,nombre,acento,cols in modulos:
-            card=tarjeta(f); card.pack(fill="x",pady=3)
+            card=tarjeta(f); card.pack(fill="x",pady=2)
             tk.Frame(card,bg=acento,width=6).pack(side="left",fill="y")
             cuerpo=tk.Frame(card,bg=CARD)
             cuerpo.pack(side="left",fill="both",expand=True,
-                        padx=12,pady=5)
+                        padx=12,pady=4)
             fila=tk.Frame(cuerpo,bg=CARD); fila.pack(fill="x")
             lab(fila,nombre,size=14,bold=True,bg=CARD).pack(side="left")
             main=tk.StringVar(value="—")
@@ -5789,8 +5789,8 @@ class App:
             lab(fila,var=pct,size=11,color=acento,bold=True,
                 bg=CARD).pack(side="right",padx=(0,10))
             nota=tk.StringVar(value="")
-            lab(cuerpo,var=nota,size=9,color="#4ade80",bold=True,
-                bg=CARD).pack(anchor="w")
+            nota_w=lab(cuerpo,var=nota,size=9,color="#4ade80",
+                       bold=True,bg=CARD)
             grilla=tk.Frame(cuerpo,bg=CARD); grilla.pack(fill="x",pady=(2,0))
             vars_cols=[]
             for i,titulo in enumerate(cols):
@@ -5801,13 +5801,14 @@ class App:
                 v=tk.StringVar(value="0"); vars_cols.append(v)
                 lab(celda,var=v,size=14,bold=True,bg=CARD).pack(anchor="w")
             self._mod_ui[modo]={"main":main,"pct":pct,"bar":bar,
-                "acento":acento,"cols":vars_cols,"nota":nota}
+                "acento":acento,"cols":vars_cols,"nota":nota,
+                "nota_w":nota_w,"grilla":grilla}
         envio=tarjeta(f,bg="#0a281c",borde="#227046")
-        envio.pack(fill="x",pady=(8,4))
+        envio.pack(fill="x",pady=(6,3))
         self.envio_label=tk.StringVar(
             value="ENVÍO al completar los 3 módulos")
         lab(envio,var=self.envio_label,size=11,color="#86efac",
-            bold=True,bg="#0a281c").pack(side="left",padx=12,pady=8)
+            bold=True,bg="#0a281c").pack(side="left",padx=12,pady=6)
         lab(envio,"atasco: manda ya",size=10,color="#86efac",
             bg="#0a281c").pack(side="right",padx=12)
         lab(f,"Dardos/Canastas: 40 tiros confirmados Y 4 "
@@ -5817,7 +5818,7 @@ class App:
               "módulo y pasa al que falte.",
             size=10,color="#c8d2dc").pack(anchor="w")
         lab(f,"Cooldowns (leídos del banner)",size=13,bold=True).pack(
-            anchor="w",pady=(8,3))
+            anchor="w",pady=(6,2))
         cd_f=tk.Frame(f,bg=BG); cd_f.pack(fill="x")
         cd_f.columnconfigure(0,weight=1); cd_f.columnconfigure(1,weight=1)
         self.cd_darts=tk.StringVar(value="Dardos sin leer")
@@ -5829,17 +5830,17 @@ class App:
             card.grid(row=0,column=col,sticky="nsew",
                       padx=(0,5) if col==0 else (5,0))
             fila=tk.Frame(card,bg=CARD)
-            fila.pack(fill="x",padx=12,pady=(8,0))
+            fila.pack(fill="x",padx=12,pady=(6,0))
             lab(fila,nombre,size=12,bold=True,bg=CARD).pack(side="left")
             grande=tk.StringVar(value="SIN LEER")
             gw=lab(fila,var=grande,size=15,color=MUT,bold=True,bg=CARD)
             gw.pack(side="right")
             sub=tk.StringVar(value="sin leer aún")
             lab(card,var=sub,size=9,color=MUT,bg=CARD).pack(
-                anchor="w",padx=12,pady=(0,8))
+                anchor="w",padx=12,pady=(0,6))
             self._cd_ui[modo]={"grande":grande,"sub":sub,
                                "grande_w":gw}
-        pa_f=tk.Frame(f,bg=BG); pa_f.pack(fill="x",pady=(8,0))
+        pa_f=tk.Frame(f,bg=BG); pa_f.pack(fill="x",pady=(6,0))
         pa_f.columnconfigure(0,weight=1); pa_f.columnconfigure(1,weight=1)
         self.partida_darts=tk.StringVar(value="")
         self.partida_hoops=tk.StringVar(value="")
@@ -5853,9 +5854,9 @@ class App:
             card.grid(row=0,column=col,sticky="nsew",
                       padx=(0,5) if col==0 else (5,0))
             lab(card,titulo,size=11,color="#93c5fd",bold=True,
-                bg="#121e30").pack(anchor="w",padx=12,pady=(8,2))
+                bg="#121e30").pack(anchor="w",padx=12,pady=(6,1))
             lab(card,var=var,size=10,bg="#121e30").pack(
-                anchor="w",padx=12,pady=(0,8))
+                anchor="w",padx=12,pady=(0,6))
         self.historial_label=tk.StringVar(value="")
         self.ctrl_label=tk.StringVar(value="")
         self.stats_label=tk.StringVar(value="")
@@ -5864,7 +5865,7 @@ class App:
         self.xp_label=tk.StringVar(value="—")
         self.xp_hora_label=tk.StringVar(value="—")
         self.tiempo_label=tk.StringVar(value="0:00")
-        btns=tk.Frame(f,bg=BG); btns.pack(anchor="w",pady=(8,2))
+        btns=tk.Frame(f,bg=BG); btns.pack(anchor="w",pady=(6,1))
         ttk.Button(btns,text="Iniciar / Pausar (F8)",
                    command=self.toggle).pack(side="left",padx=2)
         ttk.Button(btns,text="Detener (F9)",
@@ -5880,7 +5881,7 @@ class App:
         self.diag_check=tk.StringVar(value="")
         self.diag_check_label=lab(f,var=self.diag_check,size=10,
                                   color="#4ade80",bold=True)
-        self.diag_check_label.pack(anchor="w",pady=(2,6))
+        self.diag_check_label.pack(anchor="w",pady=(1,4))
         sal_f=tk.Frame(f,bg=BG); sal_f.pack(fill="both",expand=True)
         self.salidas={}
         for col,(clase,titulo,color) in enumerate((
@@ -5892,8 +5893,8 @@ class App:
             marco.grid(row=0,column=col,sticky="nsew",
                        padx=(0,5) if col==0 else (5,0) if col==2 else 5)
             lab(marco,titulo,size=9,color=color,bold=True,
-                bg="#141a24").pack(anchor="w",padx=10,pady=(6,0))
-            texto=tk.Text(marco,height=3,width=34,wrap="word",
+                bg="#141a24").pack(anchor="w",padx=10,pady=(4,0))
+            texto=tk.Text(marco,height=2,width=34,wrap="word",
                 font=("Segoe UI",9),bg="#141a24",fg="#c8d2dc",
                 bd=0,highlightthickness=0,padx=10,pady=4,
                 state="disabled")
@@ -5927,6 +5928,7 @@ class App:
         self._ventana_guardar_despues=None
         self.root.bind("<Configure>",self._al_cambiar_tamano)
         self.root.after(600,self._crecer_ventana_si_falta)
+        self.root.after(300,self._ajustar_barra_ventana)
         self._ajustar_barra_ventana()
         log("VENTANA",abierta="%dx%d"%(w,h),
             pantalla="%dx%d"%(self.root.winfo_screenwidth(),
@@ -5950,6 +5952,11 @@ class App:
                               else "%d%%"%round(pct*100))
                 ui["nota"].set("✓ ya no recoge datos"
                                if completo else "")
+                if completo and not ui["nota_w"].winfo_ismapped():
+                    ui["nota_w"].pack(anchor="w",
+                                       before=ui["grilla"])
+                elif not completo and ui["nota_w"].winfo_ismapped():
+                    ui["nota_w"].pack_forget()
                 vals=["{:,}".format(int(v.get("frames") or 0)),
                       str(int(v.get("tiros") or 0)),
                       "%d/40"%min(40,conf),"%d/4"%min(4,part),
@@ -5972,6 +5979,10 @@ class App:
             ui["pct"].set("COMPLETO" if completo
                           else "%d%%"%round(pct*100))
             ui["nota"].set("✓ ya no recoge datos" if completo else "")
+            if completo and not ui["nota_w"].winfo_ismapped():
+                ui["nota_w"].pack(anchor="w",before=ui["grilla"])
+            elif not completo and ui["nota_w"].winfo_ismapped():
+                ui["nota_w"].pack_forget()
             tasas=_tasas_mineria(
                 getattr(self,"_stats_mineria",None) or {},ahora)
             vals=[("{:,.0f}".format(tasas["ores_hora"])
@@ -6047,12 +6058,17 @@ class App:
                       pa.get("aciertos",0),pa.get("fallos",0),
                       pa.get("ultimo_tiro","—")))
             tasas=_tasas_mineria(self._stats_mineria,ahora)
+            def _fmt(v):
+                return "{:,}".format(v) if v is not None else "—"
             self.mineria_ahora_label.set(
                 "%s ores/hora · %s Exp/hora\n"
                 "Ores recogidos %s · Exp ganada %s · Ctrl %.2f s"
-                %(self.ores_hora_label.get(),
-                  self.xp_hora_label.get(),
-                  self.ores_label.get(),self.xp_label.get(),
+                %(_fmt(round(tasas["ores_hora"]))
+                  if tasas["ores_hora"] is not None else "—",
+                  _fmt(tasas["xp_hora"]),
+                  _fmt(tasas["ores_total"])
+                  if tasas["tiempo_minando_s"]>0 else "—",
+                  _fmt(tasas["xp_ganada"]),
                   self._mineria_intervalo_base()))
         except Exception:
             pass
