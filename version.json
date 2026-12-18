@@ -1,7 +1,7 @@
 {
- "version": "2026.12.18-37",
- "fecha": "2026-12-18T19:47:28",
- "notas": "diag33 segunda pasada: falso Game over por viento, banner+QUEST HELPER, icono chat bloqueado, prioridad absoluta canastas>dardos>mineria, WhatsApp sin duplicado, recopilacion tiempo real; nunca UAC solo zip+texto version",
+ "version": "2026.12.18-38",
+ "fecha": "2026-12-18T20:10:25",
+ "notas": "diag f8732837 ciclo por modulo: dardos rejilla 8 pistas y compuerta rojo medido, canastas 1 aviso tras terminar bloquea, prioridades modulo completado cede a mineria, aprendizaje cuarentena sin confirmar, diagnostico poda por actividad, WhatsApp CDP no Electron; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "5ca41ddc1ec21c429fb2e202bdf9b80ce76b6be7f65e0455f3b8b19b8dceac59"
+   "sha256": "c42872c7cc6afff2e2ef2b83c549be70e5161091fd301c8ad6320e2ff6e5dc91"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "b5b738bca95adecd3af79820979db71ef94874c2844ee33194c1ab75ec440a34"
+   "sha256": "28797848fa1f9ad2e8043e6ea9655589fb9b1791860ff853e5144289eab48d1b"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
@@ -266,7 +266,7 @@
   {
    "ruta_repo": "programa/whatsapp_envio.py",
    "destino": "whatsapp_envio.py",
-   "sha256": "a0ef6f997536545c6c7ef71e98bc9e67ea3b541b9ede00ac8bf4a7b07a00eb21"
+   "sha256": "8c37072fb8cc6b89f32ab25a6e2b91c17aba5e319c3b6700dc3fd02cb9f32e07"
   },
   {
    "ruta_repo": "programa/whatsapp_ventana.py",

@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-37"
+PROGRAMA_VERSION = "2026.12.18-38"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -2366,13 +2366,11 @@ def _darts_fila_aprendible(h):
     if h.get("error_fuente") in ("sintetico", "rebote_cota",
                                  "no_fiable"):
         return False
-    if h.get("confirmacion") is not None:
-        return h["confirmacion"] in _CONFIRMACIONES
-    if (h.get("resultado") in ("fallo_arriba", "fallo_abajo")
-            and not h.get("segmento")
-            and abs(float(h.get("error_norm") or 0)) > 170):
+    # diag-f8732837: 24/39 filas sin confirmacion enseñaban
+    # (incl. inicio con residuo +269). Solo confirmado+resultado.
+    if h.get("inicio"):
         return False
-    return True
+    return h.get("confirmacion") in _CONFIRMACIONES
 
 def _darts_modelo_ajustar(hist, objetivo_deg):
     """beta[9] ridge con pendiente de ángulo LIBRE de signo:
@@ -2537,8 +2535,7 @@ def _hoops_modelo_ajustar(hist, objetivo_dy):
     filas = [h for h in (hist or []) if isinstance(h, dict)
              and h.get("error_fuente") not in
              ("sintetico", "rebote_cota", "no_fiable")
-             and (h.get("confirmacion") is None
-                  or h["confirmacion"] in _CONFIRMACIONES)]
+             and h.get("confirmacion") in _CONFIRMACIONES]
     for i, h in enumerate(filas):
         try:
             pred, vel, y, dist, esc, aro_vx = _hoops_fila_norm(h)
@@ -5228,7 +5225,9 @@ class App:
         if act == "mineria":
             return "mineria"
         _t0 = str(tipo).lower()
-        if any(k in _t0 for k in ("mineria", "mineral", "aviso",
+        if act in ("darts", "hoops"):
+            return act
+        if any(k in _t0 for k in ("mineria", "mineral",
                                   "xp", "drop", "ctrl", "pico")):
             return "mineria"
         if getattr(self, "_mineria_activa", False) and \
@@ -7679,8 +7678,31 @@ class App:
                 normales_caps = [c for c in reversed(caps)
                                  if not _es_captura_fallo(c)
                                  and not _protegida(c)]
-                orden_caps = (protegidas_caps + fallos_caps
-                              + normales_caps)
+                # diag-f8732837: protegidas recientes llenaron
+                # el tope 40 con tiros de dardos y expulsaron
+                # canastas y no_observable. Fallo real primero
+                # y tiros intercalados por actividad.
+                def _fallo_real(c):
+                    return any(k in c for k in (
+                        "no_observable", "whatsapp-fallo",
+                        "loop", "fallo"))
+                fallos_reales = [c for c in reversed(caps)
+                                 if _fallo_real(c)]
+                resto_prot = [c for c in protegidas_caps
+                              if c not in fallos_reales]
+                _por_act = {}
+                for c in resto_prot:
+                    _act = ("hoops" if "hoops" in c else
+                            "darts" if "darts" in c else "otro")
+                    _por_act.setdefault(_act, []).append(c)
+                intercaladas = []
+                while any(_por_act.values()):
+                    for _act in ("hoops", "darts", "otro"):
+                        if _por_act.get(_act):
+                            intercaladas.append(
+                                _por_act[_act].pop(0))
+                orden_caps = (fallos_reales + intercaladas
+                              + fallos_caps + normales_caps)
                 for cap in orden_caps:
                     tipo = re.sub(r"^\d+-\d+-", "", cap)
                     tipo = re.sub(r"\.(png|jpg)$", "", tipo)
@@ -8273,8 +8295,12 @@ class App:
         cooldown minando cuenta minería). Devuelve el dict."""
         ahora = time.time() if ahora is None else ahora
         if not hasattr(self, "_recop_tiempos"):
-            # Se conserva entre versiones; el envio resetea.
+            # diag-f8732837: tiempos de otra version no se
+            # heredan (modulo nacia completo sin datos nuevos).
             guardados = self.cfg.get("recop_tiempos") or {}
+            if self.cfg.get("recop_tiempos_version") != \
+                    PROGRAMA_VERSION:
+                guardados = {}
             self._recop_tiempos = {
                 k: max(0.0, min(180.0, float(
                     guardados.get(k) or 0.0)))
@@ -9126,6 +9152,7 @@ class App:
             return True  # falta juntar los 3 min de mineria
         return all(self._cd_bloquea(m, ahora)
                    or self._aviso_bloqueada(m, ahora)
+                   or self._modulo_recop_completo(m)
                    for m in permitidas)
 
     def _texto_hacer(self):
@@ -10022,6 +10049,9 @@ class App:
         if term is None:
             term = self._terminada_sin_cd = {}
         term[modo] = time.time()
+        if not hasattr(self, "_cd_estado"):
+            self._cd_estado = {}
+        self._cd_estado[modo] = {"tipo": "sin_leer"}
         # diag-61170143: bloqueo de 15 s con el clic en la
         # banda negra = 13 reintentos identicos y loop.
         # Reintento a los 4 s variando el punto detectado.
@@ -13217,6 +13247,19 @@ try {
             "confianzas": confianzas, "aceptada": aceptada,
             "evidencia": evidencia or {}})
 
+    def _banner_rechazado(self, _zona, **kw):
+        # diag-f8732837: 15 rechazos iguales sin crop: no se
+        # podia saber si era QUEST o banner fusionado.
+        ahora = time.time()
+        if ahora - getattr(self, "_banner_rechazo_t", 0) < 10:
+            return
+        self._banner_rechazo_t = ahora
+        log("BANNER_RECHAZADO", **kw)
+        try:
+            self._recop_frame(_zona, "banner-rechazado", kw)
+        except Exception:
+            pass
+
     def _detectar_banner(self, frame):
         t0_fase = time.perf_counter()
         try:
@@ -13268,7 +13311,7 @@ try {
                 candidatos.append(c)
         if not candidatos:
             mayor = max(comps, key=lambda c: c["area"])
-            log("BANNER_RECHAZADO",
+            self._banner_rechazado(zona,
                 nota="azul sin geometria de banner "
                      "(panel de misiones?)",
                 comp=[mayor["x"], mayor["y"],
@@ -13331,7 +13374,7 @@ try {
                 # QUEST HELPER sin banner (diag-33): ni
                 # respaldo por plantillas ni OCR deben
                 # resucitarlo como cooldown.
-                log("BANNER_RECHAZADO",
+                self._banner_rechazado(zona,
                     nota="componentes azules examinados: "
                          "ninguno es banner (QUEST HELPER?)",
                     candidatos=len(candidatos))
@@ -13831,6 +13874,23 @@ try {
         # programa cicló aprendiendo->jugando->perdida sin disparar).
         # La pantalla inicial se reconoce por su texto (arriba).
         if span >= 3.5 and movimiento < umbral / 2:
+            # diag-f8732837: partida viva en curso (rojo
+            # visible, dardo fuera de pista tras reubicarse
+            # la plataforma) no es falso positivo estatico:
+            # volver a jugando y buscar el dardo amplio.
+            _pa = (getattr(self, "_partidas", {}) or {}).get(modo) or {}
+            if _pa.get("en_curso") and det.get("red"):
+                log("PARTIDA_VIVA_SIN_DARDO", actividad=modo,
+                    span_s=round(span, 1),
+                    nota="rojo visible y partida en curso: "
+                         "no rechazo, retomo jugando")
+                self._learn = {"modo": None, "buenos": 0,
+                               "muestras": []}
+                self._last_complete = time.time()
+                self._jugando_desde = time.time()
+                self._set_estado("jugando",
+                                 "partida viva: busco el dardo")
+                return True
             self._rechazar_estatico(
                 modo, det,
                 f"sin movimiento en {span:.1f}s (mov={movimiento:.3f} "
@@ -13895,7 +13955,11 @@ try {
         fallos[act] = fallos.get(act, 0) + 1
         otras = [m for m in self._actividades_permitidas()
                  if m != act]
-        if fallos[act] < 2:
+        # diag-f8732837: canastas recien terminada, cd probable
+        # sin leer: 3 presiones. Con _terminada_sin_cd, 1 basta.
+        umbral = 1 if getattr(self, "_terminada_sin_cd",
+                              {}).get(act) else 2
+        if fallos[act] < umbral:
             return None
         fallos[act] = 0
         # diag-66fc80ca: aunque sea la unica marcada (o la
@@ -13916,6 +13980,14 @@ try {
         if not hasattr(self, "_aviso_bloqueo_hasta"):
             self._aviso_bloqueo_hasta = {}
         self._aviso_bloqueo_hasta[act] = time.time() + bloqueo_s
+        # diag-f8732837: la ventana decia «listo» con la
+        # actividad bloqueada sin banner leido.
+        if not hasattr(self, "_cd_estado"):
+            self._cd_estado = {}
+        self._cd_estado[act] = {
+            "tipo": "cooldown",
+            "hasta": self._aviso_bloqueo_hasta[act],
+            "confirmado": False}
         self._retry_wait = 2.0  # la otra se prueba ya, sin
         # heredar la espera creciente del item que no abrio
         self._loop_suprimir_hasta = len(
@@ -13950,6 +14022,12 @@ try {
             return None
         orden = [m for m in ("hoops", "darts") if m in permitidas]
         def rango(modo):
+            # diag-f8732837: modulo con 3 min completos en
+            # desarrollo cede al que falte (o a mineria); la
+            # prioridad absoluta lo seguia eligiendo y la
+            # rama juegos-completos->minar era inalcanzable.
+            if self._modulo_recop_completo(modo):
+                return 3
             if self._aviso_bloqueada(modo, ahora):
                 return 3  # sin aviso x2: no reintentar (diag-5401)
             if getattr(self, "_terminada_sin_cd", {}).get(modo):
@@ -14795,7 +14873,7 @@ try {
         # diag-33: el desfase antes-control se sumaba DESPUES
         # del delta_max y el objetivo salto -8 -> -39 en 3
         # tiros de segmento. Tope al movimiento final.
-        despues = antes + max(-7.0, min(7.0, despues - antes))
+        despues = antes + max(-3.0, min(3.0, despues - antes))  # diag-f8732837: secante ruidosa oscilaba +-7
         despues = max(-64.0, min(-8.0, despues))  # rango alcanzable del dardo
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
@@ -14865,7 +14943,7 @@ try {
         n_hist = len(hist_previo)
         # diag-fedee: saltos de 40-50/tiro (-103->-8->-47->-98)
         # perseguían ruido; paso corto y que el modelo aprenda.
-        delta_max = 8.0 if n_hist < 4 else 14.0
+        delta_max = 8.0 if n_hist < 4 else 10.0  # diag-f8732837
         try:
             beta_h, _c = self._hoops_modelo()
             pendiente_modelo = beta_h[1]
@@ -14934,7 +15012,7 @@ try {
     def _viento_estado(self):
         self._asegurar_viento()
         cfg = self.cfg
-        return {"viento_mph": cfg.get("wind_mph", 0),
+        return {"viento_mph": cfg.get("wind_mph"),  # None=sin leer, no 0 inventado (f8732837)
                 "viento_dir": cfg.get("wind_dir", 0),
                 "viento_dir_x": self._viento_dir_x,
                 "viento_angulo_deg": self._viento_angulo_deg,
@@ -15020,6 +15098,11 @@ try {
             flecha = _direccion_flecha_viento(frame)
             _sv, _sinfo = _segmentar_score(frame)
             hud_y = _sinfo.get("fila_y")
+            if hud_y is not None:
+                # _segmentar_score normaliza a 960 de ancho;
+                # frame amplio va a mitad: sin escalar, el
+                # recorte OCR caia fuera del HUD («uteOn»).
+                hud_y = hud_y * frame.shape[1] / 960.0
             banner = _banner_gris_dardos(frame, hud_y=hud_y)
             vidas = _contar_vidas_dardos(frame)
         except Exception:
@@ -16754,7 +16837,12 @@ try {
                 if completo:
                     self._last_complete = now
                     self._diag_episodio = False
-                elif now - self._last_complete > 6:
+                elif now - self._last_complete > (
+                        20 if det.get("red") else 6):
+                    # diag-f8732837: rojo visible = tablero en
+                    # pantalla; sin dardo 6 s no es fin de
+                    # partida (plataforma reubicada, cola fuera
+                    # de pista). Solo sin rojo se pierde a 6 s.
                     # se acabó el minijuego o se perdió: re-aprender / buscar item
                     log("ACTIVIDAD_TERMINADA_O_PERDIDA", actividad=mode,
                         segundos_sin_deteccion=f"{now - self._last_complete:.0f}",
@@ -17384,8 +17472,14 @@ try {
                 frame, mano_pista, origin, esc, full,
                 excluir_deg=excluidos)
             if arm is None:
-                # personaje al centro en ventana chica / mano vieja
-                for fx, fy in ((0.38, 0.58), (0.42, 0.5)):
+                # diag-f8732837: la plataforma se reubica tras
+                # cada tiro y la cola queda fuera del radio de
+                # la pista y de los 2 puntos fijos viejos.
+                # Rejilla de pistas solo cuando no se ve.
+                for fx, fy in ((0.38, 0.58), (0.42, 0.5),
+                               (0.30, 0.50), (0.30, 0.62),
+                               (0.38, 0.44), (0.46, 0.58),
+                               (0.24, 0.56), (0.46, 0.44)):
                     arm, det_info = detect_dart_angle_detalle(
                         frame, [W * fx, H * fy], origin, esc, full,
                         excluir_deg=excluidos)
@@ -17679,13 +17773,13 @@ try {
         # inalcanzable, se declara y se sigue observando hasta
         # que plataforma/viento lo hagan alcanzable; el tiro
         # de calibracion queda pendiente de decision de Jose.
-        compuerta_rojo_px = 60.0 * dist / 514.0
+        compuerta_rojo_px = max(18.0, float(red.get("h") or 61) * 0.5) * dist / 514.0
         # Desempeno segun vidas leidas: con 1 vida no se
         # arriesga un tiro mediocre, solo prediccion fina
         # al rojo; con vidas de sobra manda la normal.
         vidas_d = getattr(self, "_darts_vidas_est", None)
         if vidas_d == 1:
-            compuerta_rojo_px = 35.0 * dist / 514.0
+            compuerta_rojo_px = min(compuerta_rojo_px, 35.0 * dist / 514.0)
         if (fire and fase != "inicio"
                 and abs(pred_err) > compuerta_rojo_px):
             fire = False

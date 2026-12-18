@@ -305,7 +305,15 @@ def restaurar_respaldo(carpeta_programa, archivos):
             os.replace(tmp, ruta)
             restaurados.append(destino)
         else:
-            sin_respaldo.append(destino)
+            # Sin .bak = archivo nuevo de la actualizacion
+            # (aplicar crea .bak si existia): rollback total
+            # lo quita, no deja version mezclada.
+            try:
+                if os.path.exists(ruta):
+                    os.remove(ruta)
+                    restaurados.append(destino)
+            except Exception:
+                sin_respaldo.append(destino)
     return restaurados, sin_respaldo
 
 
@@ -380,6 +388,15 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
                 compile(contenido, destino, "exec")
             except Exception as e:
                 return False, "%s no compila: %s" % (destino, e)
+    # diag-f8732837: codigo descargado debe declarar la
+    # version de version.json o hay bucle actualizar-reiniciar.
+    _ver = str((version_datos or {}).get("version") or "")
+    for destino, _ruta, contenido in descargados:
+        if destino.endswith("idleon_minijuegos.py") and _ver:
+            if ('PROGRAMA_VERSION = "%s"' % _ver).encode() \
+                    not in contenido:
+                return False, ("version declarada no coincide "
+                               "con version.json: " + _ver)
     respaldos = {}  # ruta -> bytes viejos o None si no existía
     try:
         for destino, ruta, contenido in descargados:

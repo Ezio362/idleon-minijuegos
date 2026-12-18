@@ -532,14 +532,30 @@ def chrome_corriendo():
 
 
 def _cdp_es_chrome(puerto):
-    """El puerto CDP es de Chrome (no Edge): /json/version."""
+    """Chrome real, no Edge ni Electron/IdleOn (diag-f8732837:
+    IdleOn con --remote-debugging-port=9222 reporta Browser
+    Chrome/ y WhatsApp abria una pestana dentro del juego)."""
     try:
         with urllib.request.urlopen(
                 "http://127.0.0.1:%d/json/version" % puerto,
                 timeout=2) as r:
             datos = _json.loads(r.read().decode("utf-8", "ignore"))
         navegador = str(datos.get("Browser") or "")
-        return navegador.startswith("Chrome/") and "Edg" not in navegador
+        ua = str(datos.get("User-Agent") or "")
+        if not navegador.startswith("Chrome/") or "Edg" in navegador:
+            return False
+        if "electron" in ua.lower():
+            return False
+        with urllib.request.urlopen(
+                "http://127.0.0.1:%d/json/list" % puerto,
+                timeout=2) as r:
+            paginas = _json.loads(r.read().decode("utf-8", "ignore"))
+        for pg in paginas or []:
+            texto = (str(pg.get("title") or "") + " " +
+                     str(pg.get("url") or "")).lower()
+            if "idleon" in texto or "legends of" in texto:
+                return False
+        return True
     except Exception:
         return False
 
