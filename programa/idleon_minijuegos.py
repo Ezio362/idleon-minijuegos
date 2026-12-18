@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-41"
+PROGRAMA_VERSION = "2026.12.18-42"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -11950,6 +11950,9 @@ class App:
         if not self._mineria_activa:
             return
         self._soltar_ctrl()
+        # diag-63240a1a: rearmar recogida previa al salir de
+        # mineria, no solo al cerrar partida
+        self._ores_previos_hecho = False
         if getattr(self, "_cal", None):
             # barrido a medias (venció un cooldown, Jose paró): la
             # tabla parcial queda guardada y se reanuda en la
@@ -13245,6 +13248,9 @@ try {
         Basketball ancho), línea «You have to wait another NNN» y
         el número es la última palabra de esa línea. Devuelve
         (patron, glifos, actividad) con '?' en dígitos desconocidos."""
+        # diag-63240a1a: evidencia stale de lectura anterior
+        self._banner_segmentacion = None
+        self._banner_confianzas = []
         x, y, w, h = rect
         sub = blanco[max(0, y):y + h, max(0, x):x + w]
         comps = [c for c in _components(sub)
@@ -13305,6 +13311,20 @@ try {
                 palabras.append([c])
             else:
                 palabras[-1].append(c)
+        # diag-63240a1a: banner a medio aparecer (2 lineas,
+        # 1-3 palabras) clasificaba letras de «You» como
+        # digitos 7?0. Banner completo: 3 lineas y frase
+        # «You have to wait another» = 5 palabras + numero
+        # en su linea / 6 palabras en la de espera.
+        if len(lineas) < 3 or len(palabras) < 5:
+            self._banner_segmentacion = {
+                "actividad_por_titulo": actividad,
+                "ratio_titulo": round(ratio_titulo, 3),
+                "rect": [int(x), int(y), int(w), int(h)],
+                "lineas": len(lineas),
+                "palabras_espera": len(palabras),
+                "motivo": "banner_parcial"}
+            return None, [], actividad
         numero = palabras[-1]
         if not (1 <= len(numero) <= 4):
             return None, [], actividad
@@ -14362,8 +14382,7 @@ try {
                         actividad=modo,
                         nota="inventario abierto: no clico "
                              "drops tapados")
-                    self._ores_previos_hecho = True
-                    return False
+                    return False  # reintentar: inventario tapaba
             except Exception:
                 pass
         self._asegurar_mineria()
@@ -14382,11 +14401,11 @@ try {
                         self, "_mineria_panel_chat", False)):
                 continue
             validos.append(d)
-        self._ores_previos_hecho = True
         if not validos:
             log("ORES_PREVIOS_SIN_DROPS", actividad=modo,
                 nota="sin ores visibles antes del minijuego")
             return False
+        self._ores_previos_hecho = True
         clics = 0
         for d in validos[:8]:
             if self._es_prueba():

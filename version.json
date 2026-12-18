@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-41",
-  "fecha": "2026-12-18 15:35",
-  "notas": "Velocidad mineria +/- mockup; diag 63240a1a: rafaga recoge todos los ores, vidas por geometria y cierre Game over en 0, actividad libre antes que terminada sin cooldown leido, viento anclado a contenido, traceback en errores.",
+  "version": "2026.12.18-42",
+  "fecha": "2026-12-18T15:36:00",
+  "notas": "Segunda pasada diag 63240a1a: banner parcial no clasifica letras, plantilla 7b era letra Y eliminada, evidencia cooldown fresca, recogida previa ores se rearma al terminar mineria y no se consume sin drops.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "dec8eed564d7fbd176c80c9a3f160f87d274fb1027704b67b79964b78bca6b08"
+      "sha256": "27766af117e5ac940427e2b730ba31d7a635eee8f2a7b22f1189a5eb57b019b0"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -172,11 +172,6 @@
       "ruta_repo": "programa/plantillas/digito-banner-7.png",
       "destino": "plantillas/digito-banner-7.png",
       "sha256": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422"
-    },
-    {
-      "ruta_repo": "programa/plantillas/digito-banner-7b.png",
-      "destino": "plantillas/digito-banner-7b.png",
-      "sha256": "07c55cc3486eb2d672cfc5979469170ae7d54364ee9b3079adb051effaf37283"
     },
     {
       "ruta_repo": "programa/plantillas/digito-banner-8.png",
