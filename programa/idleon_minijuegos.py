@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-46"
+PROGRAMA_VERSION = "2026.12.18-47"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1142,7 +1142,8 @@ def _recop_protegido(tipo):
     return any(k in t for k in (
         "cooldown", "banner", "mineria", "mineral", "drop",
         "fallo", "loop", "envio", "whatsapp", "tiro_resultado",
-        "partida", "aviso", "parada", "atasco", "dudoso"))
+        "partida", "aviso", "parada", "atasco", "dudoso",
+        "vuelo", "secuencia"))
 
 class _Recopilacion:
     """Buffer circular de evidencia con manifiesto de descartes."""
@@ -1676,6 +1677,12 @@ def _clasificar_tiro_hoops_detalle(obs, aro):
         limpias, aro)
     out["error_x"] = error_x
     out["error_fuente"] = fuente
+    if (r in ("corto", "paso") and error_x is not None
+            and abs(float(error_x)) > 150.0):
+        # Paso/corto enorme con trayectoria coherente: fallo
+        # confirmado y direccion, magnitud censurada (no
+        # no_observable ni ensena magnitud al modelo).
+        out["error_fuente"] = "cota_censurada"
     pts = [_punto_obs(o, "hoops") for o in limpias]
     ax, ay, aw, ah = aro
     if r == "acierto":
@@ -1689,7 +1696,11 @@ def _clasificar_tiro_hoops_detalle(obs, aro):
         # corto/paso solo confirmado si el balón ya cayó a la
         # altura del aro o por debajo; si la trayectoria se
         # cortó en el aire, es ambiguo y no enseña.
-        cayo = bool(pts) and max(p[1] for p in pts) >= ay
+        cayo = bool(pts) and (max(p[1] for p in pts) >= ay or (
+            r == "paso" and len(pts) >= 3
+            and pts[-1][0] > ax + aw + 12
+            and pts[-1][1] >= ay - 12
+            and pts[-1][1] > pts[-2][1]))
         out["confirmacion"] = "caida_fuera" if cayo else None
         if not cayo:
             out["resultado"] = None
@@ -1857,8 +1868,8 @@ def _segmentar_score(frame, glifos_extra=None):
             continue
         letras = [d for d in comps
                   if abs(d["y"] - c["y"]) <= 4
-                  and c["x"] <= d["x"] <= c["x"] + 55
-                  and 5 <= d["h"] <= 8]
+                  and c["x"] <= d["x"] <= c["x"] + 40
+                  and 5 <= d["h"] <= 11 and d["w"] <= 9]
         if len(letras) < 3:
             continue
         fin = max(d["x"] + d["w"] for d in letras)
@@ -5677,6 +5688,8 @@ class App:
             self._banner_ilegible_veces[modo] = 0
         if hasattr(self, "_banner_ilegible_ultimo_t"):
             self._banner_ilegible_ultimo_t.pop(modo, None)
+        (getattr(self, "_aviso_bloqueo_hasta", {}) or {}).pop(modo, None)
+        (getattr(self, "_terminada_sin_cd", {}) or {}).pop(modo, None)
         pa["origen"] = origen
         log("PARTIDA_INICIADA", actividad=modo, origen=origen,
             nota="conteo de acertadas/falladas y vidas desde aqui")
@@ -7095,6 +7108,10 @@ class App:
         de su ventana y NO bajo la ventana del programa. Si algo no
         cuadra devuelve (pos_local, None) sin clicar. try/finally:
         el botón siempre se suelta. Devuelve (local, pantalla)."""
+        if getattr(self, "estado", None) == "pausa" or not getattr(
+                self, "running", True):
+            self._clic_bloqueado("pausado por Jose")
+            return pos_local, None
         if self._enviando():
             self._clic_bloqueado("mandando diagnóstico por WhatsApp")
             return pos_local, None
@@ -9721,6 +9738,13 @@ class App:
             f"Haré: {self._texto_hacer()}. Re-detecto y sigo solo.")
 
     def _set_estado(self, nuevo, razon=""):
+        if (self.estado == "pausa" and nuevo != "pausa"
+                and not any(k in str(razon).lower() for k in
+                            ("f8", "manual", "inicio", "arranque",
+                             "actualiz"))):
+            log("PAUSA_RESURRECCION_BLOQUEADA", a=nuevo,
+                razon=razon)
+            return
         if nuevo != self.estado:
             log("ESTADO_MAQUINA", de=self.estado, a=nuevo, razon=razon,
                 actividad=self.actividad)
@@ -11237,6 +11261,9 @@ class App:
             return True
         self._watchdog_beat = ahora
         self._releer_banner_programado(ahora)
+        if self.estado == "pausa" or not getattr(
+                self, "running", True):
+            return True
         self._limpiar_cooldowns_vencidos(ahora)
         disp = self._actividad_disponible(ahora)
         if disp:
@@ -18028,8 +18055,7 @@ try {
                                          round(c["cy"])]
                                         for c in
                                         detect_dart_vuelo_candidatos(
-                                            foto_previa)
-                                        if c["cx"] > full[0] * 0.78]
+                                            foto_previa)]
                                     self._tiro_pendiente[
                                         "colas_previas"] = [
                                         list(q) for q in

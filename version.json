@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-46",
-  "fecha": "2026-12-18T23:44:06",
-  "notas": "Diag c3b343f6: pausa sola corregida (bloqueo por aviso y cooldown una sola fuente; salvaguarda falsa y KeyError hoops fuera; banner fusionado con QUEST ya no vetado, OCR de respaldo; bloqueo inventado max 120 s). Dardos recencia 0.97 y beta sana; canastas beta sana, objetivo sin saltos >15.",
+  "version": "2026.12.18-47",
+  "fecha": "2026-12-18T23:51:10.603465+00:00",
+  "notas": "Repeticion ciclo c3b343f6: pausa en vuelo, Score, vuelo dardos sin Reward, paso canastas censurado, evidencia vuelo protegida, bloqueo aviso se limpia al jugar",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "15caa4f06430ca8c420918877c4a4de38e05bdd75becf16a17094668f1f38e42"
+      "sha256": "9a6bb51f54f15784133b4155ab87160dc69937129a09f8f4253a8be4ab747cf5"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
