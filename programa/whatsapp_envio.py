@@ -156,10 +156,27 @@ def _entrada_archivo(page, es_imagen):
     return candidatas[0][1]
 
 
+def _encabezado_exacto_pagina(page, nombre_chat):
+    """Header del chat abierto con title EXACTO. Estricto:
+    title None no confirma (antes pasaba como bueno) y el
+    selector va solo en <header>, nunca en la lista de chats
+    ni en un participante citado."""
+    sel = "header span[title='%s']" % str(nombre_chat).replace(
+        "\\", "\\\\").replace("'", "\\'")
+    try:
+        loc = page.locator(sel).first
+        loc.wait_for(state="visible", timeout=3000)
+        return loc.get_attribute("title") == nombre_chat
+    except Exception:
+        return False
+
+
 def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
-                       es_imagen=False):
+                       es_imagen=False, nombre_chat=None):
     """Adjunta un archivo en el chat ya abierto, pone el texto y
-    envía verificando que apareció. (ok, detalle)."""
+    envía verificando que apareció. (ok, detalle); ok puede
+    ser "posible" si el clic de enviar ya se dio pero no se
+    verificó: eso NO se reenvía por otra vía."""
     def _conteo(texto):
         try:
             loc = page.locator("text=%s" % texto)
@@ -171,6 +188,12 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
             return 0
     base_mensaje = _conteo(mensaje) if mensaje else 0
     base_archivo = _conteo(os.path.basename(ruta))
+    if nombre_chat and not _encabezado_exacto_pagina(
+            page, nombre_chat):
+        _captura_fallo(page, captura_ruta,
+                       "paso adjuntar: header no es el chat exacto")
+        return False, ("no confirmé el encabezado exacto "
+                       "«%s»; no adjunté nada" % nombre_chat)
     adjuntar = _primero(page, SEL_ADJUNTAR)
     if adjuntar is None:
         _captura_fallo(page, captura_ruta, "paso adjuntar: no vi el botón")
@@ -217,7 +240,18 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     if enviar is None:
         _captura_fallo(page, captura_ruta, "paso enviar: no vi el botón")
         return False, "no vi el botón de enviar"
-    enviar.click()
+    if nombre_chat and not _encabezado_exacto_pagina(
+            page, nombre_chat):
+        _captura_fallo(page, captura_ruta,
+                       "paso enviar: header cambió antes de enviar")
+        return False, ("el chat exacto «%s» ya no se confirma "
+                       "antes de enviar; no di clic"
+                       % nombre_chat)
+    try:
+        enviar.click()
+    except Exception:
+        return "posible", ("clic de enviar ambiguo: pudo "
+                           "haber salido; no reenviar")
     nombre_archivo = os.path.basename(ruta)
     limite = time.time() + 30
     while time.time() < limite:
@@ -238,7 +272,8 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
             pass
         page.wait_for_timeout(1000)
     _captura_fallo(page, captura_ruta, "paso verificar: no confirmé que salió")
-    return False, "no confirmé que el mensaje salió"
+    return "posible", ("di clic de enviar pero no confirmé "
+                       "que saliera; no reenviar por otra vía")
 
 
 def _enviar_texto_en_pagina(page, nombre_chat, texto,
@@ -262,15 +297,7 @@ def _enviar_texto_en_pagina(page, nombre_chat, texto,
             return 0
 
     def _encabezado_exacto():
-        sel = "header span[title='%s']" % nombre_chat.replace(
-            "'", "\\'")
-        try:
-            loc = page.locator(sel).first
-            loc.wait_for(state="visible", timeout=3000)
-            titulo = loc.get_attribute("title")
-            return titulo is None or titulo == nombre_chat
-        except Exception:
-            return False
+        return _encabezado_exacto_pagina(page, nombre_chat)
 
     caja = None
     guardado = ""
@@ -382,8 +409,22 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
     buscar.click()
     buscar.fill(nombre_chat)
     page.wait_for_timeout(1500)
+    # Verificar que el nombre quedó EN EL BUSCADOR (foco
+    # correcto): si fill cayó en la caja de mensaje, no se
+    # sigue ni se pisa el borrador de Jose.
+    try:
+        _en_buscador = (buscar.inner_text() or "").strip()
+    except Exception:
+        _en_buscador = ""
+    if _en_buscador != nombre_chat:
+        _captura_fallo(page, captura_ruta,
+                       "paso buscador: el nombre no quedó en "
+                       "el buscador")
+        return "fallo", ("no pude enfocar el buscador de "
+                         "chats; no mandé nada")
     chat = None
-    sel = "span[title='%s']" % nombre_chat.replace("'", "\'")
+    sel = "span[title='%s']" % str(nombre_chat).replace(
+        "\\", "\\\\").replace("'", "\\'")
     try:
         loc = page.locator(sel).first
         loc.wait_for(state="visible", timeout=4000)
@@ -401,8 +442,30 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         return "chat_no_encontrado", nombre_chat
     chat.click()
     page.wait_for_timeout(1200)
+    # El clic en la lista no prueba el chat abierto: manda el
+    # header exacto antes de adjuntar cualquier cosa.
+    if not _encabezado_exacto_pagina(page, nombre_chat):
+        _captura_fallo(page, captura_ruta,
+                       "paso abrir chat: header no exacto")
+        return "fallo", ("abrí un chat pero su encabezado no "
+                         "es «%s»; no adjunté nada" % nombre_chat)
+    # Limpiar la búsqueda ya usada (borrador del buscador)
+    # sin tocar la caja de mensaje, y re-confirmar header.
+    try:
+        if (buscar.inner_text() or "").strip() == nombre_chat:
+            buscar.fill("")
+            page.wait_for_timeout(400)
+    except Exception:
+        pass
+    if not _encabezado_exacto_pagina(page, nombre_chat):
+        return "fallo", ("el chat exacto «%s» se perdió al "
+                         "limpiar la búsqueda; no adjunté nada"
+                         % nombre_chat)
     ok, detalle = _adjuntar_y_enviar(
-        page, ruta_zip, mensaje, captura_ruta)
+        page, ruta_zip, mensaje, captura_ruta,
+        nombre_chat=nombre_chat)
+    if ok == "posible":
+        return "fallo_posible_duplicado", detalle
     if not ok:
         return "fallo", detalle
     # Jose 2026-12-17: zip ya verificado en el chat -> escribir
@@ -426,11 +489,15 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
             ok_img, det_img = _adjuntar_y_enviar(
                 page, ruta_imagen,
                 mensaje_imagen or "captura de pantalla de mi PC",
-                captura_ruta, es_imagen=True)
+                captura_ruta, es_imagen=True,
+                nombre_chat=nombre_chat)
         except Exception as e:
             ok_img, det_img = False, str(e)
-        if ok_img:
+        if ok_img is True:
             detalle += " + captura de pantalla"
+        elif ok_img == "posible":
+            detalle += (" (la captura pudo haber salido sin "
+                        "verificarse; no se reenvía)")
         else:
             detalle += " (la captura no salió: %s)" % det_img
     return "ok", detalle
@@ -638,7 +705,8 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                                     mensaje_version)
             if intento is not None:
                 _reg("chrome_ya_abierto", intento[1])
-                if intento[0] in ("ok", "chat_no_encontrado"):
+                if intento[0] in ("ok", "chat_no_encontrado",
+                                  "fallo_posible_duplicado"):
                     return intento
             # 2) Chrome abierto sin depuración: usar la ventana
             #    ya abierta por pantalla, sin pedir cerrarla
@@ -660,8 +728,9 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                 _reg("perfil_real_chrome", det)
                 if res == "ok":
                     return res, "tu sesión de Chrome: " + det
-                if res == "chat_no_encontrado":
-                    return res, det  # sesión sí había; el nombre no
+                if res in ("chat_no_encontrado",
+                           "fallo_posible_duplicado"):
+                    return res, det  # no reenviar por otra vía
             # 4) perfil propio en Chrome: QR una vez
             perfil = os.path.join(carpeta_programa, PERFIL_NOMBRE)
             os.makedirs(perfil, exist_ok=True)

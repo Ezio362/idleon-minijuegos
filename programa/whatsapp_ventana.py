@@ -30,11 +30,24 @@ import unicodedata
 
 
 def _norm(texto):
-    """Minúsculas sin acentos ni signos, para comparar OCR."""
+    """Minúsculas sin acentos ni signos, para comparar OCR.
+    Los emoji SE CONSERVAN: «Natalia ❤️» y «Natalia 💙» (o
+    «Natalia» a secas) son chats distintos y borrar el emoji
+    hacía pasar el encabezado de otro chat como exacto. Se
+    quitan solo selectores de variación/ZWJ para canonicalizar
+    el mismo emoji leído con o sin ️."""
     t = unicodedata.normalize("NFKD", str(texto or ""))
-    t = "".join(c for c in t if not unicodedata.combining(c))
-    t = re.sub(r"[^a-z0-9 ]+", " ", t.lower())
-    return re.sub(r"\s+", " ", t).strip()
+    t = "".join(c for c in t if not unicodedata.combining(c)
+                and c not in "\ufe0f\u200d")
+    salida = []
+    for c in t.lower():
+        if c.isalnum() or c == " ":
+            salida.append(c)
+        elif unicodedata.category(c) in ("So", "Sk"):
+            salida.append(" " + c + " ")
+        else:
+            salida.append(" ")
+    return re.sub(r"\s+", " ", "".join(salida)).strip()
 
 
 def _es_banner_obtener_whatsapp(texto):
@@ -139,8 +152,9 @@ class _Vista:
     def encabezado_chat(self, nombre):
         """Línea exacta del nombre en el encabezado del chat
         (panel derecho, arriba). None si no se confirma."""
-        y_tope = max(self.buscador["y"] + 46 if self.buscador
-                     else 0, self.alto * 0.20)
+        y_tope = min(self.alto * 0.16,
+                     self.buscador["y"] + 46 if self.buscador
+                     else self.alto * 0.16)
         objetivo = _norm(nombre)
         for linea in self.lineas:
             texto = _norm(linea.get("texto"))
@@ -149,7 +163,10 @@ class _Vista:
             if texto != objetivo:  # EXACTO: "Natalia Perez" no es "Natalia"
                 continue
             cx, cy = _centro(linea)
-            if cy <= y_tope and cx > self.panel_izq - 60:
+            # diag-33 auditoría: el nombre en la lista de
+            # chats no debe confirmar un chat no abierto.
+            if cy <= y_tope and cx >= self.ancho * 0.40 \
+                    and linea.get("x", 0) >= self.panel_izq + 20:
                 return linea
         return None
 
@@ -432,18 +449,39 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
                          "«Obtener WhatsApp para Windows»; no "
                          "clicé ahí ni mandé nada"), vista
     pantalla.dormir(0.4)
-    pantalla.tecla(hwnd, "ctrl+a")
+    # Sin Ctrl+A ciego: si el clic no enfocó el buscador, el
+    # Ctrl+A+escribir caía en la caja de mensaje y el
+    # Ctrl+A+Backspace de limpieza borraba el borrador de
+    # Jose. Se escribe y se verifica DÓNDE quedó el nombre.
     pantalla.escribir(hwnd, nombre_chat)
     pantalla.dormir(1.4)
     vista = pantalla.vista(hwnd)
     resultado = vista.resultado_chat(nombre_chat)
     if resultado is None:
-        # Nunca Esc: en WhatsApp Web cierra la conversación
-        # (diag-a156: la captura de fallo salió en la pantalla
-        # de bienvenida, sin chat abierto). Se limpia la
-        # búsqueda con Ctrl+A + Backspace.
-        pantalla.tecla(hwnd, "ctrl+a")
-        pantalla.tecla(hwnd, "backspace")
+        _en_caja = _norm(nombre_chat) in " ".join(
+            _norm(l.get("texto"))
+            for l in vista.lineas_region_caja())
+        _en_buscador = any(
+            _norm(nombre_chat) in _norm(l.get("texto"))
+            and _centro(l)[0] < vista.panel_izq + 40
+            and _centro(l)[1] < vista.alto * 0.30
+            for l in vista.lineas)
+        if _en_caja and not _en_buscador:
+            # El nombre quedó en la caja de mensaje: deshacer
+            # solo lo tecleado, jamás Ctrl+A (borrador).
+            for _ in range(len(nombre_chat)):
+                pantalla.tecla(hwnd, "backspace")
+            registro("paso_buscador_sin_foco",
+                     "el nombre cayó en la caja de mensaje; "
+                     "deshice lo tecleado sin tocar el borrador")
+            return ("fallo", "no pude enfocar el buscador de "
+                             "chats; no mandé nada"), vista
+        if _en_buscador:
+            # Búsqueda verificada en el buscador: limpiarla
+            # con Ctrl+A+Backspace ya es seguro (foco ahí).
+            pantalla.tecla(hwnd, "ctrl+a")
+            pantalla.tecla(hwnd, "backspace")
+        # Nunca Esc: en WhatsApp Web cierra la conversación.
         return ("chat_no_encontrado", nombre_chat), vista
     cx, cy = _centro(resultado)
     if not _clic_fuera_banner(pantalla, hwnd, vista, cx, cy,
@@ -476,13 +514,15 @@ def _abrir_chat_exacto(pantalla, hwnd, nombre_chat, registro):
 
 
 def _vista_previa(pantalla, hwnd, ruta, espera_s=6.0):
-    """Espera la vista previa del adjunto. Devuelve la vista si
-    apareció (caption o nombre del archivo), None si no."""
-    nombre = os.path.splitext(os.path.basename(ruta))[0]
+    """Espera la vista previa del adjunto. Solo el caption la
+    prueba: el nombre del archivo ya aparece en burbujas
+    viejas del chat (diagnostico-natalia.zip de envíos
+    anteriores) y eso daba la previa por buena sin adjuntar;
+    luego Enter mandaba solo el texto y se verificaba igual."""
     limite = time.time() + espera_s
     while True:
         vista = pantalla.vista(hwnd)
-        if vista.caption() or vista.contiene(nombre):
+        if vista.caption():
             return vista
         if time.time() >= limite:
             return None
@@ -673,7 +713,7 @@ def _restaurar_borrador(pantalla, hwnd, guardado, registro):
 
 
 def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
-                    registro):
+                    registro, nombre_chat=None):
     """Adjunta, pone el texto, envía y verifica que apareció un
     mensaje NUEVO en el chat. (ok, detalle).
 
@@ -683,6 +723,13 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
     tocarlo y, si eso no abre la previa, cortar-guardar y
     restaurar el borrador al terminar (salga o no el envío)."""
     vista = pantalla.vista(hwnd)
+    # diag-33 auditoría: re-confirmar el chat exacto justo
+    # antes de adjuntar/pegar, no solo al abrirlo.
+    if nombre_chat and not vista.chat_confirmado(nombre_chat):
+        registro("paso_chat_no_reconfirmado", nombre_chat)
+        return False, ("paso adjuntar: el chat exacto «%s» ya "
+                       "no se confirma en pantalla; no pegué "
+                       "nada" % nombre_chat)
     pantalla._base_conteo_envio = {
         f: vista.contar(f) for f in (
             _norm(mensaje)[:60], "diagnostico idleon",
@@ -742,6 +789,17 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
         if mensaje:
             pantalla.escribir(hwnd, mensaje)
             pantalla.dormir(0.3)
+        # Re-confirmar el chat exacto JUSTO antes de Enter:
+        # adjuntar/caption tardan y el chat pudo cambiar.
+        if nombre_chat:
+            _vista_enter = pantalla.vista(hwnd)
+            if not _vista_enter.chat_confirmado(nombre_chat) \
+                    and not _vista_enter.caption():
+                registro("paso_chat_no_reconfirmado_enter",
+                         nombre_chat)
+                return False, ("paso Enter: el chat exacto "
+                               "«%s» ya no se confirma; no di "
+                               "Enter" % nombre_chat)
         _evidencia(pantalla, hwnd, registro, "enter", "antes")
         registro("paso_enter", os.path.basename(ruta))
         pantalla.tecla(hwnd, "enter")
@@ -771,13 +829,17 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                                   base_conteo.items())))
             for frag in fragmentos:
                 if frag and conteos.get(frag, 0) > \
-                        base_conteo.get(frag, 0):
+                        base_conteo.get(frag, 0) and (
+                        not nombre_chat
+                        or vista.chat_confirmado(nombre_chat)):
                     registro("paso_verificado", frag)
                     _evidencia(pantalla, hwnd, registro,
                                "verificacion", "despues",
                                vista=vista)
                     return True, frag
-            if vista.caption() is None and vista.caja_mensaje:
+            if vista.caption() is None and vista.caja_mensaje \
+                    and (not nombre_chat
+                         or vista.chat_confirmado(nombre_chat)):
                 previa_cerrada += 1
                 if previa_cerrada >= 2:
                     registro("paso_verificado_previa_cerrada",
@@ -789,7 +851,10 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                     return True, "vista previa cerrada tras enviar"
             else:
                 previa_cerrada = 0
-            if vista.caption() and intentos_enviar < 4:
+            if vista.caption() and intentos_enviar < 4 and (
+                    not nombre_chat
+                    or vista.chat_confirmado(nombre_chat)
+                    or vista.caption()):
                 intentos_enviar += 1
                 registro("paso_boton_enviar",
                          "la vista previa seguia abierta tras "
@@ -804,8 +869,12 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                 pantalla.dormir(1.0)
         _evidencia(pantalla, hwnd, registro, "verificacion",
                    "fallo", vista=vista)
-        return False, ("paso verificación: adjunté %s pero no "
-                       "confirmé que saliera en el chat"
+        # Enter ya se dio: puede haber salido sin verificarse.
+        # Marcarlo POSIBLE_DUPLICADO para que ninguna otra vía
+        # lo reenvíe a ciegas (idempotencia entre vías).
+        return False, ("POSIBLE_DUPLICADO paso verificación: "
+                       "adjunté %s y di Enter pero no confirmé "
+                       "que saliera; no reenviar por otra vía"
                        % os.path.basename(ruta))
     finally:
         if guardado:
@@ -927,7 +996,8 @@ def _enviar_texto(pantalla, hwnd, nombre_chat, texto, registro):
             registro("paso_version_texto_chequeo",
                      "chequeo=%d en_chat=%d base=%d"
                      % (chequeo + 1, conteo, base))
-            if conteo > base:
+            if conteo > base and vista.chat_confirmado(
+                    nombre_chat):
                 registro("paso_version_texto_ok", texto)
                 _evidencia(pantalla, hwnd, registro,
                            "version_texto", "despues",
@@ -1081,7 +1151,10 @@ def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
                 pass
         return fallo
     ok, detalle = _enviar_archivo(pantalla, hwnd_wa, ruta_zip,
-                                  mensaje, False, _reg)
+                                  mensaje, False, _reg,
+                                  nombre_chat=nombre_chat)
+    if not ok and str(detalle).startswith("POSIBLE_DUPLICADO"):
+        return "fallo_posible_duplicado", detalle
     if not ok:
         if captura_ruta:
             try:
@@ -1114,7 +1187,7 @@ def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
             ok_img, det_img = _enviar_archivo(
                 pantalla, hwnd_wa, ruta_imagen,
                 mensaje_imagen or "captura de pantalla de mi PC",
-                True, _reg)
+                True, _reg, nombre_chat=nombre_chat)
         except Exception as e:
             ok_img, det_img = False, str(e)
         if ok_img:
@@ -1361,7 +1434,11 @@ class PantallaWindows:
         from PIL import Image
         x, y, ancho, alto = [int(v) for v in rect]
         with getattr(mss, "MSS", mss.mss)() as sct:
-            mon = sct.monitors[1]
+            # Escritorio virtual completo (monitors[0]), no
+            # solo el primario: con Chrome en el segundo
+            # monitor el recorte salía desplazado y los clics
+            # caían corridos respecto al OCR.
+            mon = sct.monitors[0]
             x = max(mon["left"], x)
             y = max(mon["top"], y)
             ancho = min(ancho, mon["left"] + mon["width"] - x)
@@ -1409,9 +1486,17 @@ class PantallaWindows:
 
     def vista(self, hwnd):
         rect = self._rect(hwnd)
-        self._rects[hwnd] = rect
-        img, _origen = self._capturar(rect)
+        img, origen = self._capturar(rect)
+        # Si la ventana está parcialmente fuera de pantalla,
+        # el origen real del recorte manda: rect guardado =
+        # origen + tamaño de la imagen, y el OCR se desplaza
+        # a coordenadas de ventana.
+        self._rects[hwnd] = (origen[0], origen[1],
+                             img.width, img.height)
         lineas = self._ocr_imagen(img)
+        for linea in lineas:
+            linea["x"] += origen[0] - rect[0]
+            linea["y"] += origen[1] - rect[1]
         return _Vista(lineas, rect[2], rect[3])
 
     def ocr_todo(self):
@@ -1568,14 +1653,30 @@ class PantallaWindows:
         self.user32.mouse_event(0x0004, 0, 0, 0, 0)  # sube
         time.sleep(0.15)
 
+    def _asegurar_foco(self, hwnd):
+        """La ventana destino al frente antes de teclear/
+        clicar: sin esto las teclas iban a lo que tuviera el
+        foco (juego, otra app) si Jose cambiaba de ventana."""
+        try:
+            if self.user32.GetForegroundWindow() != hwnd:
+                return self.traer(hwnd)
+            return True
+        except Exception:
+            return False
+
     def clic(self, hwnd, x, y):
-        rect = self._rects.get(hwnd) or self._rect(hwnd)
+        # Rect fresco, no el cacheado de la última vista: la
+        # ventana pudo moverse entre el OCR y el clic.
+        self._asegurar_foco(hwnd)
+        rect = self._rect(hwnd)
+        self._rects[hwnd] = rect
         self.clic_abs(rect[0] + x, rect[1] + y)
 
     def _tecla_vk(self, vk, subir=False):
         self.user32.keybd_event(vk, 0, 2 if subir else 0, 0)
 
     def tecla(self, hwnd, combo):
+        self._asegurar_foco(hwnd)
         vks = {"ctrl": 0x11, "shift": 0x10, "tab": 0x09, "esc": 0x1B,
                "backspace": 0x08,
                "enter": 0x0D, "a": 0x41, "v": 0x56,
@@ -1590,6 +1691,7 @@ class PantallaWindows:
 
     def escribir(self, hwnd, texto):
         """Texto Unicode por SendInput (acentos incluidos)."""
+        self._asegurar_foco(hwnd)
         ctypes = self.ctypes
 
         class KEYBDINPUT(ctypes.Structure):

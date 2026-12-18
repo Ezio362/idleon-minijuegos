@@ -1,7 +1,7 @@
 {
- "version": "2026.12.17-36",
- "fecha": "2026-12-17T19:59:53",
- "notas": "diag1afa5b02 completo: dardos acepta oscilacion real hasta +20 grados (antes puerta -5 descartaba media oscilacion, deteccion 7.8%; frames 61170143 61->84/122, objetivo disparo sigue -64..-8) + todo lo de -35 WhatsApp/cooldown/envio/XP/mineral; nunca UAC solo zip+texto version",
+ "version": "2026.12.18-37",
+ "fecha": "2026-12-18T19:47:28",
+ "notas": "diag33 segunda pasada: falso Game over por viento, banner+QUEST HELPER, icono chat bloqueado, prioridad absoluta canastas>dardos>mineria, WhatsApp sin duplicado, recopilacion tiempo real; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,32 +11,17 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "819ca069706373b4323fd8ca4edd2e49546f8bd1114f59e4bb96279acbe0ae05"
+   "sha256": "5ca41ddc1ec21c429fb2e202bdf9b80ce76b6be7f65e0455f3b8b19b8dceac59"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "24291216199ac236014dd6f79ccdd81feb400c16d24c5678d62bc13c1aca25c6"
+   "sha256": "b5b738bca95adecd3af79820979db71ef94874c2844ee33194c1ab75ec440a34"
   },
   {
    "ruta_repo": "programa/iniciar.bat",
    "destino": "iniciar.bat",
    "sha256": "2957e1860da3b3054314c92a5f9c37dbc413c08511ae1b437a1b5ff5f8e6320f"
-  },
-  {
-   "ruta_repo": "programa/requirements.txt",
-   "destino": "requirements.txt",
-   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_envio.py",
-   "destino": "whatsapp_envio.py",
-   "sha256": "4f3d5ce836e5950bb8dd9454142f701b8ad53e45ac4af4b506033acfb5ab6a97"
-  },
-  {
-   "ruta_repo": "programa/whatsapp_ventana.py",
-   "destino": "whatsapp_ventana.py",
-   "sha256": "60c042f014ea69610bcb8d2451d06527c85ede5973c501ff577794c2144e3a07"
   },
   {
    "ruta_repo": "programa/plantillas/aviso-1.png",
@@ -179,9 +164,19 @@
    "sha256": "5ca62dda15f1a60d1d710b3dbe69f59fde93755b4dff6d887828540d5b4a787f"
   },
   {
+   "ruta_repo": "programa/plantillas/digito-banner-6b.png",
+   "destino": "plantillas/digito-banner-6b.png",
+   "sha256": "6134808e12df87387bde439509d66b9793af089173c6715524f1440c6d921e14"
+  },
+  {
    "ruta_repo": "programa/plantillas/digito-banner-7.png",
    "destino": "plantillas/digito-banner-7.png",
    "sha256": "a8f259c45218f0084e1c4b45c03206a3fc6daaf336491c42e931b3d4db5a4422"
+  },
+  {
+   "ruta_repo": "programa/plantillas/digito-banner-7b.png",
+   "destino": "plantillas/digito-banner-7b.png",
+   "sha256": "07c55cc3486eb2d672cfc5979469170ae7d54364ee9b3079adb051effaf37283"
   },
   {
    "ruta_repo": "programa/plantillas/digito-banner-8.png",
@@ -262,6 +257,21 @@
    "ruta_repo": "programa/plantillas/mineral-oro.png",
    "destino": "plantillas/mineral-oro.png",
    "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
+  },
+  {
+   "ruta_repo": "programa/requirements.txt",
+   "destino": "requirements.txt",
+   "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_envio.py",
+   "destino": "whatsapp_envio.py",
+   "sha256": "a0ef6f997536545c6c7ef71e98bc9e67ea3b541b9ede00ac8bf4a7b07a00eb21"
+  },
+  {
+   "ruta_repo": "programa/whatsapp_ventana.py",
+   "destino": "whatsapp_ventana.py",
+   "sha256": "f9d96fa6cf5e07ae5faa7a1030f6d30beb0043e44d82a4d1f00832de05057862"
   }
  ]
 }

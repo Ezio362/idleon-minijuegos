@@ -250,8 +250,11 @@ def _ruta_repo_segura(ruta_repo):
 
 
 def verificar_salud(carpeta_programa, archivos_py):
-    """Health-check: cada .py nuevo compila antes de reiniciar.
-    Devuelve (ok, detalle)."""
+    """Health-check: cada .py nuevo compila E IMPORTA en un
+    subproceso antes de reiniciar (compilar no caza NameError/
+    ImportError de nivel superior). Devuelve (ok, detalle)."""
+    import subprocess
+    import sys
     for rel in archivos_py:
         ruta = _destino_seguro(rel, carpeta_programa)
         if ruta is None or not os.path.exists(ruta):
@@ -261,7 +264,62 @@ def verificar_salud(carpeta_programa, archivos_py):
                 compile(fh.read(), ruta, "exec")
         except Exception as e:
             return False, "%s no compila: %s" % (rel, e)
-    return True, "compila"
+    if archivos_py:
+        codigo = (
+            "import importlib.util,sys;"
+            "sys.path.insert(0,sys.argv[1]);"
+            "[exec(compile(open(p,'rb').read(),p,'exec'),"
+            "{'__name__':'health_'+str(i),'__file__':p})"
+            " for i,p in enumerate(sys.argv[2:])]")
+        rutas = [_destino_seguro(r, carpeta_programa)
+                 for r in archivos_py]
+        try:
+            r = subprocess.run(
+                [sys.executable, "-c", codigo,
+                 os.path.abspath(carpeta_programa)] + rutas,
+                capture_output=True, text=True, timeout=25)
+        except Exception as e:
+            return False, "health import no corrio: %s" % e
+        if r.returncode != 0:
+            return False, "health import fallo: %s" % (
+                (r.stderr or r.stdout or "")[-400:])
+    return True, "compila e importa"
+
+
+def restaurar_respaldo(carpeta_programa, archivos):
+    """Rollback desde .bak tras health-check fallido. Archivo
+    nuevo sin .bak: se deja (no se sabe si existia) y se anota.
+    Devuelve (restaurados, sin_respaldo)."""
+    restaurados, sin_respaldo = [], []
+    for item in archivos_lista({"archivos": archivos}):
+        destino = item.get("destino") or ""
+        ruta = _destino_seguro(destino, carpeta_programa)
+        if ruta is None:
+            continue
+        if os.path.exists(ruta + ".bak"):
+            tmp = ruta + ".tmp-rollback-%d" % os.getpid()
+            with open(ruta + ".bak", "rb") as fh:
+                viejo = fh.read()
+            with open(tmp, "wb") as fh:
+                fh.write(viejo)
+            os.replace(tmp, ruta)
+            restaurados.append(destino)
+        else:
+            sin_respaldo.append(destino)
+    return restaurados, sin_respaldo
+
+
+def archivos_lista(version_datos):
+    """version.json archivos en lista, acepte lista o dict.
+    diag-33 auditoría: el health-check del caller iteraba el
+    dict crudo y tronaba después de reemplazar archivos."""
+    archivos = (version_datos or {}).get("archivos") or []
+    if isinstance(archivos, dict):
+        archivos = [{"ruta_repo": r, "sha256": h,
+                     "destino": r[len("programa/"):]
+                     if r.startswith("programa/") else r}
+                    for r, h in archivos.items()]
+    return [a for a in archivos if isinstance(a, dict)]
 
 
 def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
@@ -277,22 +335,17 @@ def aplicar_actualizacion(cliente, version_datos, carpeta_programa):
 
 
 def _aplicar_locked(cliente, version_datos, carpeta_programa):
-    archivos = version_datos.get("archivos") or []
-    # diag-00fcca33: la -32 publico archivos como dict
-    # {ruta_repo: sha256} y el actualizador de la -31 trueno
-    # ('str' object has no attribute 'get') cada 30 s sin
-    # actualizar nunca. Aceptar ambos formatos; destino =
-    # ruta sin el prefijo programa/.
-    if isinstance(archivos, dict):
-        archivos = [{"ruta_repo": r, "sha256": h,
-                     "destino": r[len("programa/"):]
-                     if r.startswith("programa/") else r}
-                    for r, h in archivos.items()]
-    archivos = [a for a in archivos if isinstance(a, dict)]
+    # diag-00fcca33: la -32 publico archivos como dict.
+    archivos = archivos_lista(version_datos)
     if not archivos:
         return False, "version.json sin archivos"
     descargados = []
+    _destinos_vistos = set()
     for item in archivos:
+        if item.get("destino") in _destinos_vistos:
+            return False, ("destino duplicado en version.json: %r"
+                           % item.get("destino"))
+        _destinos_vistos.add(item.get("destino"))
         destino = item.get("destino") or ""
         if any(destino.split("/")[0] == p or
                os.path.basename(destino) == p for p in PROTEGIDOS):
