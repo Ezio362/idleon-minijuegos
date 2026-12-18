@@ -32,39 +32,62 @@ RECOPILACION_POR_ACTIVIDAD_S = 180.0
 ACTIVIDADES_RECOPILACION = ("darts", "hoops", "mineria")
 
 
-def modulo_completo(tiempos_actividad, modulo):
-    """Jose 2026-12-17: al juntar 3 min de un modulo, no
-    seguir recopilando datos para Natalia de ese modulo."""
-    return float((tiempos_actividad or {}).get(modulo) or 0) \
-        >= RECOPILACION_POR_ACTIVIDAD_S
+META_TIROS_CONFIRMADOS = 40
+META_PARTIDAS = 4
+
+def modulo_completo(tiempos_actividad, modulo, progreso=None):
+    """Jose 2026-12-18: canastas/dardos 40 confirmados Y
+    4 partidas (ambos); mineria 3:00. Sin progreso, compat
+    vieja por tiempo solo para mineria."""
+    if progreso is not None:
+        v = (progreso or {}).get(modulo) or {}
+        if modulo == "mineria":
+            t = max(float(v.get("tiempo_s") or 0),
+                    float((tiempos_actividad or {}).get(
+                        "mineria") or 0))
+            return t >= RECOPILACION_POR_ACTIVIDAD_S
+        return (int(v.get("confirmados") or 0) >=
+                META_TIROS_CONFIRMADOS and
+                int(v.get("partidas") or 0) >= META_PARTIDAS)
+    if modulo == "mineria":
+        return float((tiempos_actividad or {}).get(modulo)
+                     or 0) >= RECOPILACION_POR_ACTIVIDAD_S
+    return False
 
 
-def modulos_completos(tiempos_actividad):
+def modulos_completos(tiempos_actividad, progreso=None):
     return [m for m in ACTIVIDADES_RECOPILACION
-            if modulo_completo(tiempos_actividad, m)]
+            if modulo_completo(tiempos_actividad, m, progreso)]
 
 
-def siguiente_modulo_recopilacion(tiempos_actividad):
+def siguiente_modulo_recopilacion(tiempos_actividad,
+                                  progreso=None):
     """Primer modulo que aun falta por recopilar, en la
     prioridad de Jose: canastas, dardos, mineria. None si
     los tres ya juntaron sus 3 min."""
     for m in ("hoops", "darts", "mineria"):
-        if not modulo_completo(tiempos_actividad, m):
+        if not modulo_completo(tiempos_actividad, m, progreso):
             return m
     return None
 
 
-def faltan_recopilacion(tiempos_actividad):
-    """{actividad: segundos que faltan} para 3 min cada una."""
+def faltan_recopilacion(tiempos_actividad, progreso=None):
     tiempos = tiempos_actividad or {}
-    return {m: max(0.0, RECOPILACION_POR_ACTIVIDAD_S
-                   - float(tiempos.get(m) or 0))
-            for m in ACTIVIDADES_RECOPILACION}
+    faltan = {}
+    for m in ACTIVIDADES_RECOPILACION:
+        if modulo_completo(tiempos, m, progreso):
+            faltan[m] = 0.0
+        elif m == "mineria":
+            faltan[m] = max(0.0, RECOPILACION_POR_ACTIVIDAD_S
+                            - float(tiempos.get(m) or 0))
+        else:
+            faltan[m] = 1.0  # faltan tiros y/o partidas
+    return faltan
 
 
 def datos_suficientes(aprendizaje_nuevo, segundos_corriendo,
                       ctrl_recien_medida=False, atasco=False,
-                      tiempos_actividad=None):
+                      tiempos_actividad=None, progreso=None):
     """(suficiente, motivo) con evidencia, sin inventar.
 
     Jose 2026-12-17: envío normal solo tras juntar 3 min de
@@ -76,10 +99,10 @@ def datos_suficientes(aprendizaje_nuevo, segundos_corriendo,
     # Sin tiempos de recopilacion no hay envio normal: el
     # criterio viejo 5/10 min por aprendizaje quedo retirado
     # (Jose 2026-12-17) para que ventana y criterio coincidan.
-    faltan = faltan_recopilacion(tiempos_actividad)
+    faltan = faltan_recopilacion(tiempos_actividad, progreso)
     if any(v > 0 for v in faltan.values()):
-        return False, "recopilando_3min_cada_actividad"
-    return True, "recopilacion_3min_dardos_canastas_mineria"
+        return False, "recopilando_40y4_mineria3min"
+    return True, "recopilacion_completa_40y4_mineria3min"
 
 
 class GitHubLectura:

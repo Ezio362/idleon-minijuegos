@@ -1,7 +1,7 @@
 {
- "version": "2026.12.18-38",
- "fecha": "2026-12-18T20:10:25",
- "notas": "diag f8732837 ciclo por modulo: dardos rejilla 8 pistas y compuerta rojo medido, canastas 1 aviso tras terminar bloquea, prioridades modulo completado cede a mineria, aprendizaje cuarentena sin confirmar, diagnostico poda por actividad, WhatsApp CDP no Electron; nunca UAC solo zip+texto version",
+ "version": "2026.12.18-39",
+ "fecha": "2026-12-18T20:51:38",
+ "notas": "mockup nuevo 100%: app mitad izquierda juego derecha, datos por modulo, canastas/dardos 40 confirmados Y 4 partidas ambos, mineria 3:00 ores/hora Exp/hora ores recogidos Exp ganada, modulo completo deja recoger, cooldown banner ampliado+OCR, ores antes de minijuego solo si Minar; nunca UAC solo zip+texto version",
  "archivos": [
   {
    "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
   {
    "ruta_repo": "programa/desarrollo.py",
    "destino": "desarrollo.py",
-   "sha256": "c42872c7cc6afff2e2ef2b83c549be70e5161091fd301c8ad6320e2ff6e5dc91"
+   "sha256": "779807f6277a6af19281e8a9d2ce801ffc503f7ae3b5df0c41b2eb641f11b218"
   },
   {
    "ruta_repo": "programa/idleon_minijuegos.py",
    "destino": "idleon_minijuegos.py",
-   "sha256": "28797848fa1f9ad2e8043e6ea9655589fb9b1791860ff853e5144289eab48d1b"
+   "sha256": "3816dacfc2c8a0e9b6946e3e21b91d62e538819798b27b4716d011a444ffb11d"
   },
   {
    "ruta_repo": "programa/iniciar.bat",

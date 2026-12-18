@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-38"
+PROGRAMA_VERSION = "2026.12.18-39"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -298,29 +298,10 @@ def _solape_interior(a, b, borde=8):
     return _solape(interior, b)
 
 def _acomodo_sin_solape(juego, area):
-    """Dónde va cada ventana para que NO se tapen (Jose: la del
-    programa quedaba por arriba de la del juego). Devuelve
-    (prog (w,h,x,y), juego_nuevo (x,y,w,h)|None, modo):
-    - hueco libre junto al juego: programa ahí, juego no se toca
-      (ancho topado a media pantalla, como el mockup).
-    - sin hueco (juego maximizado/pantalla completa): pantalla
-      partida, programa mitad izquierda y juego mitad derecha
-      completo y visible; hay que mover el juego.
-    En ambos casos _solape(prog, juego) == 0."""
+    """Mockup aprobado Jose 2026-12-18: app automatica en la
+    mitad izquierda, juego acomodado en la mitad derecha,
+    sin taparlo. Siempre pantalla partida."""
     ax, ay, aw, ah = area
-    libre = _rect_sin_tapar(juego, area)
-    if libre is not None and ((libre[1] >= ah - 2
-                               and libre[0] < aw * 0.42)
-                              or (libre[0] >= aw - 2
-                                  and libre[1] < ah * 0.55)):
-        libre = None   # hueco muy angosto: mejor pantalla partida
-    if libre is not None:
-        w, h, x, y = libre
-        if h >= ah - 2 and w > aw // 2:   # franja lateral ancha
-            w = max(320, aw // 2)
-            if x > ax:                    # franja derecha: pegar
-                x = ax + aw - w           # al borde derecho
-        return (w, h, x, y), None, "hueco_libre"
     mitad = max(320, aw // 2)
     prog = (mitad, max(320, ah), ax, ay)
     juego_nuevo = (ax + mitad, ay, max(320, aw - mitad), ah)
@@ -2580,7 +2561,7 @@ def _parsear_banner_ocr(texto):
     import re as _re
     t = texto.lower()
     actividad = None
-    if "basket" in t:
+    if "basket" in t or "bask" in t:
         actividad = "hoops"
     elif "dart" in t:
         actividad = "darts"
@@ -5203,11 +5184,65 @@ class App:
             r = self._recop = _Recopilacion()
         return r
 
+    # Criterio Jose 2026-12-18: dardos/canastas 40 tiros
+    # confirmados Y 4 partidas completas (ambos); mineria
+    # 3:00. Modulo completo deja de recoger datos.
+    META_TIROS_CONFIRMADOS = 40
+    META_PARTIDAS = 4
+    META_MINERIA_S = 180.0
+    def _recop_progreso(self):
+        pr = getattr(self, "_recop_prog", None)
+        if pr is not None:
+            return pr
+        cfg = getattr(self, "cfg", None) or {}
+        guardado = cfg.get("recop_progreso") or {}
+        if cfg.get("recop_progreso_version") != PROGRAMA_VERSION:
+            guardado = {}
+        pr = {}
+        for m in ("hoops", "darts", "mineria"):
+            g = guardado.get(m) or {}
+            pr[m] = {k: int(g.get(k) or 0) for k in
+                     ("frames", "tiros", "confirmados",
+                      "partidas", "capturas", "bytes",
+                      "golpes_ctrl", "drops_vistos")}
+        # mineria: tiempo real ya acumulado (recop_tiempos)
+        tiempos = getattr(self, "_recop_tiempos", None) or {}
+        if not tiempos and cfg.get("recop_tiempos_version") == \
+                PROGRAMA_VERSION:
+            tiempos = cfg.get("recop_tiempos") or {}
+        pr["mineria"]["tiempo_s"] = float(
+            tiempos.get("mineria") or 0)
+        self._recop_prog = pr
+        return pr
+    def _recop_progreso_guardar(self, forzar=False):
+        ahora = time.time()
+        if not forzar and ahora - getattr(
+                self, "_recop_prog_guardado_t", 0) < 10:
+            return
+        self._recop_prog_guardado_t = ahora
+        try:
+            pr = self._recop_progreso()
+            tiempos = getattr(self, "_recop_tiempos", None) or {}
+            pr["mineria"]["tiempo_s"] = float(
+                tiempos.get("mineria") or
+                pr["mineria"].get("tiempo_s") or 0)
+            self.cfg["recop_progreso"] = {
+                m: dict(v) for m, v in pr.items()}
+            self.cfg["recop_progreso_version"] = PROGRAMA_VERSION
+            if hasattr(self, "_persistir"):
+                self._persistir()
+        except Exception:
+            pass
+    def _recop_contar(self, modulo, campo, n=1):
+        if modulo not in ("hoops", "darts", "mineria"):
+            return
+        try:
+            pr = self._recop_progreso()
+            pr[modulo][campo] = int(pr[modulo].get(campo) or 0) + n
+            self._recop_progreso_guardar()
+        except Exception:
+            pass
     def _modulo_recop_completo(self, modulo):
-        """Jose 2026-12-17: al juntar 3 min de un modulo, no
-        seguir recopilando datos para Natalia de ese modulo.
-        Solo en modo desarrollo (la recopilacion 3+3+3 es de
-        ese modo); fuera de el se recopila normal."""
         if modulo not in ("darts", "hoops", "mineria"):
             return False
         try:
@@ -5216,8 +5251,18 @@ class App:
                 return False
         except Exception:
             return False
-        tiempos = getattr(self, "_recop_tiempos", None) or {}
-        return float(tiempos.get(modulo) or 0) >= 180.0
+        pr = self._recop_progreso().get(modulo) or {}
+        if modulo == "mineria":
+            tiempos = getattr(self, "_recop_tiempos", None) or {}
+            t = max(float(tiempos.get("mineria") or 0),
+                    float(pr.get("tiempo_s") or 0))
+            return t >= self.META_MINERIA_S
+        return (int(pr.get("confirmados") or 0) >=
+                self.META_TIROS_CONFIRMADOS and
+                int(pr.get("partidas") or 0) >= self.META_PARTIDAS)
+    def _recop_todos_completos(self):
+        return all(self._modulo_recop_completo(m)
+                   for m in ("hoops", "darts", "mineria"))
 
     def _modulo_de_recop(self, tipo, datos=None):
         datos = datos or {}
@@ -5280,8 +5325,18 @@ class App:
         if self._recop_omitir_modulo_completo(etiqueta, datos):
             return None
         try:
-            return self._asegurar_recop().frame(
+            nombre = self._asegurar_recop().frame(
                 frame, etiqueta, datos)
+            if nombre:
+                _mod_cap = self._modulo_de_recop(
+                    etiqueta, datos)
+                self._recop_contar(_mod_cap, "capturas")
+                _frames = self._asegurar_recop().frames
+                if _frames:
+                    self._recop_contar(
+                        _mod_cap, "bytes",
+                        len(_frames[-1].get("jpeg") or b""))
+            return nombre
         except Exception:
             return None
 
@@ -5542,6 +5597,11 @@ class App:
         self._ultima_partida_fin_t[modo] = time.time()
         if not hasattr(self, "_historial_partidas"):
             self._historial_partidas = []
+        if pa.get("aciertos") or pa.get("fallos") or \
+                pa.get("no_observables"):
+            self._recop_contar(modo, "partidas")
+            self._recop_progreso_guardar(forzar=True)
+        self._ores_previos_hecho = False
         self._historial_partidas.insert(0, dict(pa))
         del self._historial_partidas[12:]
         log("PARTIDA_CERRADA", actividad=modo,
@@ -5605,342 +5665,397 @@ class App:
         return "\n".join(lineas)
 
     def _build_ui(self):
-        # Interfaz mínima: Jose no ajusta nada. Solo estado y diagnóstico.
-        # Todo el contenido dentro de un lienzo con scroll: al abrir
-        # la ventana se dimensiona para mostrarlo TODO sin cortarse
-        # (Jose 2026-12-17) y si la pantalla es chica o el contenido
-        # crece, el scroll deja ver el resto.
-        # Pulido visual (mockup aprobado): fondo claro, tarjetas
-        # blancas, Segoe UI; sin cambiar ninguna funcion.
-        self.root.configure(bg="#f0f0f0")
-        estilo = ttk.Style(self.root)
-        try:
-            estilo.theme_use("clam")
-        except Exception:
-            pass
-        estilo.configure("TFrame", background="#f0f0f0")
-        estilo.configure("TLabel", background="#f0f0f0",
-                         foreground="#191919",
-                         font=("Segoe UI", 10))
-        estilo.configure("Tarjeta.TFrame", background="#ffffff")
-        estilo.configure("Tarjeta.TLabel", background="#ffffff",
-                         foreground="#191919",
-                         font=("Segoe UI", 10))
-        estilo.configure("TCheckbutton", background="#ffffff",
-                         foreground="#191919",
-                         font=("Segoe UI", 11, "bold"))
-        estilo.configure("TButton", background="#fafafa",
-                         foreground="#191919",
-                         bordercolor="#bebebe", relief="flat",
-                         padding=(10, 4), font=("Segoe UI", 10))
-        estilo.map("TButton",
-                   background=[("active", "#eef4fb"),
-                               ("pressed", "#dcebf8")])
-        estilo.configure("TEntry", fieldbackground="#ffffff",
-                         bordercolor="#bebebe",
-                         font=("Segoe UI", 10))
-        lienzo = tk.Canvas(self.root, highlightthickness=0,
-                           bg="#f0f0f0")
-        barra = ttk.Scrollbar(self.root, orient="vertical",
-                              command=lienzo.yview)
+        # Mockup aprobado Jose 2026-12-18, 100%: oscuro, mitad
+        # izquierda automatica, datos por modulo. Criterio:
+        # 40 confirmados Y 4 partidas; mineria 3:00.
+        BG="#0d1117"; CARD="#161c26"; BORDE="#374150"
+        TXT="#e6edf3"; MUT="#8c96a5"; AZUL="#38bdf8"
+        self.root.configure(bg=BG)
+        estilo=ttk.Style(self.root)
+        try: estilo.theme_use("clam")
+        except Exception: pass
+        estilo.configure("TFrame",background=BG)
+        estilo.configure("TLabel",background=BG,foreground=TXT,
+                         font=("Segoe UI",10))
+        estilo.configure("Tarjeta.TFrame",background=CARD)
+        estilo.configure("Tarjeta.TLabel",background=CARD,
+                         foreground=TXT,font=("Segoe UI",10))
+        estilo.configure("TCheckbutton",background=CARD,
+                         foreground=TXT,font=("Segoe UI",11,"bold"))
+        estilo.map("TCheckbutton",background=[("active",CARD)])
+        estilo.configure("TButton",background="#232b38",
+                         foreground=TXT,bordercolor="#4b5564",
+                         relief="flat",padding=(10,6),
+                         font=("Segoe UI",10,"bold"))
+        estilo.map("TButton",background=[("active","#2b3648"),
+                   ("pressed","#334155")])
+        estilo.configure("TEntry",fieldbackground="#0a0e14",
+                         foreground=TXT,bordercolor="#46505f",
+                         font=("Segoe UI",10))
+        lienzo=tk.Canvas(self.root,highlightthickness=0,bg=BG)
+        barra=ttk.Scrollbar(self.root,orient="vertical",
+                            command=lienzo.yview)
         lienzo.configure(yscrollcommand=barra.set)
-        # Jose: sin barra de scroll si todo cabe; la barra solo
-        # aparece si de verdad no cabe en la pantalla.
-        self._barra_ventana = barra
-        lienzo.pack(side="left", fill="both", expand=True)
-        f = ttk.Frame(lienzo, padding=(12, 10, 12, 10))
-        ventana_id = lienzo.create_window((0, 0), window=f, anchor="nw")
+        self._barra_ventana=barra
+        lienzo.pack(side="left",fill="both",expand=True)
+        f=tk.Frame(lienzo,bg=BG,padx=16,pady=6)
+        ventana_id=lienzo.create_window((0,0),window=f,anchor="nw")
         def _al_redimensionar(evento):
-            lienzo.itemconfigure(ventana_id, width=evento.width)
+            lienzo.itemconfigure(ventana_id,width=evento.width)
             lienzo.configure(scrollregion=lienzo.bbox("all"))
             self._ajustar_barra_ventana()
-            for item in getattr(self, "_etiquetas_wrap", []):
-                etiqueta, fraccion = (item if isinstance(item, tuple)
-                                      else (item, 1.0))
-                try:
-                    etiqueta.configure(wraplength=max(
-                        160, int(evento.width * fraccion) - 56))
-                except Exception:
-                    pass
-        lienzo.bind("<Configure>", _al_redimensionar)
-        f.bind("<Configure>", lambda e: lienzo.configure(
+            for item in getattr(self,"_etiquetas_wrap",[]):
+                etiqueta,fraccion=(item if isinstance(item,tuple)
+                                   else (item,1.0))
+                try: etiqueta.configure(wraplength=max(
+                    160,int(evento.width*fraccion)-56))
+                except Exception: pass
+        lienzo.bind("<Configure>",_al_redimensionar)
+        f.bind("<Configure>",lambda e: lienzo.configure(
             scrollregion=lienzo.bbox("all")))
-        def _rueda(evento):
-            lienzo.yview_scroll(
-                -1 if evento.delta > 0 else 1, "units")
-        self.root.bind_all("<MouseWheel>", _rueda)
-        self._lienzo = lienzo
-        self._etiquetas_wrap = []
-        def tarjeta(padre):
-            return tk.Frame(padre, bg="#ffffff", bd=0,
-                            highlightbackground="#bebebe",
+        self.root.bind_all("<MouseWheel>",lambda e:
+            lienzo.yview_scroll(-1 if e.delta>0 else 1,"units"))
+        self._lienzo=lienzo; self._etiquetas_wrap=[]
+        def tarjeta(padre,bg=CARD,borde=BORDE):
+            return tk.Frame(padre,bg=bg,bd=0,
+                            highlightbackground=borde,
                             highlightthickness=1)
-        # Jose aprobo el mockup (2026-12-17): ventana media
-        # pantalla con TODOS los datos reales y 3 salidas.
-        cab = ttk.Frame(f); cab.pack(fill="x")
-        ttk.Label(cab, text="IdleOn minijuegos",
-                  font=("Segoe UI", 18, "bold")).pack(side="left")
-        ttk.Label(cab, text="versión " + PROGRAMA_VERSION,
-                  font=("Segoe UI", 12, "bold"),
-                  foreground="#005aaa").pack(side="left", padx=18)
-        self.corrida_label = tk.StringVar(value="● EN PAUSA")
-        self.corrida_widget = ttk.Label(
-            cab, textvariable=self.corrida_label,
-            font=("Segoe UI", 12, "bold"), foreground="#a06400")
-        self.corrida_widget.pack(side="left", padx=8)
-        self.sesion_label = tk.StringVar(value="sesión 00:00:00")
-        ttk.Label(cab, textvariable=self.sesion_label,
-                  font=("Segoe UI", 11),
-                  foreground="#5f5f5f").pack(side="right")
-        self.estado_label = tk.StringVar(value="Estado: en pausa")
-        self._etiquetas_wrap.append(ttk.Label(
-            f, textvariable=self.estado_label, wraplength=640,
-            font=("Segoe UI", 11)))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 0))
-        self.origen_label = tk.StringVar(
-            value="Arrancó desde: sin detectar aún")
-        self._etiquetas_wrap.append(ttk.Label(
-            f, textvariable=self.origen_label, wraplength=640,
-            font=("Segoe UI", 10), foreground="#5f5f5f"))
-        self._etiquetas_wrap[-1].pack(anchor="w")
-        self._etiquetas_wrap.append(ttk.Label(
-            f, textvariable=self.status, wraplength=640,
-            foreground="#008000", font=("Segoe UI", 11)))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 4))
-        opc = tarjeta(f); opc.pack(fill="x", pady=(2, 0))
-        fila1 = tk.Frame(opc, bg="#ffffff")
-        fila1.pack(fill="x", padx=10, pady=(7, 0))
-        for valor, texto in CHECKS_HACER.items():
-            ttk.Checkbutton(fila1, text=texto,
-                            variable=self.checks_hacer[valor],
-                            ).pack(side="left", padx=6)
-        ttk.Checkbutton(fila1, text="Modo desarrollo",
-                        variable=self.check_desarrollo).pack(
-                            side="left", padx=14)
-        ttk.Label(fila1, text="Chat de WhatsApp:",
-                  style="Tarjeta.TLabel").pack(
-            side="left", padx=(8, 2))
-        ttk.Entry(fila1, textvariable=self.chat_whatsapp,
-                  width=16).pack(side="left")
-        tk.Label(opc, text="Tras enviar diagnóstico: regresa al "
-                           "juego y sigue solo minando",
-                 bg="#ffffff", fg="#5f5f5f",
-                 font=("Segoe UI", 9)).pack(anchor="w", padx=10,
-                                             pady=(2, 7))
-        self.dev_label = tk.StringVar(value="")
-        self._etiquetas_wrap.append(ttk.Label(
-            f, textvariable=self.dev_label, wraplength=640,
-            font=("Segoe UI", 10)))
-        self._etiquetas_wrap[-1].pack(anchor="w", pady=(2, 2))
-        ttk.Label(f, text="Cooldowns",
-                  font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", pady=(6, 3))
-        cd_f = ttk.Frame(f); cd_f.pack(fill="x")
-        cd_f.columnconfigure(0, weight=1)
-        cd_f.columnconfigure(1, weight=1)
-        self.cd_darts = tk.StringVar(value="Dardos\nsin leer aún")
-        self.cd_hoops = tk.StringVar(value="Canastas\nsin leer aún")
-        self._cd_widgets = []
-        for col, var in enumerate((self.cd_darts, self.cd_hoops)):
-            card = tarjeta(cd_f)
-            card.grid(row=0, column=col, sticky="nsew",
-                      padx=(0, 5) if col == 0 else (5, 0))
-            etiqueta = tk.Label(card, textvariable=var,
-                                bg="#ffffff", fg="#191919",
-                                font=("Segoe UI", 11, "bold"),
-                                justify="left", anchor="nw",
-                                wraplength=300)
-            etiqueta.pack(fill="x", anchor="nw", padx=12, pady=5)
-            self._cd_widgets.append(etiqueta)
-            self._etiquetas_wrap.append((etiqueta, 0.5))
-        ttk.Label(f, text="Partida actual",
-                  font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", pady=(6, 2))
-        pa_f = ttk.Frame(f); pa_f.pack(fill="x")
-        pa_f.columnconfigure(0, weight=1)
-        pa_f.columnconfigure(1, weight=1)
-        self.partida_darts = tk.StringVar(
-            value="DARDOS\n— sin partida aún —")
-        self.partida_hoops = tk.StringVar(
-            value="CANASTAS\n— sin partida aún —")
-        self._partida_cards = []
-        for col, var in enumerate((self.partida_darts,
-                                   self.partida_hoops)):
-            card = tarjeta(pa_f)
-            card.grid(row=0, column=col, sticky="nsew",
-                      padx=(0, 5) if col == 0 else (5, 0))
-            etiqueta = tk.Label(card, textvariable=var,
-                                bg="#ffffff", fg="#191919",
-                                font=("Segoe UI", 10),
-                                justify="left", anchor="nw",
-                                wraplength=300)
-            etiqueta.pack(fill="x", anchor="nw", padx=12, pady=6)
-            self._partida_cards.append((card, etiqueta))
-            self._etiquetas_wrap.append((etiqueta, 0.5))
-        ttk.Label(f, text="Historial de partidas (esta sesión)",
-                  font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", pady=(6, 2))
-        hist_f = tarjeta(f); hist_f.pack(fill="x")
-        self.historial_label = tk.StringVar(value="")
-        et_hist = tk.Label(hist_f, textvariable=self.historial_label,
-                           bg="#ffffff", fg="#191919",
-                           font=("Consolas", 10), wraplength=640,
-                           justify="left", anchor="nw")
-        et_hist.pack(fill="x", anchor="nw", padx=12, pady=5)
-        self._etiquetas_wrap.append(et_hist)
-        ttk.Label(f, text="Minería",
-                  font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", pady=(6, 2))
-        self.ctrl_label = tk.StringVar(value="")
-        self.stats_label = tk.StringVar(value="")
-        min_f = tarjeta(f)
-        min_f.pack(fill="x", pady=(0, 4))
-        for i in range(5):
-            min_f.columnconfigure(i, weight=1)
-        self.ores_label = tk.StringVar(value="0")
-        self.ores_hora_label = tk.StringVar(value="—")
-        self.xp_label = tk.StringVar(value="0")
-        self.xp_hora_label = tk.StringVar(value="—")
-        self.tiempo_label = tk.StringVar(value="0:00")
-        celdas = [("Ores ganados", self.ores_label),
-                  ("Ores por hora", self.ores_hora_label),
-                  ("XP ganada", self.xp_label),
-                  ("XP por hora", self.xp_hora_label),
-                  ("Tiempo minando", self.tiempo_label)]
-        for i, (titulo, var) in enumerate(celdas):
-            celda = tk.Frame(min_f, bg="#ffffff")
-            celda.grid(row=0, column=i, padx=(14, 6), sticky="w",
-                       pady=(5, 0))
-            tk.Label(celda, text=titulo, bg="#ffffff",
-                     fg="#5f5f5f",
-                     font=("Segoe UI", 9)).pack(anchor="w")
-            tk.Label(celda, textvariable=var, bg="#ffffff",
-                     fg="#191919",
-                     font=("Segoe UI", 17, "bold")).pack(anchor="w")
-        et_stats = tk.Label(min_f, textvariable=self.stats_label,
-                            bg="#ffffff", fg="#191919",
-                            font=("Segoe UI", 10), wraplength=640,
-                            justify="left")
-        et_stats.grid(row=1, column=0, columnspan=5, sticky="w",
-                      padx=14, pady=(4, 0))
-        et_ctrl = tk.Label(min_f, textvariable=self.ctrl_label,
-                           bg="#ffffff", fg="#005aaa",
-                           font=("Segoe UI", 11), wraplength=640,
-                           justify="left")
-        et_ctrl.grid(row=2, column=0, columnspan=5, sticky="w",
-                     padx=14, pady=(0, 5))
-        self._etiquetas_wrap += [et_stats, et_ctrl]
-        btns = ttk.Frame(f); btns.pack(anchor="w", pady=(6, 2))
-        ttk.Button(btns, text="▶ Iniciar / Pausar (F8)", command=self.toggle).pack(side="left", padx=2)
-        ttk.Button(btns, text="⛔ Detener (F9)", command=self.stop).pack(side="left", padx=2)
-        ttk.Button(btns, text="Crear diagnóstico",
-                   command=self.create_diagnostic).pack(side="left", padx=2)
-        self.btn_actualizar = ttk.Button(
-            btns, text="⬆ Actualizar", command=self._actualizar_manual)
-        self.btn_actualizar.pack(side="left", padx=2)
-        self.btn_probar_envio = ttk.Button(
-            btns, text="✉ Probar envío a Natalia",
-            command=self._probar_envio)
-        self.btn_probar_envio.pack(side="left", padx=2)
-        self.diag_check = tk.StringVar(value="")
-        self.diag_check_label = ttk.Label(
-            f, textvariable=self.diag_check, wraplength=640,
-            font=("Segoe UI", 11, "bold"))
-        self.diag_check_label.pack(anchor="w", pady=(2, 4))
-        self._etiquetas_wrap.append(self.diag_check_label)
-        # 3 salidas en columnas, como el mockup aprobado.
-        ttk.Label(f, text="Salidas",
-                  font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", pady=(6, 3))
-        sal_f = ttk.Frame(f); sal_f.pack(fill="both", expand=True)
-        self.salidas = {}
-        for col, (clase, titulo, color) in enumerate((
-                ("funcionamiento", "FUNCIONAMIENTO", "#005aaa"),
-                ("errores", "ERRORES", "#b90000"),
-                ("logros", "LOGROS", "#008000"))):
-            sal_f.columnconfigure(col, weight=1)
-            marco = tarjeta(sal_f)
-            marco.grid(row=0, column=col, sticky="nsew",
-                       padx=(0, 5) if col == 0 else
-                       (5, 0) if col == 2 else 5)
-            tk.Label(marco, text=titulo, bg="#f5f5f5",
-                     fg=color, anchor="w",
-                     font=("Segoe UI", 10, "bold")).pack(
-                fill="x", padx=1, pady=(1, 0), ipadx=8, ipady=4)
-            texto = tk.Text(marco, height=6, width=34, wrap="word",
-                            font=("Segoe UI", 9), bg="#ffffff",
-                            fg="#191919", bd=0,
-                            highlightthickness=0, padx=8, pady=5,
-                            state="disabled")
-            texto.tag_configure("clase", foreground="#191919")
-            barra = ttk.Scrollbar(marco, orient="vertical",
-                                  command=texto.yview)
-            texto.configure(yscrollcommand=barra.set)
-            # como el mockup: sin barra visible (rueda del mouse)
-            texto.pack(fill="both", expand=True)
-            self.salidas[clase] = texto
-        self.salida = self.salidas["funcionamiento"]
-        for clase, linea in _salida_lineas[-120:]:
-            self._salida_agregar(linea + "\n", clase)
-        _salida_oyentes.append(
-            lambda linea, clase="funcionamiento":
-                self.root.after(
-                    0, self._salida_agregar, linea, clase))
-        self.health_labels = {}
-        self.fps_label = ttk.Label(f, text="")
-        self.vars = {}
-        # Indicador inferior (pedido de Jose): check cuando ya hay
-        # un diagnostico-natalia.zip listo para mandar. No es un
-        # botón de ajuste, solo avisa; se actualiza solo.
+        def lab(padre,texto="",var=None,size=10,color=TXT,
+                bold=False,bg=BG):
+            kw=dict(bg=bg,fg=color,anchor="w",justify="left",font=("Segoe UI",size,
+                    "bold" if bold else "normal"))
+            if var is not None: kw["textvariable"]=var
+            else: kw["text"]=texto
+            return tk.Label(padre,**kw)
+        cab=tk.Frame(f,bg=BG); cab.pack(fill="x")
+        lab(cab,"IdleOn minijuegos",size=24,bold=True).pack(side="left")
+        lab(cab,"v"+PROGRAMA_VERSION,size=12,color=AZUL,
+            bold=True).pack(side="left",padx=(14,10))
+        self.corrida_label=tk.StringVar(value="● EN PAUSA")
+        self.corrida_widget=lab(cab,var=self.corrida_label,
+            size=12,color="#fbbf24",bold=True)
+        self.corrida_widget.pack(side="left")
+        self.sesion_label=tk.StringVar(value="sesión 00:00:00")
+        lab(cab,var=self.sesion_label,size=11,color=MUT).pack(side="right")
+        self.estado_label=tk.StringVar(value="Estado: en pausa")
+        lab(f,var=self.estado_label,size=12).pack(anchor="w",pady=(4,0))
+        self.origen_label=tk.StringVar(
+            value="Ventana: mitad izquierda · juego acomodado "
+                  "a la derecha · sin taparlo")
+        lab(f,var=self.origen_label,size=10,color=MUT).pack(anchor="w")
+        # status interno (no sale en mockup: va a Funcionamiento)
+        self._etiquetas_wrap.append(lab(f,var=self.status,size=1,color=BG))
+        opc=tarjeta(f); opc.pack(fill="x",pady=(8,0))
+        fila1=tk.Frame(opc,bg=CARD); fila1.pack(fill="x",padx=10,pady=8)
+        for valor,texto in CHECKS_HACER.items():
+            ttk.Checkbutton(fila1,text=texto,
+                variable=self.checks_hacer[valor]).pack(side="left",padx=6)
+        ttk.Checkbutton(fila1,text="Modo desarrollo",
+            variable=self.check_desarrollo).pack(side="left",padx=10)
+        ttk.Entry(fila1,textvariable=self.chat_whatsapp,
+                  width=14).pack(side="right")
+        lab(fila1,"Chat:",size=10,color=MUT,bg=CARD).pack(
+            side="right",padx=(8,4))
+        self.dev_label=tk.StringVar(value="")
+        cab2=tk.Frame(f,bg=BG); cab2.pack(fill="x",pady=(8,2))
+        lab(cab2,"DATOS RECOPILADOS POR MÓDULO",size=15,
+            color="#fbbf24",bold=True).pack(side="left")
+        lab(cab2,"meta por módulo ↓",size=10,color=MUT).pack(side="right")
+        self._mod_ui={}
+        modulos=[("hoops","CANASTAS","#fb923c",
+                  ["Frames","Tiros","Confirmados","Partidas",
+                   "Capturas","Datos"]),
+                 ("darts","DARDOS","#4ade80",
+                  ["Frames","Tiros","Confirmados","Partidas",
+                   "Capturas","Datos"]),
+                 ("mineria","MINERÍA","#38bdf8",
+                  ["Ores/hora","Exp/hora","Ores recogidos",
+                   "Exp ganada","Tiempo","Datos"])]
+        for modo,nombre,acento,cols in modulos:
+            card=tarjeta(f); card.pack(fill="x",pady=3)
+            tk.Frame(card,bg=acento,width=6).pack(side="left",fill="y")
+            cuerpo=tk.Frame(card,bg=CARD)
+            cuerpo.pack(side="left",fill="both",expand=True,
+                        padx=12,pady=5)
+            fila=tk.Frame(cuerpo,bg=CARD); fila.pack(fill="x")
+            lab(fila,nombre,size=14,bold=True,bg=CARD).pack(side="left")
+            main=tk.StringVar(value="—")
+            lab(fila,var=main,size=12,color=acento,bold=True,
+                bg=CARD).pack(side="left",padx=18)
+            pct=tk.StringVar(value="0%")
+            bar=tk.Canvas(fila,width=250,height=18,bg="#05080c",
+                          highlightthickness=0)
+            bar.pack(side="right")
+            lab(fila,var=pct,size=11,color=acento,bold=True,
+                bg=CARD).pack(side="right",padx=(0,10))
+            nota=tk.StringVar(value="")
+            lab(cuerpo,var=nota,size=9,color="#4ade80",bold=True,
+                bg=CARD).pack(anchor="w")
+            grilla=tk.Frame(cuerpo,bg=CARD); grilla.pack(fill="x",pady=(2,0))
+            vars_cols=[]
+            for i,titulo in enumerate(cols):
+                grilla.columnconfigure(i,weight=1)
+                celda=tk.Frame(grilla,bg=CARD)
+                celda.grid(row=0,column=i,sticky="w")
+                lab(celda,titulo,size=9,color=MUT,bg=CARD).pack(anchor="w")
+                v=tk.StringVar(value="0"); vars_cols.append(v)
+                lab(celda,var=v,size=14,bold=True,bg=CARD).pack(anchor="w")
+            self._mod_ui[modo]={"main":main,"pct":pct,"bar":bar,
+                "acento":acento,"cols":vars_cols,"nota":nota}
+        envio=tarjeta(f,bg="#0a281c",borde="#227046")
+        envio.pack(fill="x",pady=(8,4))
+        self.envio_label=tk.StringVar(
+            value="ENVÍO al completar los 3 módulos")
+        lab(envio,var=self.envio_label,size=11,color="#86efac",
+            bold=True,bg="#0a281c").pack(side="left",padx=12,pady=8)
+        lab(envio,"atasco: manda ya",size=10,color="#86efac",
+            bg="#0a281c").pack(side="right",padx=12)
+        lab(f,"Dardos/Canastas: 40 tiros confirmados Y 4 "
+              "partidas completas, ambos criterios.  Minería: 3:00.",
+            size=10,color="#c8d2dc").pack(anchor="w")
+        lab(f,"Módulo completo = deja de recoger datos de ese "
+              "módulo y pasa al que falte.",
+            size=10,color="#c8d2dc").pack(anchor="w")
+        lab(f,"Cooldowns (leídos del banner)",size=13,bold=True).pack(
+            anchor="w",pady=(8,3))
+        cd_f=tk.Frame(f,bg=BG); cd_f.pack(fill="x")
+        cd_f.columnconfigure(0,weight=1); cd_f.columnconfigure(1,weight=1)
+        self.cd_darts=tk.StringVar(value="Dardos sin leer")
+        self.cd_hoops=tk.StringVar(value="Canastas sin leer")
+        self._cd_ui={}; self._cd_widgets=[]
+        for col,(modo,nombre) in enumerate(
+                (("hoops","Canastas"),("darts","Dardos"))):
+            card=tarjeta(cd_f)
+            card.grid(row=0,column=col,sticky="nsew",
+                      padx=(0,5) if col==0 else (5,0))
+            fila=tk.Frame(card,bg=CARD)
+            fila.pack(fill="x",padx=12,pady=(8,0))
+            lab(fila,nombre,size=12,bold=True,bg=CARD).pack(side="left")
+            grande=tk.StringVar(value="SIN LEER")
+            gw=lab(fila,var=grande,size=15,color=MUT,bold=True,bg=CARD)
+            gw.pack(side="right")
+            sub=tk.StringVar(value="sin leer aún")
+            lab(card,var=sub,size=9,color=MUT,bg=CARD).pack(
+                anchor="w",padx=12,pady=(0,8))
+            self._cd_ui[modo]={"grande":grande,"sub":sub,
+                               "grande_w":gw}
+        pa_f=tk.Frame(f,bg=BG); pa_f.pack(fill="x",pady=(8,0))
+        pa_f.columnconfigure(0,weight=1); pa_f.columnconfigure(1,weight=1)
+        self.partida_darts=tk.StringVar(value="")
+        self.partida_hoops=tk.StringVar(value="")
+        self._partida_cards=[]
+        self.ultima_label=tk.StringVar(value="— sin partida aún —")
+        self.mineria_ahora_label=tk.StringVar(value="—")
+        for col,(titulo,var) in enumerate((
+                ("ÚLTIMA PARTIDA",self.ultima_label),
+                ("MINERÍA AHORA",self.mineria_ahora_label))):
+            card=tarjeta(pa_f,bg="#121e30",borde="#2d5078")
+            card.grid(row=0,column=col,sticky="nsew",
+                      padx=(0,5) if col==0 else (5,0))
+            lab(card,titulo,size=11,color="#93c5fd",bold=True,
+                bg="#121e30").pack(anchor="w",padx=12,pady=(8,2))
+            lab(card,var=var,size=10,bg="#121e30").pack(
+                anchor="w",padx=12,pady=(0,8))
+        self.historial_label=tk.StringVar(value="")
+        self.ctrl_label=tk.StringVar(value="")
+        self.stats_label=tk.StringVar(value="")
+        self.ores_label=tk.StringVar(value="—")
+        self.ores_hora_label=tk.StringVar(value="—")
+        self.xp_label=tk.StringVar(value="—")
+        self.xp_hora_label=tk.StringVar(value="—")
+        self.tiempo_label=tk.StringVar(value="0:00")
+        btns=tk.Frame(f,bg=BG); btns.pack(anchor="w",pady=(8,2))
+        ttk.Button(btns,text="Iniciar / Pausar (F8)",
+                   command=self.toggle).pack(side="left",padx=2)
+        ttk.Button(btns,text="Detener (F9)",
+                   command=self.stop).pack(side="left",padx=2)
+        ttk.Button(btns,text="Crear diagnóstico",
+                   command=self.create_diagnostic).pack(side="left",padx=2)
+        self.btn_actualizar=ttk.Button(btns,text="Actualizar",
+                   command=self._actualizar_manual)
+        self.btn_actualizar.pack(side="left",padx=2)
+        self.btn_probar_envio=ttk.Button(btns,text="Probar envío",
+                   command=self._probar_envio)
+        self.btn_probar_envio.pack(side="left",padx=2)
+        self.diag_check=tk.StringVar(value="")
+        self.diag_check_label=lab(f,var=self.diag_check,size=10,
+                                  color="#4ade80",bold=True)
+        self.diag_check_label.pack(anchor="w",pady=(2,6))
+        sal_f=tk.Frame(f,bg=BG); sal_f.pack(fill="both",expand=True)
+        self.salidas={}
+        for col,(clase,titulo,color) in enumerate((
+                ("funcionamiento","FUNCIONAMIENTO","#38bdf8"),
+                ("errores","ERRORES","#f87171"),
+                ("logros","LOGROS","#fbbf24"))):
+            sal_f.columnconfigure(col,weight=1)
+            marco=tarjeta(sal_f,bg="#141a24")
+            marco.grid(row=0,column=col,sticky="nsew",
+                       padx=(0,5) if col==0 else (5,0) if col==2 else 5)
+            lab(marco,titulo,size=9,color=color,bold=True,
+                bg="#141a24").pack(anchor="w",padx=10,pady=(6,0))
+            texto=tk.Text(marco,height=3,width=34,wrap="word",
+                font=("Segoe UI",9),bg="#141a24",fg="#c8d2dc",
+                bd=0,highlightthickness=0,padx=10,pady=4,
+                state="disabled")
+            texto.tag_configure("clase",foreground="#c8d2dc")
+            texto.pack(fill="both",expand=True)
+            self.salidas[clase]=texto
+        self.salida=self.salidas["funcionamiento"]
+        for clase,linea in _salida_lineas[-120:]:
+            self._salida_agregar(linea+"\n",clase)
+        _salida_oyentes.append(lambda linea,clase="funcionamiento":
+            self.root.after(0,self._salida_agregar,linea,clase))
+        self.health_labels={}; self.vars={}
+        self.fps_label=lab(f,"",size=1,color=BG)
         self._actualizar_check_diagnostico()
-        self.root.after(1000, self._revisar_check_diagnostico)
-        # Tamaño inicial: todo el contenido, sin pasarse de la
-        # pantalla; el tamaño que Jose deje se guarda y se reusa.
+        self.root.after(1000,self._revisar_check_diagnostico)
         self.root.update_idletasks()
-        # diag-9c03: la ventana abría 420x340 cortada con scroll.
-        # El ancho requerido salía del lienzo ya estrecho
-        # (circular). Ancho mínimo real del contenido (etiquetas
-        # wrap 640 + padding) según escala, y alto medido a ese
-        # ancho; si el contenido crece después, _crecer_ventana.
-        try:
-            escala = float(self.root.tk.call("tk", "scaling")) / 1.3333
-        except Exception:
-            escala = 1.0
-        ancho_min = int(690 * max(1.0, escala))
-        lienzo.itemconfigure(ventana_id,
-                             width=max(ancho_min, f.winfo_reqwidth()))
-        self.root.update_idletasks()
-        req_w = max(ancho_min, f.winfo_reqwidth()) + 8
-        req_h = f.winfo_reqheight() + 8
-        self._contenido_ventana = f
-        self._lienzo_id = ventana_id
-        # Jose: la ventana quedaba POR ARRIBA de la del juego.
-        # Nace ya en el hueco sin taparlo (o mitad izquierda si
-        # toca partir pantalla, y el juego se mueve a la derecha
-        # en _colocar_ventana_frente). Alto completo sin barra de
-        # tareas, sin scroll; el tamano guardado viejo no manda.
-        _area0 = _area_trabajo(self.root.winfo_screenwidth(),
-                               self.root.winfo_screenheight())
-        _juego0, _hwnd0 = _rect_juego_actual()
+        self._contenido_ventana=f; self._lienzo_id=ventana_id
+        _area0=_area_trabajo(self.root.winfo_screenwidth(),
+                             self.root.winfo_screenheight())
+        _juego0,_hwnd0=_rect_juego_actual()
         if _juego0:
-            self._ventana, self._ventana_hwnd = _juego0, _hwnd0
-        (w, h, gx, gy), _jn, _modo0 = _acomodo_sin_solape(
-            _juego0, _area0)
-        self._rect_programa = (gx, gy, w, h)
-        self.root.after(350, lambda: self._colocar_ventana_frente(
+            self._ventana,self._ventana_hwnd=_juego0,_hwnd0
+        (w,h,gx,gy),_jn,_modo0=_acomodo_sin_solape(_juego0,_area0)
+        self._rect_programa=(gx,gy,w,h)
+        self.root.after(350,lambda: self._colocar_ventana_frente(
             "arranque"))
-        lienzo.itemconfigure(ventana_id, width=max(320, w - 8))
-        self.root.minsize(min(420, w), min(340, h))
-        self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
-        self._ventana_guardada = (w, h)
-        self._ventana_guardar_despues = None
-        self.root.bind("<Configure>", self._al_cambiar_tamano)
-        self.root.after(600, self._crecer_ventana_si_falta)
+        lienzo.itemconfigure(ventana_id,width=max(320,w-8))
+        self.root.minsize(min(420,w),min(340,h))
+        self.root.geometry("%dx%d+%d+%d"%(w,h,gx,gy))
+        self._ventana_guardada=(w,h)
+        self._ventana_guardar_despues=None
+        self.root.bind("<Configure>",self._al_cambiar_tamano)
+        self.root.after(600,self._crecer_ventana_si_falta)
         self._ajustar_barra_ventana()
-        log("VENTANA", contenido="%dx%d" % (req_w, req_h),
-            abierta="%dx%d" % (w, h),
-            pantalla="%dx%d" % (self.root.winfo_screenwidth(),
-                                self.root.winfo_screenheight()))
+        log("VENTANA",abierta="%dx%d"%(w,h),
+            pantalla="%dx%d"%(self.root.winfo_screenwidth(),
+                              self.root.winfo_screenheight()),
+            nota="mitad izquierda automatica, juego a la derecha")
+
+    def _actualizar_mockup(self, ahora):
+        """Tarjetas del mockup con datos reales (sin inventar)."""
+        try:
+            pr=self._recop_progreso()
+            tiempos=getattr(self,"_recop_tiempos",None) or {}
+            for modo in ("hoops","darts"):
+                ui=self._mod_ui[modo]; v=pr.get(modo) or {}
+                conf=int(v.get("confirmados") or 0)
+                part=int(v.get("partidas") or 0)
+                completo=self._modulo_recop_completo(modo)
+                ui["main"].set("%d/40 conf. · %d/4 partidas"
+                               %(min(40,conf),min(4,part)))
+                pct=min(1.0,(min(40,conf)/40+min(4,part)/4)/2)
+                ui["pct"].set("COMPLETO" if completo
+                              else "%d%%"%round(pct*100))
+                ui["nota"].set("✓ ya no recoge datos"
+                               if completo else "")
+                vals=["{:,}".format(int(v.get("frames") or 0)),
+                      str(int(v.get("tiros") or 0)),
+                      "%d/40"%min(40,conf),"%d/4"%min(4,part),
+                      str(int(v.get("capturas") or 0)),
+                      "%.1f MB"%((v.get("bytes") or 0)/1048576)]
+                for var,val in zip(ui["cols"],vals): var.set(val)
+                bar=ui["bar"]; bar.delete("all")
+                if pct>0:
+                    bar.create_rectangle(
+                        0,0,max(18,250*pct),18,
+                        fill=ui["acento"],outline="")
+            ui=self._mod_ui["mineria"]; v=pr.get("mineria") or {}
+            tm=float(tiempos.get("mineria") or
+                     v.get("tiempo_s") or 0)
+            completo=self._modulo_recop_completo("mineria")
+            ui["main"].set("%d:%02d / 3:00"
+                           %(int(min(180,tm))//60,
+                             int(min(180,tm))%60))
+            pct=min(1.0,tm/180.0)
+            ui["pct"].set("COMPLETO" if completo
+                          else "%d%%"%round(pct*100))
+            ui["nota"].set("✓ ya no recoge datos" if completo else "")
+            tasas=_tasas_mineria(
+                getattr(self,"_stats_mineria",None) or {},ahora)
+            vals=[("{:,.0f}".format(tasas["ores_hora"])
+                   if tasas["ores_hora"] is not None else "—"),
+                  ("{:,}".format(tasas["xp_hora"])
+                   if tasas["xp_hora"] is not None else "—"),
+                  ("{:,}".format(tasas["ores_total"])
+                   if tasas["tiempo_minando_s"]>0 else "—"),
+                  ("{:,}".format(tasas["xp_ganada"])
+                   if tasas["xp_ganada"] is not None else "—"),
+                  "%d:%02d"%(int(tm)//60,int(tm)%60),
+                  "%.1f MB"%((v.get("bytes") or 0)/1048576)]
+            for var,val in zip(ui["cols"],vals): var.set(val)
+            bar=ui["bar"]; bar.delete("all")
+            if pct>0:
+                bar.create_rectangle(0,0,max(18,250*pct),18,
+                                     fill=ui["acento"],outline="")
+            self.envio_label.set(
+                "ENVÍO al completar los 3 módulos"
+                +(" · completo" if self._recop_todos_completos()
+                  else ""))
+            self.dev_label.set(self._texto_criterio_envio())
+            for modo in ("hoops","darts"):
+                ui=self._cd_ui[modo]
+                estado=self._cd_estado.get(modo) or {}
+                pa=self._partidas.get(modo) or {}
+                if pa.get("en_curso"):
+                    ui["grande"].set("EN PARTIDA")
+                    ui["grande_w"].configure(fg="#38bdf8")
+                    ui["sub"].set("jugando ahora")
+                elif estado.get("tipo")=="cooldown":
+                    falta=float(estado.get("hasta",0))-ahora
+                    if falta>0:
+                        ui["grande"].set("%02d:%02d"
+                            %(int(falta)//60,int(falta)%60))
+                        ui["grande_w"].configure(fg="#fb923c")
+                        ui["sub"].set(
+                            "banner leído: %d s"%round(falta)
+                            if estado.get("confirmado") else
+                            "tiempo sin leer del banner · "
+                            "reintento en %d s"%round(falta))
+                    else:
+                        ui["grande"].set("VENCIDO")
+                        ui["grande_w"].configure(fg="#fbbf24")
+                        ui["sub"].set("sin confirmar en pantalla aún")
+                elif estado.get("tipo")=="listo":
+                    ui["grande"].set("LISTO")
+                    ui["grande_w"].configure(fg="#4ade80")
+                    ui["sub"].set("sin cooldown · datos completos"
+                        if self._modulo_recop_completo(modo)
+                        else "sin cooldown visto al comprobar")
+                else:
+                    ui["grande"].set("SIN LEER")
+                    ui["grande_w"].configure(fg="#8c96a5")
+                    ui["sub"].set("sin leer aún")
+            hist=getattr(self,"_historial_partidas",[]) or []
+            en_curso=[pa for pa in
+                      (getattr(self,"_partidas",{}) or {}).values()
+                      if pa.get("en_curso")]
+            pa=(en_curso[0] if en_curso else
+                hist[0] if hist else None)
+            if pa:
+                nombre=("DARDOS" if pa.get("actividad")=="darts"
+                        else "CANASTAS")
+                score=(getattr(self,"_score_ultimo",None)
+                       or {}).get("valor")
+                self.ultima_label.set(
+                    "%s · Score %s · Vidas %d\n"
+                    "Aciertos %d · Fallos %d · Último: %s"
+                    %(nombre,score if score is not None
+                      else "sin leer",
+                      App._vidas_partida(pa),
+                      pa.get("aciertos",0),pa.get("fallos",0),
+                      pa.get("ultimo_tiro","—")))
+            tasas=_tasas_mineria(self._stats_mineria,ahora)
+            self.mineria_ahora_label.set(
+                "%s ores/hora · %s Exp/hora\n"
+                "Ores recogidos %s · Exp ganada %s · Ctrl %.2f s"
+                %(self.ores_hora_label.get(),
+                  self.xp_hora_label.get(),
+                  self.ores_label.get(),self.xp_label.get(),
+                  self._mineria_intervalo_base()))
+        except Exception:
+            pass
 
     def _ajustar_barra_ventana(self):
         """Barra de scroll solo si el contenido no cabe."""
@@ -6047,42 +6162,29 @@ class App:
             pass
 
     def _texto_criterio_envio(self, nuevos=None):
-        """Que falta para que el diagnostico se mande solo,
-        visible en ventana (Jose: criterio claro y consistente).
-
-        Criterio unico vigente (Jose 2026-12-17): envio normal
-        tras juntar 3 min de dardos + 3 min de canastas + 3 min
-        de mineria. El texto viejo de 5/10 min por aprendizaje
-        contradecia el contador 3+3+3 de arriba; ya no existe.
-        Atascos/parada no manual siguen mandando ya."""
         dev = self.cfg.get("desarrollo") or {}
         if not dev.get("activo"):
             return ("envío: apagado (modo desarrollo off; "
                     "diagnóstico local sí se genera)")
         if getattr(self, "_dev_enviando", False):
             return "envío: mandando ahora por WhatsApp…"
-        if not getattr(self, "running", False):
-            return ("envío: en pausa (no mando hasta que "
-                    "corras con F8; atasco/parada ya mandó)")
-        proximo = getattr(self, "_dev_proximo_intento", 0) or 0
-        if proximo > time.time():
-            falta_re = int(proximo - time.time())
-            return ("envío: reintento en %d:%02d o inmediato "
-                    "si me atasco"
-                    % (falta_re // 60, falta_re % 60))
+        pr = self._recop_progreso()
+        def _j(m):
+            v = pr.get(m) or {}
+            return "%d/40 conf. y %d/4 partidas" % (
+                min(40, int(v.get("confirmados") or 0)),
+                min(4, int(v.get("partidas") or 0)))
         tiempos = getattr(self, "_recop_tiempos", None) or {}
-        def _fmt(clave):
-            v = int(min(180.0, float(tiempos.get(clave) or 0)))
-            return "%d:%02d/3:00" % (v // 60, v % 60)
-        detalle = ("dardos %s, canastas %s, minería %s"
-                   % (_fmt("darts"), _fmt("hoops"),
-                      _fmt("mineria")))
-        if all(float(tiempos.get(c) or 0) >= 180.0
-               for c in ("darts", "hoops", "mineria")):
-            return ("envío: 3+3+3 completo (%s), sale en la "
-                    "próxima revisión" % detalle)
-        return ("envío: al completar 3 min de cada uno "
-                "(%s); atasco/parada: ya" % detalle)
+        tm = int(min(180.0, float(tiempos.get("mineria") or
+                     (pr.get("mineria") or {}).get(
+                         "tiempo_s") or 0)))
+        detalle = ("canastas %s, dardos %s, minería %d:%02d/3:00"
+                   % (_j("hoops"), _j("darts"), tm // 60, tm % 60))
+        if self._recop_todos_completos():
+            return ("ENVÍO al completar los 3 módulos: completo "
+                    "(%s), sale en la próxima revisión" % detalle)
+        return ("ENVÍO al completar los 3 módulos (%s); "
+                "atasco: manda ya" % detalle)
 
     def _mover_ventana_juego(self, rect):
         """Mueve/redimensiona la ventana del juego a rect (x,y,w,h)
@@ -6279,9 +6381,14 @@ class App:
                 self.estado,
                 (" · " + NOMBRES_ACTIVIDAD.get(_act, _act or ""))
                 if _act else ""))
+            _rect=getattr(self,"_rect_programa",None)
             self.origen_label.set(
-                "Arrancó desde: " + getattr(
-                    self, "_origen_arranque", "sin detectar aún"))
+                "Ventana: %s · juego acomodado a la derecha · "
+                "sin taparlo · arrancó desde %s"
+                %(("%d×%d"%(_rect[2],_rect[3])) if _rect
+                  else "mitad izquierda",
+                  getattr(self,"_origen_arranque",
+                          "sin detectar aún")))
             self.cd_darts.set(self._texto_cd_card("Dardos", "darts",
                                                   ahora))
             self.cd_hoops.set(self._texto_cd_card("Canastas",
@@ -6291,8 +6398,8 @@ class App:
             # pulido: colores de estado como el mockup
             try:
                 self.corrida_widget.configure(
-                    foreground="#008000" if self.running
-                    else "#a06400")
+                    foreground="#4ade80" if self.running
+                    else "#fbbf24")
                 for var, etiqueta in zip(
                         (self.cd_darts, self.cd_hoops),
                         getattr(self, "_cd_widgets", [])):
@@ -6302,16 +6409,6 @@ class App:
                         else "#005aaa" if "en partida" in texto_cd
                         else "#008000" if "listo" in texto_cd
                         else "#191919"))
-                for var, (card, etiqueta) in zip(
-                        (self.partida_darts, self.partida_hoops),
-                        getattr(self, "_partida_cards", [])):
-                    en_curso = "EN CURSO" in var.get()
-                    fondo = "#f0f8ff" if en_curso else "#ffffff"
-                    card.configure(
-                        bg=fondo,
-                        highlightbackground=("#005aaa" if en_curso
-                                             else "#bebebe"))
-                    etiqueta.configure(bg=fondo)
             except Exception:
                 pass
             self.historial_label.set(self._texto_historial())
@@ -6362,6 +6459,7 @@ class App:
                 if tasas["xp_hora"] is not None else "—")
             self.tiempo_label.set(
                 _fmt_seg(tasas["tiempo_minando_s"]))
+            self._actualizar_mockup(ahora)
         except Exception:
             pass
 
@@ -8330,6 +8428,16 @@ class App:
             clave = "mineria"
         else:
             return dict(self._recop_tiempos)
+        try:
+            _pr = self._recop_progreso()
+            _pr["mineria"]["golpes_ctrl"] = max(
+                int(_pr["mineria"].get("golpes_ctrl") or 0),
+                int(getattr(self, "_ctrl_pulsaciones", 0) or 0))
+            _pr["mineria"]["drops_vistos"] = max(
+                int(_pr["mineria"].get("drops_vistos") or 0),
+                int(getattr(self, "_mineria_vistos", 0) or 0))
+        except Exception:
+            pass
         antes = self._recop_tiempos.get(clave, 0.0)
         self._recop_tiempos[clave] = min(180.0, antes + dt)
         self.cfg["recop_tiempos"] = dict(self._recop_tiempos)
@@ -8341,19 +8449,16 @@ class App:
                     self, "_recop_persist_t", 0.0) >= 15.0):
             self._recop_persist_t = ahora
             self._persistir()
-        if antes < 180.0 <= self._recop_tiempos[clave]:
-            # Jose: al juntar 3 min de un modulo, no seguir
-            # recopilando datos para Natalia de ese modulo:
-            # se pasa al que falte (o se envia si ya estan).
+        if clave == "mineria" and antes < 180.0 <= \
+                self._recop_tiempos[clave]:
             log("RECOPILACION_MODULO_COMPLETO", modulo=clave,
                 tiempos=dict(self._recop_tiempos),
-                nota="3 min juntados: ya no recopilo datos de "
+                nota="mineria 3:00: ya no recopilo datos de "
                      "este modulo, sigo con el que falte")
             self._set_status(
-                "%s ya junto sus 3 min: ya no recopilo datos "
-                "de ese modulo, sigo con el que falte."
-                % {"darts": "Dardos", "hoops": "Canastas",
-                   "mineria": "Mineria"}.get(clave, clave))
+                "Mineria ya junto sus 3 min: ya no recopilo "
+                "datos de ese modulo, sigo con el que falte.")
+            self._recop_progreso_guardar(forzar=True)
         return dict(self._recop_tiempos)
 
     def _salir_minijuego_atascado(self, motivo="atasco"):
@@ -8484,26 +8589,14 @@ class App:
             time.time() - self._dev_corrida_desde,
             ctrl_recien_medida=ctrl_nueva,
             atasco=atasco,
-            tiempos_actividad=tiempos_recop)
+            tiempos_actividad=tiempos_recop,
+            progreso=self._recop_progreso())
         if (suficiente and not self._dev_enviando
                 and time.time() >= self._dev_proximo_intento):
             self._dev_enviar(motivo, cal)
         elif not dev.get("esperando_actualizacion"):
             lleva = int(time.time() - self._dev_corrida_desde)
-            _t = tiempos_recop
-            def _fmt_recop(clave):
-                v = _t[clave]
-                return "%d:%02d/3:00%s" % (
-                    v // 60, v % 60,
-                    " completo, ya no recopila" if v >= 180
-                    else "")
-            self._dev_estado = (
-                "Modo desarrollo: recopilando 3 min cada "
-                "actividad antes de enviar — dardos %s, "
-                "canastas %s, minería %s "
-                "(%d datos nuevos)."
-                % (_fmt_recop("darts"), _fmt_recop("hoops"),
-                   _fmt_recop("mineria"), aprendizaje_nuevo))
+            self._dev_estado = self._texto_criterio_envio()
             self._dev_reflejar()
 
     def _captura_para_envio(self, motivo=""):
@@ -8735,6 +8828,8 @@ class App:
                 if parada:
                     self._parada_enviada_id = parada["id"]
                 dev["ultimo_envio_t"] = time.time()
+                self._recop_prog = None
+                self.cfg.pop("recop_progreso", None)
                 self._recop_tiempos = {"darts": 0.0,
                                        "hoops": 0.0,
                                        "mineria": 0.0}
@@ -8838,15 +8933,14 @@ class App:
                         self._dev_solo_minar(arrancar=False)
                     else:
                         self._dev_solo_minar(arrancar=True)
-                elif (motivo == "recopilacion_3min_dardos_"
-                      "canastas_mineria" and not parada):
+                elif (motivo.startswith("recopilacion_completa") and not parada):
                     # diag-1afa5b02: envio 3+3+3 fallo y siguio
                     # jugando canastas con el modulo ya completo.
                     # Recopilacion completa: solo minar hasta el
                     # reintento, sin seguir recopilando juegos.
                     log("DESARROLLO_ENVIO_FALLO_SOLO_MINAR",
                         resultado=resultado_envio,
-                        nota="3+3+3 completo y envio fallo: solo "
+                        nota="recopilacion completa y envio fallo: solo "
                              "mino hasta reintentar")
                     if dev.get("pausa_manual"):
                         self._dev_solo_minar(arrancar=False)
@@ -10716,7 +10810,7 @@ class App:
                 # Juegos con sus 3 min completos: mino a juntar
                 # los de mineria sin seguir recopilando juegos.
                 self._set_status(
-                    "Dardos y canastas ya juntaron sus 3 min: "
+                    "Dardos y canastas ya completaron sus datos: "
                     "mino a juntar los de mineria.")
                 return False
             self._set_estado("buscando_item", "sin cooldown confirmado vigente")
@@ -13279,9 +13373,9 @@ try {
         # loop. Ahora se busca en el 42% superior derecho y manda
         # la geometría del componente azul (ancho, bajo, relleno),
         # no la fracción de toda la zona.
-        zona = frame[:int(H * 0.42), int(W * 0.55):]
+        zona = frame[:int(H * 0.42), int(W * 0.40):]
         hsv = cv2.cvtColor(zona, cv2.COLOR_RGB2HSV)
-        azul = cv2.inRange(hsv, np.array([105, 120, 20]), np.array([125, 255, 110]))
+        azul = cv2.inRange(hsv, np.array([100, 80, 20]), np.array([128, 255, 190]))
         blanco = cv2.inRange(hsv, np.array([0, 0, 215]), np.array([180, 45, 255]))
         frac_azul = float((azul > 0).mean())
         frac_blanco = float((blanco > 0).mean())
@@ -13406,7 +13500,9 @@ try {
                 for c, bmp in zip(str(segundos), bitmaps):
                     self._guardar_digito_aprendido("banner", c, bmp)
                 patron = str(segundos)
-            if segundos is None:
+            if segundos is None or actividad is None:
+                # OCR tambien si hay segundos pero el titulo
+                # no nombro actividad (banner fusionado).
                 self._ocr_banner_async(zona, t0)
         # Verificacion entre lecturas: si no cuadra con la
         # cuenta regresiva de la lectura anterior de ESTA
@@ -13425,7 +13521,7 @@ try {
              "actividad": actividad})
         evidencia_cd = {
             "crop": crop_nombre,
-            "rect_banner": [int(rect[0] + W * 0.55),
+            "rect_banner": [int(rect[0] + W * 0.40),
                             int(rect[1]), int(rect[2]),
                             int(rect[3])],
             "frac_azul": round(frac_azul, 3),
@@ -14094,6 +14190,69 @@ try {
         self._marcar_avance("clic en ITEMS para abrir inventario", 2)
         self._set_status("Abrí el inventario con ITEMS, verifico el balón/dardos…")
         return True
+
+    def _recoger_ores_antes_minijuego(self, frame, modo):
+        """Jose 2026-12-18: recoger ores antes de iniciar cada
+        minijuego, solo si Minar esta activado. Una vez por
+        entrada; inventario abierto = no clicar a ciegas."""
+        if getattr(self, "_ores_previos_hecho", False):
+            return False
+        if not self._hacer().get("minar"):
+            self._ores_previos_hecho = True
+            return False
+        # inventario abierto: los drops quedan tapados
+        for _n in ("balon", "dardos"):
+            try:
+                if self._buscar_plantilla(frame, _n):
+                    log("ORES_PREVIOS_OMITIDO",
+                        actividad=modo,
+                        nota="inventario abierto: no clico "
+                             "drops tapados")
+                    self._ores_previos_hecho = True
+                    return False
+            except Exception:
+                pass
+        self._asegurar_mineria()
+        drops = []
+        try:
+            drops = self._detectar_minerales(frame) or []
+        except Exception:
+            drops = []
+        H, W = frame.shape[:2]
+        validos = []
+        for d in drops:
+            if _motivo_zona_prohibida_mineria(
+                    d["x"] - 6, d["y"], W, H,
+                    inv_abierto=False,
+                    panel_chat=getattr(
+                        self, "_mineria_panel_chat", False)):
+                continue
+            validos.append(d)
+        self._ores_previos_hecho = True
+        if not validos:
+            log("ORES_PREVIOS_SIN_DROPS", actividad=modo,
+                nota="sin ores visibles antes del minijuego")
+            return False
+        clics = 0
+        for d in validos[:8]:
+            if self._es_prueba():
+                clics += 1
+                continue
+            _pos, pantalla = self._click(
+                (d["x"], d["y"]), espera_mouse=0.12,
+                duracion=0.09)
+            if pantalla is not None:
+                clics += 1
+                self._mineria_mouse_esperado = pantalla
+            time.sleep(0.25)
+        log("ORES_PREVIOS_RECOGIDOS", actividad=modo,
+            visibles=len(validos), clics=clics,
+            nota="ores recogidos antes de iniciar el "
+                 "minijuego (Minar activado)")
+        self._set_status(
+            "Recogí los ores visibles antes de iniciar %s."
+            % ("canastas" if modo == "hoops" else "dardos"))
+        return clics > 0
 
     def _presion_larga_item(self, modo, pos, frame):
         """Mantiene presionado el item 2 s (variación leve) y espera el aviso."""
@@ -15351,7 +15510,10 @@ try {
                 "error_y", detalle0.get("error_x")),
             "score_antes": detalle0.get("score_antes"),
             "score_despues": detalle0.get("score_despues")})
+        self._recop_contar(modo, "tiros")
         if confirmado:
+            self._recop_contar(modo, "confirmados")
+            self._recop_progreso_guardar(forzar=True)
             self._marcar_aprendizaje(
                 "resultado confirmado %s (%s)" % (resultado, modo),
                 "Aprendiendo: vi el resultado confirmado del "
@@ -16198,6 +16360,12 @@ try {
                                  "o Canastas, y sigo solo.")
                 time.sleep(0.3); continue
             t_frame = time.time()
+            _mod_frame = ("mineria" if getattr(
+                self, "_mineria_activa", False) else
+                getattr(self, "actividad", None))
+            if _mod_frame in ("hoops", "darts", "mineria") and \
+                    not self._modulo_recop_completo(_mod_frame):
+                self._recop_contar(_mod_frame, "frames")
             try:
                 if sct is None:
                     sct = getattr(mss, "MSS", mss.mss)()
@@ -16592,6 +16760,9 @@ try {
                         self._set_estado("cooldown", "sin actividad disponible")
                         continue
                     self.actividad = modo
+                    if self._recoger_ores_antes_minijuego(
+                            frame, modo):
+                        time.sleep(0.4); continue
                     if estado != "buscando_item":
                         self._set_estado("buscando_item", "no hay minijuego, busco item")
                     nombre = "balon" if modo == "hoops" else "dardos"
