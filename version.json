@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-45",
-  "fecha": "2026-12-18T22:52:31",
-  "notas": "Ventana acomodada por Jose no se mueve: si mueve/redimensiona la del programa o la del juego, el acomodo automatico mitad izquierda/derecha se apaga para ambas, el sitio queda guardado en calibracion.json y se reabre ahi; sin acomodo manual, arranque normal del mockup.",
+  "version": "2026.12.18-46",
+  "fecha": "2026-12-18T23:44:06",
+  "notas": "Diag c3b343f6: pausa sola corregida (bloqueo por aviso y cooldown una sola fuente; salvaguarda falsa y KeyError hoops fuera; banner fusionado con QUEST ya no vetado, OCR de respaldo; bloqueo inventado max 120 s). Dardos recencia 0.97 y beta sana; canastas beta sana, objetivo sin saltos >15.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "f3743670be70cd6a3cdc836397e358fed559a7211c8735473ff8e66eed347db0"
+      "sha256": "15caa4f06430ca8c420918877c4a4de38e05bdd75becf16a17094668f1f38e42"
     },
     {
       "ruta_repo": "programa/iniciar.bat",

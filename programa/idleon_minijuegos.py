@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-45"
+PROGRAMA_VERSION = "2026.12.18-46"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -2506,7 +2506,7 @@ def _darts_modelo_ajustar(hist, objetivo_deg):
             continue
         if not all(math.isfinite(v) for v in x + [y]) or abs(y) > 600:
             continue
-        w = 0.88 ** (len(filas) - 1 - i)
+        w = 0.97 ** (len(filas) - 1 - i)  # diag-c3b343f6 walk-forward MAE 52.8->48.9; 0.88 vida media ~5 tiros, un outlier mandaba
         for r in range(9):
             b[r] += w * x[r] * y
             for c in range(9):
@@ -9639,6 +9639,24 @@ class App:
         return (getattr(self, "_aviso_bloqueo_hasta", {})
                 .get(modo, 0) > ahora)
 
+    def _bloqueo_hasta(self, modo):
+        """diag-c3b343f6: UNA sola fuente de vencimiento.
+        El bloqueo por aviso no detectado vivia en otro dict
+        y set_estado/mineria/espera_legitima solo miraban
+        cooldown_hasta: falta_inicial=0, salvaguarda falsa a
+        los 15 s minando en espera legitima y loop a la
+        segunda (4 paradas, 12 KeyError 'hoops')."""
+        return max(float((getattr(self, "cooldown_hasta", {})
+                          or {}).get(modo, 0) or 0),
+                   float((getattr(self, "_aviso_bloqueo_hasta", {})
+                          or {}).get(modo, 0) or 0))
+
+    def _bloqueada(self, modo, ahora=None):
+        ahora = time.time() if ahora is None else ahora
+        return self._bloqueo_hasta(modo) > ahora and (
+            self._cd_bloquea(modo, ahora)
+            or self._aviso_bloqueada(modo, ahora))
+
     def _debe_minar(self, ahora=None):
         """Minar si está marcado y (no hay minijuegos marcados o
         todos los marcados están en cooldown confirmado). Sin
@@ -9720,6 +9738,13 @@ class App:
             # mismo nivel en bucle (p. ej. buscar item -> aviso no visto
             # -> buscar item) NO reinicia el conteo de sin avance.
             if nuevo == "jugando":
+                # Entro de verdad: el conteo de avisos no
+                # vistos de esa actividad empieza de cero.
+                if self.actividad:
+                    (getattr(self, "_aviso_bloqueos_veces", {})
+                     or {}).pop(self.actividad, None)
+                    (getattr(self, "_aviso_fallos_seguidos", {})
+                     or {}).pop(self.actividad, None)
                 self._cooldown_salidas = 0
                 self._cooldown_extensiones = 0
                 self._cooldown_vence_base = None
@@ -9729,9 +9754,9 @@ class App:
                 self._marcar_avance(f"estado {nuevo} ({razon})", niveles[nuevo])
             elif nuevo == "cooldown":
                 ahora_cd = time.time()
-                futuros = [self.cooldown_hasta[m] - ahora_cd
-                           for m in ("darts", "hoops")
-                           if self._cd_bloquea(m, ahora_cd)]
+                futuros = [self._bloqueo_hasta(m) - ahora_cd
+                           for m in self._actividades_permitidas()
+                           if self._bloqueada(m, ahora_cd)]
                 self._cooldown_desde = ahora_cd
                 self._cooldown_falta_inicial = min(futuros) if futuros else 0.0
                 self._cooldown_ultima_falta = None
@@ -10165,13 +10190,13 @@ class App:
             return (ahora + 3600.0, "ningún checkbox marcado")
         if self.estado == "cooldown" and self._debe_minar(ahora) \
                 and self._actividades_permitidas() and all(
-                    self._cd_bloquea(m, ahora)
+                    self._bloqueada(m, ahora)
                     for m in self._actividades_permitidas()):
             # Minando en cooldown: la espera legitima topa al
             # vencimiento del cooldown + 15 s; si el temporizador
             # se rearma, no pausa el watchdog para siempre.
             tope_mina = min(
-                self.cooldown_hasta[m]
+                self._bloqueo_hasta(m)
                 for m in self._actividades_permitidas()) + 15.0
             if getattr(self, "_cooldown_desde", 0):
                 # Banner falso que rearma: manda lo anunciado al
@@ -10188,7 +10213,7 @@ class App:
             # Solo minar: minar continuo es el avance esperado.
             return (ahora + 3600.0, "solo minar: minería continua")
         if self.estado == "cooldown" and self._actividades_permitidas() \
-                and all(self._cd_bloquea(m, ahora)
+                and all(self._bloqueada(m, ahora)
                         for m in self._actividades_permitidas()):
             # Tope: la pausa legítima dura lo anunciado al entrar + 15 s.
             # Si el temporizador se rearma, no pausa los watchdogs siempre.
@@ -10196,7 +10221,7 @@ class App:
                     if self._cooldown_desde else ahora + 15.0)
             if ahora <= tope:
                 candidatos.append((min(min(
-                    self.cooldown_hasta[m]
+                    self._bloqueo_hasta(m)
                     for m in self._actividades_permitidas()), tope),
                     "cooldown confirmado de las actividades marcadas"))
         if self.estado == "esperando" and self._espera_hasta > ahora:
@@ -11205,6 +11230,11 @@ class App:
         si la cuenta no baja en 10 s o la espera pasa de lo anunciado
         + 15 s, sale a re-detectar; si se repite, diagnóstico loop."""
         ahora = time.time() if ahora is None else ahora
+        # diag-c3b343f6: F9 con una pasada en vuelo y la
+        # salvaguarda resucitaba pausa->aprendiendo sin F8.
+        if self.estado == "pausa" or not getattr(
+                self, "running", True):
+            return True
         self._watchdog_beat = ahora
         self._releer_banner_programado(ahora)
         self._limpiar_cooldowns_vencidos(ahora)
@@ -11235,13 +11265,9 @@ class App:
             self._set_status("Solo minar: mino continuo con Ctrl "
                              "derecho y recojo minerales.")
             return False
-        futuros = [(m, self.cooldown_hasta[m])
+        futuros = [(m, self._bloqueo_hasta(m))
                    for m in self._actividades_permitidas()
-                   if self._cd_bloquea(m, ahora)]
-        futuros += [(m, self._aviso_bloqueo_hasta[m])
-                    for m in self._actividades_permitidas()
-                    if self._aviso_bloqueada(m, ahora)
-                    and not self._cd_bloquea(m, ahora)]
+                   if self._bloqueada(m, ahora)]
         if not futuros:
             if self._debe_minar(ahora) and \
                     self._actividad_disponible(ahora) is None:
@@ -11255,7 +11281,10 @@ class App:
             return True
         modo_primero, vence = min(futuros, key=lambda par: par[1])
         falta = vence - ahora
-        if not self._cooldown_desde:
+        if not self._cooldown_desde or (
+                self._cooldown_falta_inicial <= 0 and falta > 0):
+            # Base invalida (falta_inicial=0 con espera real):
+            # rearmar, nunca contar salida de salvaguarda.
             self._cooldown_desde = ahora
             self._cooldown_falta_inicial = falta
             self._cooldown_ultimo_baja_t = ahora
@@ -12408,12 +12437,14 @@ class App:
             self._mineria_recogida_proxima = ahora
             permitidas = self._actividades_permitidas()
             primero = (min(permitidas,
-                           key=lambda m: self.cooldown_hasta.get(m, 0))
+                           key=lambda m: self._bloqueo_hasta(m))
                        if permitidas else None)
+            _vence_primero = (self._bloqueo_hasta(primero)
+                              if primero else 0)
             log("MINERIA_INICIO",
                 hacer=self._hacer(),
-                minara_s=(round(self.cooldown_hasta[primero] - ahora)
-                          if primero else None),
+                minara_s=(round(_vence_primero - ahora)
+                          if _vence_primero > ahora else None),
                 hasta_que_venza=primero,
                 tiempo_confirmado=bool(
                     primero
@@ -13670,7 +13701,21 @@ try {
         # inventados. Banner real: ratio 0.14/0.26, 2-3
         # lineas. Titulo ancho o muchas lineas = panel de
         # misiones, no cooldown: no nombrar actividad.
-        if ratio_titulo > 0.35 or len(lineas) >= 4:
+        # diag-c3b343f6: banner real 720/861 s vetado porque
+        # QUEST HELPER se fusiona en la linea del titulo
+        # (ratio 0.59-0.61, 3 lineas, frase completa). QUEST
+        # solo: 5 lineas. Con 3 lineas y >=5 palabras en la
+        # espera es banner fusionado: segmentar el numero
+        # con actividad None (la da item/OCR), no vetar.
+        _esc_pre = max(0.5, w / 260.0)
+        _pal_pre = 1
+        for _i in range(1, len(espera)):
+            if espera[_i]["x"] - (espera[_i-1]["x"]
+                                  + espera[_i-1]["w"]) > 4.5 * _esc_pre:
+                _pal_pre += 1
+        _fusionado = (len(lineas) == 3 and _pal_pre >= 5)
+        if len(lineas) >= 4 or (ratio_titulo > 0.35
+                                and not _fusionado):
             self._banner_segmentacion = {
                 "actividad_por_titulo": None,
                 "ratio_titulo": round(ratio_titulo, 3),
@@ -13680,7 +13725,9 @@ try {
                 "lineas": len(lineas),
                 "rechazado": "panel_quest_helper_no_banner"}
             return None, [], None
-        if ratio_titulo > 0.21:
+        if ratio_titulo > 0.35:
+            actividad = None  # fusionado: no adivinar
+        elif ratio_titulo > 0.21:
             actividad = "hoops"
         elif ratio_titulo < 0.15:
             actividad = "darts"
@@ -14042,6 +14089,13 @@ try {
                     nota="componentes azules examinados: "
                          "ninguno es banner (QUEST HELPER?)",
                     candidatos=len(candidatos))
+                # diag-c3b343f6: nunca None mudo con geometria
+                # de banner: OCR async (throttle 20 s) decide;
+                # si es QUEST solo, su veto ya limpia.
+                if time.time() - getattr(
+                        self, "_banner_ocr_rechazo_t", 0) >= 20:
+                    self._banner_ocr_rechazo_t = time.time()
+                    self._ocr_banner_async(zona, time.time())
                 return None
         segundos = None
         if patron and "?" not in patron:
@@ -14637,7 +14691,10 @@ try {
         if veces_bloqueo is None:
             veces_bloqueo = self._aviso_bloqueos_veces = {}
         veces_bloqueo[act] = veces_bloqueo.get(act, 0) + 1
-        bloqueo_s = min(480.0, 120.0 * veces_bloqueo[act])
+        # Sin banner leido no inventar 480 s: a los 120 se
+        # re-verifica presionando y el banner real (720/861
+        # en diag-c3b343f6) manda si se lee.
+        bloqueo_s = 120.0
         # diag-5401f7c6: cambiar self.actividad no bastaba; al
         # volver a buscando_item, _actividad_disponible elegía
         # otra vez dardos (canastas recién terminada) y loo peo
@@ -15460,6 +15517,16 @@ try {
         # diag-63240a1a: confianza decia «60 tiros» con 13
         # filas sin confirmar que no enseñan (47 reales).
         conf = _modelo_confianza(hist_aprendible, residuos)
+        if len(hist_aprendible) >= 10 and not (
+                1.5 <= beta[1] <= 8.0):
+            # diag-c3b343f6: pendiente colapsada 0.09 por un
+            # outlier; no adoptar beta insana.
+            log("MODELO_DARDOS_RECHAZADO", beta=[round(v,2) for v in beta],
+                nota="pendiente fuera de [1.5,8]: uso prior")
+            obj = self._angulo_objetivo_dardos()
+            beta = [-3.5 * (obj + 45.0), 3.5, 0.0, 0.0, 0.0,
+                    2.9, 0.0, 20.0, 0.0]
+            conf = dict(conf, nivel="baja")
         self._darts_modelo_cache = (clave, beta, conf)
         return beta, conf
 
@@ -15496,6 +15563,15 @@ try {
                                -50 if _hoops_fila_norm(h)[1] < -20 else 0)}
                     for h in hist_ok]
         conf = _modelo_confianza(hist_dir, residuos)
+        if len(hist_ok) >= 10 and not (-2.0 <= beta[1] <= -0.3):
+            # diag-c3b343f6: pendiente ~0 (lazo cerrado) y
+            # confianza alta falsa. Prior + confianza baja.
+            log("MODELO_CANASTAS_RECHAZADO",
+                beta=[round(v,2) for v in beta],
+                nota="pendiente fuera de [-2,-0.3]: uso prior")
+            beta = [float(self._objetivo_hoops()), -1.0, 0.0,
+                    0.0, 0.0, -60.0]
+            conf = dict(conf, nivel="baja")
         self._hoops_modelo_cache = (clave, beta, conf)
         return beta, conf
 
@@ -15824,6 +15900,9 @@ try {
         try:
             beta_h, _c = self._hoops_modelo()
             pendiente_modelo = beta_h[1]
+            if _c.get("nivel") == "alta":
+                # Modelo sano manda; el rapido no pelea.
+                return antes
         except Exception:
             pendiente_modelo = 0.0
         despues, pendiente, amort = _correccion_rapida(
@@ -15851,6 +15930,9 @@ try {
             # La dif real de acierto llega a -121: el tope viejo
             # [-30,30] hacía imposible el objetivo correcto.
             despues = max(-140.0, min(40.0, despues))
+        # Tope salto final +-15/tiro (mediana/rango al
+        # cambiar de distancia saltaba >100 en c3b343f6).
+        despues = antes + max(-15.0, min(15.0, despues - antes))
         if not hasattr(self, "_objetivo_sesion"):
             self._objetivo_sesion = {}
         self._objetivo_sesion["hoops"] = round(despues, 1)
