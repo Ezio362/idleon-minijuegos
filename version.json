@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-42",
-  "fecha": "2026-12-18T15:36:00",
-  "notas": "Segunda pasada diag 63240a1a: banner parcial no clasifica letras, plantilla 7b era letra Y eliminada, evidencia cooldown fresca, recogida previa ores se rearma al terminar mineria y no se consume sin drops.",
+  "version": "2026.12.18-43",
+  "fecha": "2026-12-18T22:45:17",
+  "notas": "Ciclo integral repetido diag 63240a1a: modelo dardos pendiente positiva aceptada (RMSE 154.7->50.2 walk-forward), canastas objetivo filtrado por distancia, mineria rafaga sin duplicar sitio, cooldown relectura con backoff y evidencia protegida, criterio 40Y4 solo Game over cuenta partida, ROI sin bandas negras, diagnostico sin duplicados, autoupdate/CDP reforzados.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
     {
       "ruta_repo": "programa/desarrollo.py",
       "destino": "desarrollo.py",
-      "sha256": "779807f6277a6af19281e8a9d2ce801ffc503f7ae3b5df0c41b2eb641f11b218"
+      "sha256": "c26b378737016151c135f95b4cecae832358e93af98097cbface54c1601b71af"
     },
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "27766af117e5ac940427e2b730ba31d7a635eee8f2a7b22f1189a5eb57b019b0"
+      "sha256": "f2fbb23a9c954f0033bd622f1320fef1d46e5c9af72412ac747d53eb0a91869d"
     },
     {
       "ruta_repo": "programa/iniciar.bat",

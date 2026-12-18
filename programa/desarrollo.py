@@ -140,8 +140,11 @@ class GitHubLectura:
         req = urllib.request.Request(
             self._url_sin_cache(url), headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                return resp.read()
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                datos = resp.read(4 * 1024 * 1024 + 1)
+            if len(datos) > 4 * 1024 * 1024:
+                return None  # no es un archivo nuestro: no sigo
+            return datos
         except Exception as e:
             codigo = getattr(e, "code", None)
             if codigo in (403, 429) and "api.github.com" in url:
@@ -370,6 +373,9 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
     archivos = archivos_lista(version_datos)
     if not archivos:
         return False, "version.json sin archivos"
+    if len(archivos) > 200:
+        return False, ("version.json con %d archivos: no es "
+                       "nuestro, no actualizo" % len(archivos))
     descargados = []
     _destinos_vistos = set()
     for item in archivos:

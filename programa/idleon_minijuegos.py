@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-42"
+PROGRAMA_VERSION = "2026.12.18-43"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -174,14 +174,15 @@ def log(evento, **datos):
     _a_salida(linea, clase)
 
 def log_error(contexto):
-    _exc = traceback.format_exc().strip().splitlines()
+    _tb = traceback.format_exc()
+    _exc = _tb.strip().splitlines()
     log("ERROR", contexto=contexto,
         detalle=_exc[-1] if _exc else "",
         traceback=" | ".join(_exc[-8:])[:900])
     with _log_lock:
         try:
-            _log_fh.write(traceback.format_exc())
-            if not traceback.format_exc().endswith("\n"):
+            _log_fh.write(_tb)
+            if not _tb.endswith("\n"):
                 _log_fh.write("\n")
         except Exception:
             pass
@@ -411,6 +412,24 @@ MINERIA_CAL_BLOQUE_S = 3.2       # duración de cada intervalo
 # cuenta inicios de impacto (movimiento del pico/roca o destello
 # de partículas) atribuidos a cada pulsación, sin doble conteo.
 MINERIA_CAL_VERSION = 4
+def _mineria_rafaga_sin_duplicados(candidatos):
+    """Candidatos de recogida (intentos, x, spot, drop) sin
+    repetir sitio: dos detecciones del mismo spot clicaban la
+    misma pila dos veces en la rafaga -41 y al verificar cada
+    pendiente del sitio contaba sigue/no_recogido (dos sitios
+    asi pausaban la recogida 5 min por falsa sospecha de
+    inventario lleno). Drops vecinos a ~15 px son drops
+    reales distintos (diag-0323: centros 115/130/146) y se
+    clican todos, como pidio Jose."""
+    salida = []
+    spots = set()
+    for cand in candidatos:
+        if cand[2] in spots:
+            continue
+        spots.add(cand[2])
+        salida.append(cand)
+    return salida
+
 # Recogida de drops cada 10 s sin dejar de minar (Jose
 # 2026-12-17): entre recogidas el Ctrl sigue a su ritmo; el clic
 # de recogida no reinicia ni pausa el horario del Ctrl.
@@ -1079,6 +1098,20 @@ def _recop_sanear(obj, profundidad=0):
     except Exception:
         return str(obj)[:120]
 
+def _recop_protegido(tipo):
+    """Evento/frame/motivo raro que NO debe salir del buffer
+    antes que la rutina por frame. diag-63240a1a: el buffer de
+    4000 eventos quedo lleno de modelo_entrada_frame (726 de
+    los 1200 exportados) y vuelo_mirada (350), y salieron por
+    tope cooldown_lectura (23), cooldown_relectura (97) y
+    tiro_resultado (64); en congelados, tiro_* desalojo a
+    cooldown_dudoso (8) y loop (1). La rutina sale primero."""
+    t = str(tipo).lower()
+    return any(k in t for k in (
+        "cooldown", "banner", "mineria", "mineral", "drop",
+        "fallo", "loop", "envio", "whatsapp", "tiro_resultado",
+        "partida", "aviso", "parada", "atasco", "dudoso"))
+
 class _Recopilacion:
     """Buffer circular de evidencia con manifiesto de descartes."""
 
@@ -1111,11 +1144,13 @@ class _Recopilacion:
                     "%H:%M:%S.%f")[:-3],
                 "tipo": str(tipo)[:60],
                 "datos": _recop_sanear(datos or {})})
-            exceso = len(self.eventos) - RECOP_MAX_EVENTOS
-            if exceso > 0:
-                for ev in self.eventos[:exceso]:
-                    self._descartar(ev["tipo"], "tope_eventos")
-                del self.eventos[:exceso]
+            while len(self.eventos) > RECOP_MAX_EVENTOS:
+                idx = next(
+                    (i for i, ev in enumerate(self.eventos)
+                     if not _recop_protegido(ev["tipo"])), 0)
+                self._descartar(
+                    self.eventos[idx]["tipo"], "tope_eventos")
+                del self.eventos[idx]
 
     def frame(self, frame_np, etiqueta, datos=None, t=None):
         """Miniatura JPEG de un frame (secuencia tiro/inicio,
@@ -1153,11 +1188,17 @@ class _Recopilacion:
                 "datos": _recop_sanear(datos or {}),
                 "jpeg": jpeg})
             while len(self.frames) > RECOP_MAX_FRAMES:
-                viejo = self.frames.pop(0)
+                idx = next(
+                    (i for i, f in enumerate(self.frames)
+                     if not _recop_protegido(f["etiqueta"])), 0)
+                viejo = self.frames.pop(idx)
                 self._descartar(viejo["etiqueta"], "tope_frames")
             while (sum(len(f["jpeg"]) for f in self.frames)
                    > RECOP_MAX_BYTES_FRAMES and len(self.frames) > 1):
-                viejo = self.frames.pop(0)
+                idx = next(
+                    (i for i, f in enumerate(self.frames)
+                     if not _recop_protegido(f["etiqueta"])), 0)
+                viejo = self.frames.pop(idx)
                 self._descartar(viejo["etiqueta"], "tope_bytes")
             return nombre
 
@@ -1182,7 +1223,10 @@ class _Recopilacion:
                 "frames": list(self.frames)}
             self.congelados.append(cong)
             while len(self.congelados) > RECOP_MAX_CONGELADOS:
-                viejo = self.congelados.pop(0)
+                idx = next(
+                    (i for i, c in enumerate(self.congelados)
+                     if not _recop_protegido(c["motivo"])), 0)
+                viejo = self.congelados.pop(idx)
                 self._descartar("congelado:" + viejo["motivo"],
                                 "tope_congelados")
             return cong
@@ -1241,32 +1285,50 @@ class _Recopilacion:
                         "conservan la ventana del tiro/fallo/"
                         "loop/cooldown dudoso/envio"}
 
+    def fases_resumen(self):
+        with self._lock:
+            return {k: {"n": v["n"],
+                        "medio_ms": round(
+                            v["total_ms"] / max(v["n"], 1), 2),
+                        "max_ms": round(v["max_ms"], 2),
+                        "ultimo_ms": v["ultimo_ms"]}
+                    for k, v in self.fases.items()}
+
     def para_diagnostico(self):
         with self._lock:
+            _exportados = self.eventos[-1200:]
+            _ids = {id(e) for e in _exportados}
             return {
                 "manifiesto": self.manifiesto(),
-                "eventos": list(self.eventos[-1200:]),
+                "eventos": list(_exportados),
                 "frames_en_buffer": [
                     {"nombre": f["nombre"], "t": f["t"],
                      "etiqueta": f["etiqueta"],
                      "datos": f["datos"],
                      "bytes": len(f["jpeg"])}
                     for f in self.frames],
+                # Eventos del congelado que ya van en "eventos"
+                # no se repiten: queda su ventana (t_ini/t_fin/n)
+                # y solo los que ya salieron del buffer principal.
                 "congelados": [
                     {"motivo": c["motivo"], "hora": c["hora"],
                      "datos": c["datos"],
-                     "eventos": c["eventos"][-400:],
+                     "eventos_ventana": {
+                         "n": len(c["eventos"][-400:]),
+                         "t_ini": (c["eventos"][-400:][0]["t"]
+                                   if c["eventos"] else None),
+                         "t_fin": (c["eventos"][-1]["t"]
+                                   if c["eventos"] else None),
+                         "ya_en_eventos": sum(
+                             1 for e in c["eventos"][-400:]
+                             if id(e) in _ids)},
+                     "eventos": [e for e in c["eventos"][-400:]
+                                 if id(e) not in _ids],
                      "frames": [f["nombre"]
                                 for f in c["frames"]]}
                     for c in self.congelados],
                 "serie_fps_cpu": list(self.serie_fps_cpu[-300:]),
-                "fases_resumen": {
-                    k: {"n": v["n"],
-                        "medio_ms": round(
-                            v["total_ms"] / max(v["n"], 1), 2),
-                        "max_ms": round(v["max_ms"], 2),
-                        "ultimo_ms": v["ultimo_ms"]}
-                    for k, v in self.fases.items()},
+                "fases_resumen": self.fases_resumen(),
                 "fases_serie": list(self.fases_serie),
                 "serie_rects_solape_foco": list(
                     self.serie_rects[-200:]),
@@ -2376,12 +2438,15 @@ def _darts_modelo_ajustar(hist, objetivo_deg):
     impacto por px de plataforma)."""
     # diag-61170143: beta quedo [-105, -0.019, ...] y la
     # prediccion era -130 px constante a cualquier angulo:
-    # el prior +6 (signo contrario a la evidencia: mas
-    # tendido = impacto mas ARRIBA, pendiente negativa
-    # ~-3.7 px/grado en el historial) y la feature de mano
-    # absorbieron la pendiente. Prior -3.5 con lam fuerte y
-    # mano con prior chico: la pendiente manda.
-    prior = [3.5 * (float(objetivo_deg) + 45.0), -3.5, 0.0,
+    # pendiente colapsada a ~0, eso es lo insano, no el
+    # signo. diag-63240a1a (47 filas aprendibles): beta[1]
+    # +2.2..+7.1 en todo walk-forward y corr(pred_deg,
+    # error)=+0.58: mas tendido (angulo menos negativo) =
+    # impacto mas ABAJO, pendiente POSITIVA ~+3.5. El prior
+    # -3.5 peleaba contra cada tiro y la compuerta de
+    # disparo rechazaba el modelo siempre (ver _step_darts).
+    # Prior +3.5 con intercepto que predice 0 en el objetivo.
+    prior = [-3.5 * (float(objetivo_deg) + 45.0), 3.5, 0.0,
              0.0, 0.0, 2.9, 0.0, 20.0, 0.0]
     lam = [0.05, 15.0, 3.0, 3.0, 4.0, 1.0, 2.0, 6.0, 4.0]
     A = [[0.0] * 9 for _ in range(9)]
@@ -2874,6 +2939,18 @@ def _components(mask, origin=(0, 0), esc=1.0):
                         cx=float(ox + cent[i][0] / esc), cy=float(oy + cent[i][1] / esc)))
     return out
 
+def _banda_contenido_y(W, H, margen=40.0):
+    """(y0, y1) del contenido 960x573 centrado + margen, para
+    capturar ROI sin las bandas negras de una ventana alta
+    (960x1040: la franja era 0..1040 y plataforma/aro/rojo viven
+    en el contenido). Ventana con aspecto del contenido: banda
+    completa, sin cambio."""
+    sj = min(float(W) / 960.0, float(H) / 573.0)
+    top = max(0.0, (float(H) - 573.0 * sj) / 2.0)
+    return (max(0, int(top - margen * sj)),
+            min(int(H), int(top + (573.0 + margen) * sj)))
+
+
 def _escala_juego(W):
     """Escala del lienzo del juego respecto a 960 de ancho.
     Todo umbral en px de dardos/canastas se multiplica por
@@ -3281,7 +3358,8 @@ def detect_texto_inicio(frame, origin=(0, 0), esc=1.0, full=None):
             continue
         x_ini = min(c["x"] for c in fila)
         x_fin = max(c["x"] + c["w"] for c in fila)
-        cx_fila = (x0 + (x_ini + x_fin) / 2.0) / max(esc, 1e-6) / W
+        cx_fila = (ox + (x0 + (x_ini + x_fin) / 2.0)
+                   / max(esc, 1e-6)) / W
         ancho_fila = (x_fin - x_ini) / max(esc, 1e-6) / W
         if 0.44 <= cx_fila <= 0.56 and ancho_fila >= 0.20:
             return {"px_blancos_norm": round(px),
@@ -5289,9 +5367,13 @@ class App:
         if any(k in _t0 for k in ("mineria", "mineral",
                                   "xp", "drop", "ctrl", "pico")):
             return "mineria"
+        if "cooldown" in _t0 or "banner" in _t0:
+            # La evidencia de cooldown no es rutina de mineria
+            # aunque se lea minando: si mineria ya junto sus
+            # 3 min, no se descarta por modulo completo.
+            return act if act in ("darts", "hoops") else None
         if getattr(self, "_mineria_activa", False) and \
-                _t0 in ("estado", "clic", "cooldown_lectura",
-                        "cooldown_relectura"):
+                _t0 in ("estado", "clic"):
             return "mineria"
         if act in ("darts", "hoops"):
             return act
@@ -5317,7 +5399,9 @@ class App:
         texto = str(tipo).lower()
         if any(k in texto for k in ("fallo", "loop", "parada",
                                      "envio", "whatsapp",
-                                     "error", "atasco")):
+                                     "error", "atasco",
+                                     "cooldown", "banner",
+                                     "dudoso")):
             return False
         try:
             self._asegurar_recop()._descartar(
@@ -5581,7 +5665,10 @@ class App:
         if pa is None:
             pa = self._partidas = {}
         pa = pa.setdefault(modo, self._partida_nueva(modo))
-        if not pa["en_curso"] and not (pa["aciertos"] or pa["fallos"]):
+        if not pa["en_curso"]:
+            # Ya cerrada (o nunca empezo): un segundo cierre no
+            # suma otra partida al criterio 40Y4 ni duplica el
+            # historial. Antes, con aciertos/fallos, recontaba.
             return pa
         pa["en_curso"] = False
         if hasattr(self, "_banner_ilegible_veces"):
@@ -5615,8 +5702,13 @@ class App:
         self._ultima_partida_fin_t[modo] = time.time()
         if not hasattr(self, "_historial_partidas"):
             self._historial_partidas = []
-        if pa.get("aciertos") or pa.get("fallos") or \
-                pa.get("no_observables"):
+        # Criterio Jose: 4 partidas COMPLETAS. Salir por atasco
+        # (EXIT) no es partida completa y no suma; Game over si,
+        # aunque sus tiros quedaran no_observables (el 40 de
+        # confirmados es el otro criterio, separado).
+        if str(como).startswith("Game over") and (
+                pa.get("aciertos") or pa.get("fallos") or
+                pa.get("no_observables")):
             self._recop_contar(modo, "partidas")
             self._recop_progreso_guardar(forzar=True)
         self._ores_previos_hecho = False
@@ -6004,8 +6096,9 @@ class App:
                 for var,val in zip(ui["cols"],vals): var.set(val)
                 bar=ui["bar"]; bar.delete("all")
                 if pct>0:
+                    _bw=max(60,bar.winfo_width() or 250)
                     bar.create_rectangle(
-                        0,0,max(18,250*pct),18,
+                        0,0,max(18,_bw*pct),18,
                         fill=ui["acento"],outline="")
             ui=self._mod_ui["mineria"]; v=pr.get("mineria") or {}
             tm=float(tiempos.get("mineria") or
@@ -6040,7 +6133,8 @@ class App:
             for var,val in zip(ui["cols"],vals): var.set(val)
             bar=ui["bar"]; bar.delete("all")
             if pct>0:
-                bar.create_rectangle(0,0,max(18,250*pct),18,
+                _bw=max(60,bar.winfo_width() or 250)
+                bar.create_rectangle(0,0,max(18,_bw*pct),18,
                                      fill=ui["acento"],outline="")
             self.envio_label.set(
                 "ENVÍO al completar los 3 módulos"
@@ -6112,8 +6206,22 @@ class App:
                   if tasas["tiempo_minando_s"]>0 else "—",
                   _fmt(tasas["xp_ganada"]),
                   self._mineria_intervalo_base()))
-        except Exception:
-            pass
+        except Exception as e:
+            self._error_ui_una_vez("mockup", e)
+
+    def _error_ui_una_vez(self, donde, e):
+        # Refresco de ventana roto = mockup congelado en silencio;
+        # se anota una vez por error distinto, sin inundar el log.
+        clave = (donde, type(e).__name__, str(e)[:120])
+        vistos = getattr(self, "_errores_ui_vistos", None)
+        if vistos is None:
+            vistos = self._errores_ui_vistos = set()
+        if clave not in vistos:
+            vistos.add(clave)
+            log("ERROR", contexto="refresco ventana " + donde,
+                detalle="%s: %s" % (type(e).__name__, e),
+                nota="la ventana puede quedar sin actualizar; "
+                     "el bucle de juego sigue")
 
     def _ajustar_barra_ventana(self):
         """Barra de scroll solo si el contenido no cabe."""
@@ -7323,8 +7431,9 @@ class App:
                 "dejarlo a mitad de pantalla y abrir el "
                 "programa; para quitarlo, borrar esa opción y "
                 "reiniciar el juego"),
-            "sonda_cruda_resumen": _resumir_sonda(sonda)[0]
-                if sonda else None}
+            "sonda_cruda_resumen": (
+                "en sonda-datos-juego.json (no duplicada)"
+                if sonda else None)}
 
     def _summary_dict(self):
         s = {k: 0 for k in ("active_s","frames","frames_darts",
@@ -7345,7 +7454,11 @@ class App:
                     "aro": pct(s["det_rim"], s["frames_hoops"])},
                 "clics": s["clicks"], "clics_prueba_habria_dado": s["test_clicks"],
                 "cpu_pct_1_nucleo": round(getattr(self, "_cpu_pct", 0)),
-                "aprendizaje_auto": getattr(self, "_feedback_counts", {}), "sonda_juego": getattr(self, "_sonda", None),
+                "aprendizaje_auto": getattr(self, "_feedback_counts", {}),
+                "sonda_juego": ("en sonda-datos-juego.json "
+                                "(no duplicada)"
+                                if getattr(self, "_sonda", None)
+                                else None),
                 "progreso": self._info_progreso(), "motivo_pausa_actual": ((self.cfg.get("desarrollo") or {}).get("motivo_pausa")
                                               or ("pausa manual" if (self.cfg.get("desarrollo") or {}).get("pausa_manual") else "")),
                        "admin_bloqueo_clics": bool(getattr(self, "_admin_bloqueo_clics", False)),
@@ -7494,7 +7607,10 @@ class App:
                     "digitos_faltantes": [
                         d for d in "0123456789"
                         if d not in self._cargar_glifos("banner")],
-                    "lecturas": getattr(self, "_lecturas_cd", []),
+                    "lecturas": ("en lecturas_cooldown del "
+                                 "diagnostico (no duplicadas): %d"
+                                 % len(getattr(
+                                     self, "_lecturas_cd", []) or [])),
                     "ultima_por_actividad": {
                         m: getattr(self, "_lectura_cd", {}).get(
                             "ultima_" + m)
@@ -7531,7 +7647,7 @@ class App:
                 "serie_fps_cpu": list(
                     self._asegurar_recop().serie_fps_cpu[-60:]),
                 "fases_tiempos": self._asegurar_recop(
-                    ).para_diagnostico()["fases_resumen"],
+                    ).fases_resumen(),
                 "serie_rects_solape_foco": list(
                     self._asegurar_recop().serie_rects[-30:])}
 
@@ -7624,10 +7740,13 @@ class App:
                        "envio_whatsapp": {
                            # diag-33: solo últimos 3 intentos;
                            # el historial completo inflaba el zip.
-                           "intentos": ((self.cfg.get("desarrollo")
-                                         or {}).get(
-                                             "envio_intentos", [])
-                                        or [])[-3:],
+                           "intentos": [
+                               {**_it, "chat": "(redactado)"}
+                               if isinstance(_it, dict) else _it
+                               for _it in ((self.cfg.get(
+                                   "desarrollo") or {}).get(
+                                       "envio_intentos", [])
+                                   or [])[-3:]],
                            "nota": "cada intento de mandar el "
                                    "diagnóstico por WhatsApp Web: "
                                    "vía, paso donde falló, error, "
@@ -8592,7 +8711,7 @@ class App:
             # confirma por API siempre y por eso si actualizo;
             # la automatica confirmaba cada 600 s y raw le
             # devolvia su propia version: no disparaba. Ahora
-            # confirma por API cada 120 s (30/h, bajo el limite
+            # confirma por API cada 300 s (12/h, bajo el limite
             # sin token) si raw no da una mayor.
             confirmar = time.time() >= getattr(
                 self, "_dev_proxima_api", 0)
@@ -8603,18 +8722,24 @@ class App:
                 confirmar_api=confirmar)
             # Salida en cada revision: GitHub vs propia y
             # cuando reintenta, aunque no cambie nada.
+            # Sin red/GitHub caido: backoff 120 s, no martillar
+            # ni loguear cada 30 s para siempre.
+            _espera_rev = 120 if rev["error"] else 30
+            if rev["error"]:
+                self._dev_proxima_revision = (
+                    time.time() + _espera_rev)
             log("DESARROLLO_REVISION_VERSION",
                 version_github=rev["version_github"] or "-",
                 version_propia=PROGRAMA_VERSION,
                 via=rev["via"] or "-",
                 confirmada_api="si" if confirmar else "no",
-                proxima_revision_s=30,
+                proxima_revision_s=_espera_rev,
                 error=rev["error"] or "-")
             self._dev_estado = (
                 "Modo desarrollo: GitHub %s, yo %s; reviso "
-                "de nuevo en 30 s." % (
+                "de nuevo en %d s." % (
                     rev["version_github"] or "sin leer",
-                    PROGRAMA_VERSION))
+                    PROGRAMA_VERSION, _espera_rev))
             self._dev_reflejar()
             if rev["nueva"]:
                 self._dev_actualizar(cliente, rev["nueva"])
@@ -8788,6 +8913,7 @@ class App:
         self._dev_enviando = True
         self._dev_enviando_desde = time.time()
         resultado_envio = None
+        _envio_t0 = time.time()
         # Jose: detener TODO al mandar. Soltar mouse/Ctrl y dar
         # un instante a que bucle/watchdog/timers vean la bandera
         # y se queden quietos; desde aquí el foco es de Chrome.
@@ -8849,6 +8975,7 @@ class App:
             intentos.append({
                 "hora": datetime.datetime.now().isoformat(
                     timespec="seconds"),
+                "duracion_s": round(time.time() - _envio_t0, 1),
                 "resultado": resultado, "detalle": detalle,
                 "vias_intentadas": vias, "chat": nombre_chat,
                 "motivo": motivo,
@@ -10003,6 +10130,12 @@ class App:
             self._acumular_recopilacion()
             if not self.running:
                 continue
+            if time.time() - getattr(
+                    self, "_cdp_revision_t", 0) >= 120:
+                self._cdp_revision_t = time.time()
+                threading.Thread(
+                    target=self._cdp_revisar_si_aparece,
+                    daemon=True).start()
             # Primero progreso: si lleva 90 s sin avance real, termina la
             # corrida con diagnóstico en vez de reiniciar en bucle.
             self._diag_periodico_si_toca()
@@ -10652,6 +10785,8 @@ class App:
         if not hasattr(self, "_cd_relectura_en"):
             self._cd_relectura_en = {}
         self._cd_relectura_en[modo] = ahora + 20.0
+        if hasattr(self, "_cd_relectura_veces"):
+            self._cd_relectura_veces[modo] = 0
         log("COOLDOWN_CUENTA_MANTENIDA", actividad=modo,
             motivo=motivo, restante_s=round(restante),
             fuente=fuente, relectura_en_s=20,
@@ -10786,26 +10921,39 @@ class App:
         return reales
 
     def _releer_banner_programado(self, ahora=None):
-        """Re-lectura de banner a los ~20 s tras una lectura
-        inconsistente/ilegible, sin salir de cooldown/minería:
-        mira el último frame amplio; si la lectura cuadra,
-        actualiza la cuenta; si sigue dudosa, se mantiene la
-        anterior y se reprograma."""
+        """Re-lectura de banner tras una lectura inconsistente/
+        ilegible, sin salir de cooldown/minería. diag-63240a1a:
+        11 relecturas, todas None (minando no hay banner en
+        pantalla) y 8 en pares el mismo segundo, una por
+        actividad, detectando dos veces el mismo frame. Ahora:
+        una sola deteccion por pasada para todas las vencidas,
+        la lectura manda para la actividad que nombre el
+        banner (no solo la que tocaba), y si no hay banner la
+        espera crece 40/80/120 s en vez de re-mirar cada 20 s
+        la misma pantalla de mineria (CPU 87% de un nucleo,
+        fps 4.9 en el diag). La cuenta local sigue mandando
+        hasta vencer; ahi el item y el banner real deciden."""
         ahora = time.time() if ahora is None else ahora
         pendientes = getattr(self, "_cd_relectura_en", {}) or {}
-        for modo, cuando in list(pendientes.items()):
-            if ahora < cuando:
-                continue
-            pendientes.pop(modo, None)
-            frame = getattr(self, "_last_full", None)
-            if frame is None:
+        vencidas = [m for m, cuando in list(pendientes.items())
+                    if ahora >= cuando]
+        if not vencidas:
+            return
+        frame = getattr(self, "_last_full", None)
+        if frame is None:
+            for modo in vencidas:
                 pendientes[modo] = ahora + 5.0
-                continue
-            t0 = time.perf_counter()
-            resultado = self._detectar_banner(frame)
-            self._recop_fase("cooldown_relectura", t0)
-            segundos, actividad = (resultado if resultado
-                                   else (None, None))
+            return
+        for modo in vencidas:
+            pendientes.pop(modo, None)
+        t0 = time.perf_counter()
+        resultado = self._detectar_banner(frame)
+        self._recop_fase("cooldown_relectura", t0)
+        segundos, actividad = (resultado if resultado
+                               else (None, None))
+        if not hasattr(self, "_cd_relectura_veces"):
+            self._cd_relectura_veces = {}
+        for modo in vencidas:
             self._recop_registrar("cooldown_relectura", {
                 "actividad": modo, "segundos_leidos": segundos,
                 "actividad_banner": actividad,
@@ -10814,13 +10962,20 @@ class App:
                 segundos_leidos=segundos,
                 actividad_banner=actividad,
                 nota="re-lectura sin salir de cooldown/minería")
-            if segundos and actividad == modo:
-                self._entrar_cooldown(
-                    modo, segundos, "banner re-leído consistente",
-                    confirmado=True, tiempo_confirmado=True,
-                    ahora=ahora)
-            elif self._cuenta_anterior_cd(modo, ahora):
-                pendientes[modo] = ahora + 20.0
+        if segundos and actividad in ("darts", "hoops"):
+            self._cd_relectura_veces[actividad] = 0
+            self._entrar_cooldown(
+                actividad, segundos,
+                "banner re-leído consistente",
+                confirmado=True, tiempo_confirmado=True,
+                ahora=ahora)
+            vencidas = [m for m in vencidas if m != actividad]
+        for modo in vencidas:
+            if self._cuenta_anterior_cd(modo, ahora):
+                veces = self._cd_relectura_veces.get(modo, 0) + 1
+                self._cd_relectura_veces[modo] = veces
+                pendientes[modo] = ahora + min(
+                    120.0, 20.0 * (2 ** veces))
 
     def _paso_cooldown(self, ahora=None):
         """Un paso de la espera de cooldown (el bucle duerme 0.5 s entre
@@ -12089,7 +12244,16 @@ class App:
                 if isinstance(_pends, tuple):
                     _pends = [_pends]
                 self._mineria_pendiente = None
-                for pend in _pends:
+                _vistos_spot = set()
+                _pends_unicos = []
+                for _p in _pends:
+                    _sp = _p[3] if len(_p) > 3 else (
+                        round(_p[0] / 18), round(_p[1] / 18))
+                    if _sp in _vistos_spot:
+                        continue
+                    _vistos_spot.add(_sp)
+                    _pends_unicos.append(_p)
+                for pend in _pends_unicos:
                     px, py = pend[0], pend[1]
                     tipo_pend = pend[2] if len(pend) > 2 else "otro"
                     spot_pend = pend[3] if len(pend) > 3 else None
@@ -12221,6 +12385,8 @@ class App:
                     # visibles. Ahora rafaga: todos los
                     # visibles en la recogida de los 10 s.
                     candidatos.sort(key=lambda c: (c[0], c[1]))
+                    candidatos = _mineria_rafaga_sin_duplicados(
+                        candidatos)
                     self._mineria_recogida_proxima = (
                         ahora + MINERIA_RECOGIDA_CADA_S)
                     _pendientes = []
@@ -13343,6 +13509,20 @@ try {
                 "glifo": ["".join("1" if v else "0" for v in fila)
                           for fila in (bmp > 0)]})
         self._banner_confianzas = confianzas
+        if len(palabras) == 5 and "?" in patron:
+            # diag-63240a1a: ???1 con 5 palabras y rect fusionado
+            # (576 px): la ultima palabra eran letras, no el
+            # numero. Con 5 palabras solo se acepta si todos los
+            # glifos clasifican digito (palabra fusionada antes
+            # y numero presente); si no, banner parcial.
+            self._banner_segmentacion = {
+                "actividad_por_titulo": actividad,
+                "ratio_titulo": round(ratio_titulo, 3),
+                "rect": [int(x), int(y), int(w), int(h)],
+                "lineas": len(lineas),
+                "palabras_espera": len(palabras),
+                "motivo": "banner_parcial_5_palabras"}
+            return None, [], actividad
         # Evidencia de actividad: ¿el título era Darts o
         # Basketball? (diag-63da: lectura 232 vs esperado 735,
         # pudo ser el banner de la otra actividad).
@@ -14407,7 +14587,14 @@ try {
             return False
         self._ores_previos_hecho = True
         clics = 0
-        for d in validos[:8]:
+        _previos = []
+        for d in validos:
+            if any(abs(d["x"] - o["x"]) < 10
+                   and abs(d["y"] - o["y"]) < 10
+                   for o in _previos):
+                continue
+            _previos.append(d)
+        for d in _previos[:8]:
             if self._es_prueba():
                 clics += 1
                 continue
@@ -14670,6 +14857,28 @@ try {
         finally:
             self._sonda_corriendo = False
 
+    def _cdp_revisar_si_aparece(self):
+        """Puerto CDP 9222 nuevo (Jose relanzo el juego a mano con
+        depuracion, permiso 2026-12-17) -> sonda completa una vez.
+        Solo lectura; si ya estaba en la sonda, no se repite."""
+        try:
+            conocidos = ((getattr(self, "_sonda", None) or {})
+                         .get("puertos") or {}).get(
+                             "cdp_verificados") or []
+            if 9222 in conocidos:
+                return False
+            if not _verificar_cdp(9222):
+                return False
+            log("CDP_PUERTO_NUEVO", puerto=9222,
+                nota="depuracion remota verificada: corro la "
+                     "sonda de solo lectura para leer datos "
+                     "directos; el juego no se toca")
+            self._correr_sonda()
+            return True
+        except Exception:
+            log_error("revision CDP periodica")
+            return False
+
     def _revisar_admin(self, clics_no_llegan=False):
         """NUNCA pide administrador (Jose 2026-12-17: que no salga
         la ventana de Windows). Si el juego corre elevado, los
@@ -14805,12 +15014,32 @@ try {
                 if v is not None
                 else DARTS_ANGULO_OBJETIVO_INICIAL)
 
-    def _hoops_aciertos_rango(self):
+    @staticmethod
+    def _hoops_distancia_cercana(distancia_norm, fila_dist):
+        """diag-63240a1a: la pred_dy de acierto depende de la
+        distancia al aro (corr -0.59, pendiente -1.14 px de
+        pred por px de distancia, dist 421-610): mezclar
+        distancias daba rango -250..+186 y el objetivo
+        saltaba -19 -> -168 -> -32 -> -119 en minutos.
+        Con distancia conocida solo cuentan aciertos a
+        +-70 px (escala 960) de ella."""
+        if distancia_norm is None:
+            return True
+        if fila_dist is None:
+            return False
+        try:
+            return abs(float(fila_dist)
+                       - float(distancia_norm)) <= 70.0
+        except Exception:
+            return False
+
+    def _hoops_aciertos_rango(self, distancia_norm=None):
         """Rango de pred_dy (escala 960) de aciertos
-        CONFIRMADOS. Antes usaba filas del modelo con
-        |error|<=25 como aciertos: un corto con error
-        sintético -18 o un paso chico entraban al rango y
-        topaban el objetivo donde no encesta."""
+        CONFIRMADOS a distancia parecida a la actual.
+        Antes usaba filas del modelo con |error|<=25 como
+        aciertos: un corto con error sintético -18 o un
+        paso chico entraban al rango y topaban el objetivo
+        donde no encesta."""
         preds = []
         for h in self.cfg.get("hoops_modelo_hist") or []:
             try:
@@ -14825,6 +15054,15 @@ try {
                 if h.get("confirmacion") is not None and \
                         h["confirmacion"] not in _CONFIRMACIONES:
                     continue
+                fila_dist = h.get("distancia_x_aro_predicha")
+                if fila_dist is None:
+                    fila_dist = h.get("distancia_x_aro")
+                esc_h = float(h.get("escala_juego") or 1.0)
+                if fila_dist is not None:
+                    fila_dist = float(fila_dist) / esc_h
+                if not self._hoops_distancia_cercana(
+                        distancia_norm, fila_dist):
+                    continue
                 pred = _hoops_fila_norm(h)[0]
                 preds.append(pred)
             except Exception:
@@ -14832,11 +15070,23 @@ try {
         for v in self.cfg.get("hoops_aciertos_pred") or []:
             try:
                 if isinstance(v, dict):
+                    # filas viejas sin distancia_norm: su
+                    # distancia_x_aro era a escala ~1 (960)
+                    fila_dist = v.get("distancia_norm")
+                    if fila_dist is None:
+                        fila_dist = v.get("distancia_x_aro")
+                    if not self._hoops_distancia_cercana(
+                            distancia_norm, fila_dist):
+                        continue
                     preds.append(float(v["pred_norm"]))
-                else:
+                elif distancia_norm is None:
                     preds.append(float(v))
             except Exception:
                 pass
+        if distancia_norm is not None and len(preds) < 3:
+            # Sin aciertos cercanos no hay rango honesto:
+            # mejor None que un rango de otra distancia.
+            return None
         if not preds:
             return None
         preds.sort()
@@ -14850,27 +15100,39 @@ try {
                 "mediana": round(preds[len(preds) // 2], 1),
                 "n": len(preds), "n_utiles": len(utiles)}
 
-    def _objetivo_hoops(self):
+    def _objetivo_hoops(self, distancia_norm=None):
         """Objetivo en px de escala 960 (normalizado): el
-        mismo objetivo sirve a cualquier resolución."""
+        mismo objetivo sirve a cualquier resolución. Con
+        distancia al aro conocida, los aciertos recientes y
+        el rango se filtran a esa distancia (diag-63240a1a:
+        sin filtrar el objetivo saltaba >100 px entre tiros
+        porque cada acierto era a otra distancia)."""
         sesion = getattr(self, "_objetivo_sesion", {}).get("hoops")
         objetivo = (float(sesion) if sesion is not None else
                     float(self.cfg.get("hoops_target_dy", 0) or 0))
         recientes = []
         for v in (self.cfg.get("hoops_aciertos_pred")
-                  or [])[-3:]:
+                  or [])[-12:]:
             try:
-                recientes.append(float(v["pred_norm"])
-                                 if isinstance(v, dict)
-                                 else float(v))
+                if isinstance(v, dict):
+                    fila_dist = v.get("distancia_norm")
+                    if fila_dist is None:
+                        fila_dist = v.get("distancia_x_aro")
+                    if not self._hoops_distancia_cercana(
+                            distancia_norm, fila_dist):
+                        continue
+                    recientes.append(float(v["pred_norm"]))
+                elif distancia_norm is None:
+                    recientes.append(float(v))
             except Exception:
                 pass
+        recientes = recientes[-3:]
         if recientes:
             recientes.sort()
             mediana_rec = recientes[len(recientes) // 2]
             if abs(objetivo - mediana_rec) > 25.0:
                 return float(mediana_rec)
-        rango = self._hoops_aciertos_rango()
+        rango = self._hoops_aciertos_rango(distancia_norm)
         if rango and not (rango["min"] - 25 <= objetivo
                           <= rango["max"] + 25):
             return float(rango["mediana"])
@@ -14895,9 +15157,11 @@ try {
             return cache[1], cache[2]
         beta = _darts_modelo_ajustar(hist, self._angulo_objetivo_dardos())
         residuos = []
+        hist_aprendible = []
         for h in hist:
             if not _darts_fila_aprendible(h):
                 continue
+            hist_aprendible.append(h)
             try:
                 mano_h = ([h["mano_x"], h["mano_y"]]
                           if h.get("mano_x") is not None
@@ -14919,7 +15183,9 @@ try {
                                         "mano_rel_y")))
             except Exception:
                 pass
-        conf = _modelo_confianza(hist, residuos)
+        # diag-63240a1a: confianza decia «60 tiros» con 13
+        # filas sin confirmar que no enseñan (47 reales).
+        conf = _modelo_confianza(hist_aprendible, residuos)
         self._darts_modelo_cache = (clave, beta, conf)
         return beta, conf
 
@@ -15240,12 +15506,17 @@ try {
         escala = float((detalle or {}).get("escala_juego")
                        or 1.0)
         error_norm = float(error_x) / escala
+        # Objetivo/rango a la distancia de ESTE tiro, no
+        # mezclando aciertos a otra distancia (diag-63240a1a)
+        _dist_det = (detalle or {}).get("distancia_x_aro")
+        distancia_norm = (float(_dist_det) / escala
+                          if _dist_det is not None else None)
         if _hoops_resultado_imposible(error_norm):
             log("APRENDIZAJE_HOOPS_RECHAZADO_IMPOSIBLE",
                 error_x=round(float(error_x), 1), contexto=contexto,
                 nota="error imposible: objetivo e historial "
                      "quedan como estaban")
-            return self._objetivo_hoops()
+            return self._objetivo_hoops(distancia_norm)
         # diag-00fcca33: aciertos confirmados por Score con
         # error medido -81/+70 px (aro teletransportado): el
         # acierto cuenta, pero ese error no enseña (un balon
@@ -15257,8 +15528,8 @@ try {
                 contexto=contexto,
                 nota="acierto confirmado, error no fiable: "
                      "objetivo sin mover por este tiro")
-            return self._objetivo_hoops()
-        antes = self._objetivo_hoops()
+            return self._objetivo_hoops(distancia_norm)
+        antes = self._objetivo_hoops(distancia_norm)
         control = detalle.get("control_norm",
                               detalle.get("control_disparo"))
         control = (float(control) / (escala if detalle.get(
@@ -15292,10 +15563,16 @@ try {
         # La predicción al clicar difiere del objetivo dentro de la
         # tolerancia; conservar la mitad de ese desfase.
         despues = despues + 0.5 * (antes - control)
-        rango = self._hoops_aciertos_rango()
+        rango = self._hoops_aciertos_rango(distancia_norm)
         if rango:
             despues = max(rango["min"] - 20.0,
                           min(rango["max"] + 20.0, despues))
+        elif distancia_norm is not None:
+            # Sin aciertos a esta distancia el objetivo real
+            # puede salir de [-140,40] (diag-63240a1a: pred de
+            # acierto -250 a dist 561, +186 a dist 428): tope
+            # ancho de la evidencia, no el de otra distancia.
+            despues = max(-260.0, min(200.0, despues))
         else:
             # La dif real de acierto llega a -121: el tope viejo
             # [-30,30] hacía imposible el objetivo correcto.
@@ -15749,6 +16026,14 @@ try {
                             float(pred_acierto) / escala_res, 1),
                         "distancia_x_aro": detalle.get(
                             "distancia_x_aro"),
+                        # normalizada: el objetivo/rango se
+                        # filtra por distancia (diag-63240a1a)
+                        "distancia_norm": (
+                            round(float(detalle[
+                                "distancia_x_aro"]) / escala_res, 1)
+                            if detalle.get(
+                                "distancia_x_aro") is not None
+                            else None),
                         "confirmacion": detalle.get(
                             "confirmacion")})
                     del lista[:-30]
@@ -17263,11 +17548,15 @@ try {
                         "razon_no_clic", "deteccion_cruda",
                         "rojo_cache_edad_s", "rojo_fuente",
                         "modelo_confianza") if k in det}})
+                _lf_t = getattr(self, "_last_full_t", None)
                 if (now - getattr(self, "_recop_frame_ultimo", 0)
                         >= 0.15
                         and getattr(self, "_last_full", None)
-                        is not None):
+                        is not None
+                        and _lf_t != getattr(
+                            self, "_recop_frame_fuente_t", None)):
                     self._recop_frame_ultimo = now
+                    self._recop_frame_fuente_t = _lf_t
                     self._recop_frame(
                         self._last_full,
                         mode + ("-inicio-secuencia"
@@ -17837,8 +18126,9 @@ try {
                         break
         else:  # ROI: franja del tablero + caja de la mano
             hand_c, red_c = self._roi_centers("darts")
-            f_red, o_red = self._grab_roi(sct, mon, red_c[0] - 240, 0,
-                                          red_c[0] + 240, H)
+            _by0, _by1 = _banda_contenido_y(W, H)
+            f_red, o_red = self._grab_roi(sct, mon, red_c[0] - 240,
+                                          _by0, red_c[0] + 240, _by1)
             red = detect_red(f_red, rojo_pista, o_red, 1.0, full)
             R = max(90, int(W * 0.11)) + 30
             f_arm, o_arm = self._grab_roi(sct, mon, hand_c[0] - R, hand_c[1] - R,
@@ -17967,23 +18257,29 @@ try {
             beta_m, pred_deg, omega_deg, lat_total_ms, dist,
             viento_mph=viento_mph, viento_dir=viento_dir,
             mano=hand, rojo_cy=red["cy"], mano_vy=mano_vy)
-        if not (-9.0 <= beta_m[1] <= -1.2):
-            # diag-61170143: pendiente colapsada (~0) =
-            # prediccion constante -130 px y fallback
-            # disparando a -105 px del rojo. Con pendiente
-            # no sana manda la recta fisica anclada al
-            # objetivo: error ~ -3.5 px/grado desde el
-            # objetivo (mas tendido = mas arriba). Objetivo:
-            # el ROJO, no un segmento cualquiera.
-            pred_err = (-3.5 * (pred_deg - objetivo)
+        # diag-63240a1a: beta[1] real +2.2..+7.1 (47 filas,
+        # corr +0.58) pero la compuerta vieja solo aceptaba
+        # pendiente NEGATIVA: el modelo se rechazaba siempre
+        # y se disparaba con la recta de respaldo de signo
+        # contrario (residuo medio -104 px, RMSE 146 en 20
+        # tiros, contra RMSE walk-forward 44-51 del modelo).
+        # Lo insano de diag-61170143 era pendiente ~0
+        # (prediccion constante), no el signo: se acepta
+        # |beta[1]| en [1.2, 9] de cualquier signo.
+        pendiente_ef = beta_m[1]
+        if not (1.2 <= abs(beta_m[1]) <= 9.0):
+            # Pendiente colapsada/explotada: recta fisica
+            # anclada al objetivo, +3.5 px/grado (mas
+            # tendido = impacto mas abajo). Objetivo: el
+            # ROJO, no un segmento cualquiera.
+            pendiente_ef = 3.5
+            pred_err = (3.5 * (pred_deg - objetivo)
                         * dist / 514.0)
-        if abs(beta_m[1]) >= 0.8:
-            objetivo_modelo = pred_deg \
-                - (pred_err * 514.0 / dist) / beta_m[1]
-        else:
-            # Pendiente aún no aprendida: objetivo de sesión,
-            # no dividir por ~0 y mandar a un extremo.
-            objetivo_modelo = objetivo
+        # objetivo_modelo con la pendiente que de verdad
+        # produjo pred_err (antes dividia por beta aunque
+        # pred_err viniera del respaldo de signo contrario).
+        objetivo_modelo = pred_deg \
+            - (pred_err * 514.0 / dist) / pendiente_ef
         objetivo_modelo = max(-64.0, min(-8.0, objetivo_modelo))
         objetivo_ef = objetivo_modelo
         if (objetivo_ef < min_reciente - 0.5
@@ -18232,15 +18528,16 @@ try {
                 or cfg.get("hoops_rim"), origin, esc, full)
         else:  # ROI: franja vertical de la plataforma + franja del aro
             plat_c, rim_c = self._roi_centers("hoops")
-            f_plat, o_plat = self._grab_roi(sct, mon, plat_c[0] - 300, 0,
-                                            plat_c[0] + 80, H)
+            _by0, _by1 = _banda_contenido_y(W, H)
+            f_plat, o_plat = self._grab_roi(sct, mon, plat_c[0] - 300,
+                                            _by0, plat_c[0] + 80, _by1)
             plat = detect_platform(f_plat, cfg.get("hoops_platform"), o_plat, 1.0, full)
             # Jose: el aro cambia de lugar y en nivel alto se
             # mueve lado a lado: franja ancha a la derecha, no
             # solo +-230 del sitio aprendido.
             f_rim, o_rim = self._grab_roi(
-                sct, mon, min(rim_c[0] - 230, W * 0.42), 0,
-                max(rim_c[0] + 230, W * 0.95), H)
+                sct, mon, min(rim_c[0] - 230, W * 0.42), _by0,
+                max(rim_c[0] + 230, W * 0.95), _by1)
             rim = detect_rim(
                 f_rim,
                 (self._last_seen.get("rim")
@@ -18332,9 +18629,10 @@ try {
         escala_h = max(0.4, min(2.5, rim["w"] / 70.0))
         lat_h = self._latencia_total_ms() / 1000.0
         pred = dy + vel * lat_h
-        objetivo_h = self._objetivo_hoops()
-        beta_h, conf_h = self._hoops_modelo()
         distancia_h = rim["cx"] - plat["cx"]
+        objetivo_h = self._objetivo_hoops(
+            distancia_h / escala_h)
+        beta_h, conf_h = self._hoops_modelo()
         # Distancia a la LLEGADA del balon: el aro sigue
         # moviendose de lado durante el vuelo.
         distancia_pred_h = distancia_h + aro_vx * \
@@ -18455,7 +18753,8 @@ try {
                "tiro_anticipado": anticipado_h,
                "sin_tirar_s": round(sin_tirar_h, 1),
                "objetivo_rango_aciertos":
-                   self._hoops_aciertos_rango(),
+                   self._hoops_aciertos_rango(
+                       distancia_h / escala_h),
                "latencia_ms": cfg["latency_ms"]}
         if not fire:
             det["razon_no_clic"] = (
