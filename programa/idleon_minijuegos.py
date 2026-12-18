@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-44"
+PROGRAMA_VERSION = "2026.12.18-45"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -308,6 +308,38 @@ def _acomodo_sin_solape(juego, area):
     prog = (mitad, max(320, ah), ax, ay)
     juego_nuevo = (ax + mitad, ay, max(320, aw - mitad), ah)
     return prog, juego_nuevo, "pantalla_partida"
+
+def _rects_cercanos(a, b, tol=32):
+    """True si dos rects (x,y,w,h) son el mismo acomodo salvo
+    bordes invisibles/ajustes del gestor de ventanas."""
+    if not a or not b:
+        return False
+    return all(abs(int(x) - int(y)) <= tol for x, y in zip(a, b))
+
+def _ventana_manual_guardada(cfg, area):
+    """Rect (x,y,w,h) que Jose acomodo a mano y quedo guardado,
+    o None. Solo vale si sigue visible en el area actual: si
+    cambio de monitor/resolucion y quedaria fuera, no se usa
+    (arranque normal mitad izquierda) en vez de abrir fuera."""
+    v = (cfg or {}).get("ventana") or {}
+    if not isinstance(v, dict) or not v.get("manual"):
+        return None
+    try:
+        x, y = int(v["x"]), int(v["y"])
+        w, h = int(v["ancho"]), int(v["alto"])
+    except Exception:
+        return None
+    if w < 320 or h < 300:
+        return None
+    ax, ay, aw, ah = area
+    # Visible de verdad: al menos 200x150 dentro del area.
+    if _solape((x, y, w, h), area) < 200 * 150:
+        return None
+    return (x, y, w, h)
+
+def _juego_manual_guardado(cfg):
+    v = (cfg or {}).get("ventana_juego") or {}
+    return bool(isinstance(v, dict) and v.get("manual"))
 
 def _rect_juego_actual():
     """(rect (x,y,w,h), hwnd) de la ventana del juego ahora mismo,
@@ -6054,22 +6086,40 @@ class App:
         if _juego0:
             self._ventana,self._ventana_hwnd=_juego0,_hwnd0
         (w,h,gx,gy),_jn,_modo0=_acomodo_sin_solape(_juego0,_area0)
+        # Jose 2026-12-18: "Que la ventana no se mueva una vez
+        # que yo la acomode". Si ya la acomodo a mano (guardado
+        # en calibracion.json), se abre ahi y el acomodo
+        # automatico mitad izquierda/derecha ya no la toca,
+        # ni al juego. Sin acomodo manual guardado, arranque
+        # normal del mockup.
+        _manual=_ventana_manual_guardada(self.cfg,_area0)
+        self._ventana_manual=bool(_manual)
+        self._juego_manual=_juego_manual_guardado(self.cfg)
+        self._ventana_esperada=None
+        self._ventana_programatica_hasta=0.0
+        self._juego_rect_impuesto=None
+        self._juego_programatico_hasta=0.0
+        if _manual:
+            gx,gy,w,h=_manual
         self._rect_programa=(gx,gy,w,h)
-        self.root.after(350,lambda: self._colocar_ventana_frente(
-            "arranque"))
+        if not self._acomodo_manual():
+            self.root.after(350,lambda: self._colocar_ventana_frente(
+                "arranque"))
         lienzo.itemconfigure(ventana_id,width=max(320,w-8))
         self.root.minsize(min(420,w),min(340,h))
-        self.root.geometry("%dx%d+%d+%d"%(w,h,gx,gy))
+        self._geometry_programa(w,h,gx,gy)
         self._ventana_guardada=(w,h)
         self._ventana_guardar_despues=None
         self.root.bind("<Configure>",self._al_cambiar_tamano)
         self.root.after(600,self._crecer_ventana_si_falta)
         self.root.after(300,self._ajustar_barra_ventana)
         self._ajustar_barra_ventana()
-        log("VENTANA",abierta="%dx%d"%(w,h),
+        log("VENTANA",abierta="%dx%d+%d+%d"%(w,h,gx,gy),
             pantalla="%dx%d"%(self.root.winfo_screenwidth(),
                               self.root.winfo_screenheight()),
-            nota="mitad izquierda automatica, juego a la derecha")
+            nota=("acomodada por Jose: no se mueve"
+                  if self._acomodo_manual() else
+                  "mitad izquierda automatica, juego a la derecha"))
 
     def _actualizar_mockup(self, ahora):
         """Tarjetas del mockup con datos reales (sin inventar)."""
@@ -6248,7 +6298,10 @@ class App:
         y la ventana quedó corta, crecer hasta mostrarlo todo,
         sin pasar del 96% de la pantalla. No pelea si Jose la
         achicó a mano hace poco."""
-        if self._enviando():
+        if self._enviando() or self._acomodo_manual():
+            # Acomodada por Jose: ni crecer ni mover; si no
+            # cabe el contenido, la barra de scroll lo muestra.
+            self._ajustar_barra_ventana()
             return
         try:
             f = self._contenido_ventana
@@ -6279,8 +6332,7 @@ class App:
                     self.root.winfo_rooty() - gy) > 40:
                 self._ventana_guardada = (nw, nh)
                 self._rect_programa = (gx, gy, nw, nh)
-                self.root.geometry(
-                    "%dx%d+%d+%d" % (nw, nh, gx, gy))
+                self._geometry_programa(nw, nh, gx, gy)
                 log("VENTANA", nota="creció sin tapar el juego",
                     abierta="%dx%d+%d+%d" % (nw, nh, gx, gy),
                     contenido="%dx%d" % (req_w, req_h))
@@ -6288,29 +6340,126 @@ class App:
         except Exception:
             pass
 
+    def _acomodo_manual(self):
+        """True si Jose ya acomodo a mano la ventana del
+        programa o la del juego: desde ahi el programa no
+        mueve ninguna de las dos (Jose 2026-12-18)."""
+        return bool(getattr(self, "_ventana_manual", False)
+                    or getattr(self, "_juego_manual", False))
+
+    def _geometry_programa(self, w, h, x, y):
+        """Mueve la ventana DEL PROGRAMA por decision propia,
+        marcando el rect esperado para que el <Configure>
+        resultante no se confunda con un acomodo de Jose."""
+        self._ventana_esperada = (int(x), int(y), int(w), int(h))
+        self._ventana_programatica_hasta = time.time() + 0.4
+        self._rect_programa = self._ventana_esperada
+        self._ventana_guardada = (int(w), int(h))
+        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+
     def _al_cambiar_tamano(self, evento):
         if evento.widget is not self.root:
             return
         w, h = evento.width, evento.height
-        if (w, h) == getattr(self, "_ventana_guardada", None):
+        if w <= 200 or h <= 200:
+            return                      # minimizada/cierre
+        try:
+            if self.root.state() == "iconic":
+                return
+        except Exception:
+            pass
+        rect = (int(evento.x), int(evento.y), int(w), int(h))
+        esperado = getattr(self, "_ventana_esperada", None)
+        if _rects_cercanos(rect, esperado):
+            # Nuestro propio acomodo (o el mismo sitio): no es
+            # Jose moviendola.
+            self._rect_programa = rect
+            self._ventana_guardada = (w, h)
             return
+        if time.time() < getattr(
+                self, "_ventana_programatica_hasta", 0):
+            # Eco de una geometria nuestra: no marcar manual
+            # todavia y NO adoptar el rect como esperado; si
+            # era Jose moviendola justo despues, la revision
+            # periodica lo detecta al pasar la supresion.
+            return
+        self._marcar_ventana_manual(rect)
+
+    def _marcar_ventana_manual(self, rect):
+        # Jose la movio/redimensiono a mano: desde ahora no se
+        # mueve sola, y el sitio queda guardado para reabrir
+        # ahi. Se guarda con debounce (arrastrar dispara
+        # decenas de Configure).
+        w, h = rect[2], rect[3]
+        primera = not getattr(self, "_ventana_manual", False)
+        self._ventana_manual = True
+        self._ventana_esperada = rect
+        self._rect_programa = rect
         self._ventana_guardada = (w, h)
-        if self._ventana_guardar_despues:
+        self._ventana_pendiente = rect
+        if primera:
+            log("VENTANA", nota="acomodada por Jose: ya no "
+                "se mueve sola", programa="%dx%d+%d+%d"
+                % (w, h, rect[0], rect[1]))
+        if getattr(self, "_ventana_guardar_despues", None):
             try:
-                self.root.after_cancel(self._ventana_guardar_despues)
+                self.root.after_cancel(
+                    self._ventana_guardar_despues)
             except Exception:
                 pass
         self._ventana_guardar_despues = self.root.after(
             800, self._guardar_tamano_ventana)
 
     def _guardar_tamano_ventana(self):
+        rect = getattr(self, "_ventana_pendiente", None)
+        if rect and getattr(self, "_ventana_manual", False):
+            x, y, w, h = rect
+            if w > 200 and h > 200:
+                self.cfg["ventana"] = {
+                    "ancho": int(w), "alto": int(h),
+                    "x": int(x), "y": int(y), "manual": True}
+                try:
+                    save_cfg(self.cfg)
+                except Exception:
+                    pass
+            return
         w, h = getattr(self, "_ventana_guardada", (0, 0))
         if w > 200 and h > 200:
-            self.cfg["ventana"] = {"ancho": int(w), "alto": int(h)}
+            previa = self.cfg.get("ventana") or {}
+            if isinstance(previa, dict) and previa.get("manual"):
+                return                  # no pisar su acomodo
+            self.cfg["ventana"] = {"ancho": int(w),
+                                   "alto": int(h)}
             try:
                 save_cfg(self.cfg)
             except Exception:
                 pass
+
+    def _detectar_juego_manual(self, juego):
+        """True si el juego ya no esta donde el programa lo
+        dejo: Jose lo acomodo a mano y no se le vuelve a
+        mover. Sin rect impuesto todavia no se concluye nada
+        (el arranque del mockup acomoda una vez)."""
+        if getattr(self, "_juego_manual", False):
+            return True
+        impuesto = getattr(self, "_juego_rect_impuesto", None)
+        if not juego or not impuesto:
+            return False
+        if time.time() < getattr(
+                self, "_juego_programatico_hasta", 0):
+            return False
+        if _rects_cercanos(juego, impuesto, tol=24):
+            return False
+        self._juego_manual = True
+        self.cfg["ventana_juego"] = {
+            "manual": True, "rect": [int(v) for v in juego]}
+        try:
+            save_cfg(self.cfg)
+        except Exception:
+            pass
+        log("VENTANA", nota="juego acomodado por Jose: ya no "
+            "se mueve solo", juego=list(juego))
+        return True
 
     def _actualizar_check_diagnostico(self):
         ruta = os.path.join(EXE_DIR, DIAGNOSTICO_NOMBRE)
@@ -6374,6 +6523,9 @@ class App:
                 u32.ShowWindow(hwnd, 9)   # SW_RESTORE
                 time.sleep(0.15)
             # HWND_TOP, SWP_NOACTIVATE: sin robar foco al moverla
+            self._juego_rect_impuesto = tuple(
+                int(v) for v in rect)
+            self._juego_programatico_hasta = time.time() + 2.0
             u32.SetWindowPos(hwnd, 0, rect[0], rect[1], rect[2],
                              rect[3], 0x0010)
             time.sleep(0.15)
@@ -6383,6 +6535,8 @@ class App:
             real = (r.left, r.top, r.right - r.left,
                     r.bottom - r.top)
             self._ventana = real
+            self._juego_rect_impuesto = real
+            self._juego_programatico_hasta = time.time() + 2.0
             self._last_seen = {}
             self._lost_frames = 99
             return _solape(real, getattr(self, "_rect_programa",
@@ -6413,6 +6567,28 @@ class App:
                     self._ventana, self._ventana_hwnd = juego, hwnd
                 else:
                     juego = getattr(self, "_ventana", None)
+                self._detectar_juego_manual(juego)
+                if self._acomodo_manual():
+                    # Jose ya la acomodo: no mover programa ni
+                    # juego, no minimizar, no reacomodar por
+                    # solape. Solo registrar donde estan.
+                    try:
+                        self._rect_programa = (
+                            self.root.winfo_rootx(),
+                            self.root.winfo_rooty(),
+                            self.root.winfo_width(),
+                            self.root.winfo_height())
+                    except Exception:
+                        pass
+                    self._solape_ventanas = _solape(
+                        self._rect_programa, juego)
+                    log("VENTANA", nota="acomodo manual de "
+                        "Jose: no muevo ninguna ventana",
+                        contexto=contexto or "-",
+                        programa=list(self._rect_programa or ()),
+                        juego=list(juego) if juego else None,
+                        solape_px=self._solape_ventanas)
+                    return
                 (w, h, gx, gy), juego_nuevo, modo = \
                     _acomodo_sin_solape(juego, area)
                 self._rect_programa = (gx, gy, w, h)
@@ -6435,7 +6611,7 @@ class App:
                           self.root.winfo_rooty()) != (w, h, gx, gy)
                 if cambio:
                     self._ventana_guardada = (w, h)
-                    self.root.geometry("%dx%d+%d+%d" % (w, h, gx, gy))
+                    self._geometry_programa(w, h, gx, gy)
                     self.root.update_idletasks()
                 # diag-fedee: lift()/deiconify() cada 2 s robaban
                 # el foco (solape fantasma de 8 px de borde). Solo
@@ -6503,10 +6679,41 @@ class App:
             self, "_revisiones_ventana", 0) + 1
         if self._revisiones_ventana % 5 == 0:
             self._crecer_ventana_si_falta()
+        if not getattr(self, "_ventana_manual", False) and \
+                time.time() >= getattr(
+                    self, "_ventana_programatica_hasta", 0):
+            # Red de seguridad: si Jose la movio justo despues
+            # de un acomodo nuestro y no hubo otro Configure,
+            # el rect real ya no es el esperado.
+            try:
+                _actual = (self.root.winfo_rootx(),
+                           self.root.winfo_rooty(),
+                           self.root.winfo_width(),
+                           self.root.winfo_height())
+                if (_actual[2] > 200 and _actual[3] > 200
+                        and self.root.state() != "iconic"
+                        and getattr(self, "_ventana_esperada",
+                                    None)
+                        and not _rects_cercanos(
+                            _actual, self._ventana_esperada)):
+                    self._marcar_ventana_manual(_actual)
+            except Exception:
+                pass
+        if self._revisiones_ventana % 2 == 0:
+            # Detectar si Jose acomodo el juego a mano (tambien
+            # en pausa: si no, al arrancar se lo regresabamos).
+            try:
+                _juego_rev, _hw_rev = _rect_juego_actual()
+                if _juego_rev:
+                    self._detectar_juego_manual(_juego_rev)
+            except Exception:
+                pass
         if self._revisiones_ventana % 2 == 0 and \
-                getattr(self, "running", False):
+                getattr(self, "running", False) and \
+                not self._acomodo_manual():
             # Nunca encima del juego mientras corre: si algo las
             # solapó (juego maximizado, ventana movida), reacomodar.
+            # Con acomodo manual de Jose no se reacomoda nada.
             try:
                 juego, _hw = _rect_juego_actual()
                 # diag-fedee: el rect Tk incluye ~8 px de borde
@@ -6553,13 +6760,20 @@ class App:
                 (" · " + NOMBRES_ACTIVIDAD.get(_act, _act or ""))
                 if _act else ""))
             _rect=getattr(self,"_rect_programa",None)
-            self.origen_label.set(
-                "Ventana: %s · juego acomodado a la derecha · "
-                "sin taparlo · arrancó desde %s"
-                %(("%d×%d"%(_rect[2],_rect[3])) if _rect
-                  else "mitad izquierda",
-                  getattr(self,"_origen_arranque",
-                          "sin detectar aún")))
+            if self._acomodo_manual():
+                self.origen_label.set(
+                    "Ventana: acomodada por ti · no se mueve "
+                    "· arrancó desde %s"
+                    % getattr(self,"_origen_arranque",
+                              "sin detectar aún"))
+            else:
+                self.origen_label.set(
+                    "Ventana: %s · juego acomodado a la "
+                    "derecha · sin taparlo · arrancó desde %s"
+                    %(("%d×%d"%(_rect[2],_rect[3])) if _rect
+                      else "mitad izquierda",
+                      getattr(self,"_origen_arranque",
+                              "sin detectar aún")))
             self.cd_darts.set(self._texto_cd_card("Dardos", "darts",
                                                   ahora))
             self.cd_hoops.set(self._texto_cd_card("Canastas",

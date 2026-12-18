@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-44",
-  "fecha": "2026-12-18T22:49:47",
-  "notas": "Ores antes de cada minijuego tambien dardos->canastas: si el inventario esta abierto y Minar activado, lo cierra con ITEMS, recoge los ores visibles y recien entra; sin Minar no recoge. Rearme al cerrar partida aunque no constara en curso.",
+  "version": "2026.12.18-45",
+  "fecha": "2026-12-18T22:52:31",
+  "notas": "Ventana acomodada por Jose no se mueve: si mueve/redimensiona la del programa o la del juego, el acomodo automatico mitad izquierda/derecha se apaga para ambas, el sitio queda guardado en calibracion.json y se reabre ahi; sin acomodo manual, arranque normal del mockup.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "ca3d12f292d3c7775ad903e0342b79b22f23c27e186a06e0fa07236bb1b9f5a0"
+      "sha256": "f3743670be70cd6a3cdc836397e358fed559a7211c8735473ff8e66eed347db0"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
