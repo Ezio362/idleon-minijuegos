@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-43",
-  "fecha": "2026-12-18T22:45:17",
-  "notas": "Ciclo integral repetido diag 63240a1a: modelo dardos pendiente positiva aceptada (RMSE 154.7->50.2 walk-forward), canastas objetivo filtrado por distancia, mineria rafaga sin duplicar sitio, cooldown relectura con backoff y evidencia protegida, criterio 40Y4 solo Game over cuenta partida, ROI sin bandas negras, diagnostico sin duplicados, autoupdate/CDP reforzados.",
+  "version": "2026.12.18-44",
+  "fecha": "2026-12-18T22:49:47",
+  "notas": "Ores antes de cada minijuego tambien dardos->canastas: si el inventario esta abierto y Minar activado, lo cierra con ITEMS, recoge los ores visibles y recien entra; sin Minar no recoge. Rearme al cerrar partida aunque no constara en curso.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "f2fbb23a9c954f0033bd622f1320fef1d46e5c9af72412ac747d53eb0a91869d"
+      "sha256": "ca3d12f292d3c7775ad903e0342b79b22f23c27e186a06e0fa07236bb1b9f5a0"
     },
     {
       "ruta_repo": "programa/iniciar.bat",

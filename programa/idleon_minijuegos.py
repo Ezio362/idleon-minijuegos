@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-43"
+PROGRAMA_VERSION = "2026.12.18-44"
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -5665,6 +5665,11 @@ class App:
         if pa is None:
             pa = self._partidas = {}
         pa = pa.setdefault(modo, self._partida_nueva(modo))
+        # Rearmar recogida previa aunque la partida no constara
+        # en curso: dardos -> canastas tambien recoge antes.
+        self._ores_previos_hecho = False
+        self._ores_previos_revisado = False
+        self._ores_previos_inv_intentos = 0
         if not pa["en_curso"]:
             # Ya cerrada (o nunca empezo): un segundo cierre no
             # suma otra partida al criterio 40Y4 ni duplica el
@@ -12108,6 +12113,8 @@ class App:
         # diag-63240a1a: rearmar recogida previa al salir de
         # mineria, no solo al cerrar partida
         self._ores_previos_hecho = False
+        self._ores_previos_revisado = False
+        self._ores_previos_inv_intentos = 0
         if getattr(self, "_cal", None):
             # barrido a medias (venció un cooldown, Jose paró): la
             # tabla parcial queda guardada y se reanuda en la
@@ -14554,17 +14561,70 @@ try {
         if not self._hacer().get("minar"):
             self._ores_previos_hecho = True
             return False
-        # inventario abierto: los drops quedan tapados
+        # Inventario abierto (tipico dardos -> canastas): los
+        # drops quedan tapados. Antes se omitia y el flujo
+        # entraba directo al siguiente minijuego sin recoger.
+        # Ahora: cerrar con ITEMS, esperar, recoger con vista
+        # libre y recien entonces entrar. Si ya se reviso con
+        # vista libre en esta entrada, no cerrar (evita el
+        # bucle cerrar/abrir cuando el flujo abre inventario).
+        _inv_abierto = False
         for _n in ("balon", "dardos"):
             try:
                 if self._buscar_plantilla(frame, _n):
-                    log("ORES_PREVIOS_OMITIDO",
-                        actividad=modo,
-                        nota="inventario abierto: no clico "
-                             "drops tapados")
-                    return False  # reintentar: inventario tapaba
+                    _inv_abierto = True
+                    break
             except Exception:
                 pass
+        if _inv_abierto:
+            if getattr(self, "_ores_previos_revisado", False):
+                self._ores_previos_hecho = True
+                return False
+            if time.time() < getattr(
+                    self, "_ores_previos_inv_espera_hasta", 0):
+                return True  # pendiente: aun no entrar
+            intentos = getattr(
+                self, "_ores_previos_inv_intentos", 0)
+            if intentos >= 2:
+                log("ORES_PREVIOS_OMITIDO", actividad=modo,
+                    nota="no pude cerrar el inventario en 2 "
+                         "intentos: entro sin recoger")
+                self._ores_previos_hecho = True
+                return False
+            self._ores_previos_inv_intentos = intentos + 1
+            items = None
+            try:
+                items = self._buscar_items(frame)
+            except Exception:
+                items = None
+            if not items:
+                log("ORES_PREVIOS_CERRAR_INVENTARIO",
+                    actividad=modo, intento=intentos + 1,
+                    nota="inventario abierto y no localice "
+                         "ITEMS para cerrarlo")
+                self._ores_previos_inv_espera_hasta = (
+                    time.time() + 1.0)
+                return True
+            cx, cy = items[0], items[1]
+            log("ORES_PREVIOS_CERRAR_INVENTARIO",
+                actividad=modo, pos=[cx, cy],
+                intento=intentos + 1,
+                nota="cierro inventario con ITEMS para "
+                     "recoger ores antes del minijuego")
+            if not self._es_prueba():
+                _pos, pantalla = self._click(
+                    (cx, cy), espera_mouse=0.12)
+                if pantalla is not None:
+                    self._mineria_mouse_esperado = pantalla
+            self._ores_previos_inv_espera_hasta = (
+                time.time() + 1.5)
+            self._set_status(
+                "Cierro el inventario para recoger los ores "
+                "antes de %s…" % (
+                    "canastas" if modo == "hoops"
+                    else "dardos"))
+            return True  # pendiente: aun no entrar
+        self._ores_previos_revisado = True
         self._asegurar_mineria()
         drops = []
         try:
