@@ -512,3 +512,13 @@ v2026.12.17-32 (diag-66fc80ca, era -30; mejoras por modulo)
 - Diagnostico: recorte banner mas alto, capturas de la
   sesion no se podan del zip, aviso no detectado guarda la
   zona del banner; recuperacion de loop ya no se auto-dispara.
+
+v2026.12.18-50 Minar/Talar inteligente: perfiles por lugar+recurso
+con herramienta inferida, apariencia de drops aprendida solo de
+recogidos verificados, candidatos desconocidos estables, zonas de
+aparicion, produccion real por intervalo (recursos+XP, exige
+>=300 s y ventaja >15% para recomendar), frecuencia de recogida
+adaptativa 5-15 s, estadisticas separadas minar/talar, velocidad
+manual por familia, segmentacion al cambiar de lugar y CDP de solo
+lectura tambien para recoleccion. Ventana: actividad, recurso,
+confianza de aprendizaje, golpes/s y Ctrl optimo.

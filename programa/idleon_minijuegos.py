@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-49"
+PROGRAMA_VERSION = "2026.12.18-50"
 
 def _ram_proceso_mb():
     """RAM residente del proceso en MB o None (sin inventar).
@@ -1072,6 +1072,121 @@ def _familia_recurso(tipo):
             or t.endswith(" FIBERS") or t.endswith(" LEAVES"):
         return "talar"
     return "recurso"
+
+# Registro extensible de recoleccion (Jose 2026-12-18, spec
+# completa Minar/Talar): una actividad futura (pesca, hierbas)
+# se agrega aqui con sufijos/herramienta y hereda perfiles,
+# calibracion por impactos, recogida y estadisticas sin
+# reconstruir el modulo. Herramienta = inferida de la familia
+# (el juego no la nombra en pantalla): se dice inferida.
+ACTIVIDADES_RECOLECCION = {
+    "minar": {"sufijos": ("ORE",), "herramienta": "pico",
+              "etiqueta": "Minando"},
+    "talar": {"sufijos": ("LOG", "FIBRES", "FIBERS", "LEAVES"),
+              "herramienta": "hacha", "etiqueta": "Talando"},
+    "recurso": {"sufijos": ("ROLLS", "HIVE"),
+                "herramienta": "sin leer",
+                "etiqueta": "Recolectando"},
+}
+
+def _confianza_perfil(perfil):
+    """Confianza honesta del aprendizaje de un perfil 0-1:
+    recurso leido, sesiones, tiempo, calibracion e impactos.
+    Sin recurso no pasa de 0.3 aunque lleve mucho tiempo."""
+    if not isinstance(perfil, dict):
+        return 0.0
+    c = 0.0
+    if perfil.get("recurso"):
+        c += 0.30
+    c += 0.20 * min(1.0, int(perfil.get("sesiones", 0)) / 5.0)
+    c += 0.20 * min(1.0, float(perfil.get("tiempo_s", 0)) / 1800.0)
+    cal = perfil.get("cal") or {}
+    c += {"alta": 0.20, "media": 0.12, "baja": 0.04}.get(
+        cal.get("confianza"), 0.0)
+    if cal.get("elegido"):
+        c += 0.10
+    if not perfil.get("recurso"):
+        c = min(c, 0.30)
+    return round(min(1.0, c), 3)
+
+def _descriptor_drop(media_rgb, w, h, brillante):
+    """Apariencia de un drop: color medio normalizado, tamano y
+    brillo. Se aprende SOLO de drops verificados recogidos."""
+    m = [float(v) for v in (media_rgb if media_rgb is not None else (0, 0, 0))][:3]
+    return [round(v / 255.0, 3) for v in m] + [
+        round(min(1.0, float(w) / 70.0), 3),
+        round(min(1.0, float(h) / 36.0), 3),
+        round(float(brillante), 3)]
+
+def _distancia_descriptor(a, b):
+    if not a or not b or len(a) != len(b):
+        return None
+    return round(sum(abs(float(x) - float(y))
+                     for x, y in zip(a, b)) / len(a), 4)
+
+def _evaluar_estrategias_produccion(estrategias,
+                                    intervalo_actual=None):
+    """Compara intervalos por produccion real medida en el
+    perfil {intervalo: {tiempo_s, recursos, xp, impactos}}.
+    Produccion = recursos/hora + XP/hora normalizada por la
+    mediana de XP por recurso. Exige >=300 s por estrategia y
+    ventaja >15% sobre la actual para recomendar cambio: con
+    menos, el ruido de avisos manda y no se toca (la velocidad
+    sigue eligiendose por impactos, regla de Jose; esto valida
+    y solo corrige con evidencia fuerte)."""
+    filas = []
+    for k, v in (estrategias or {}).items():
+        try:
+            iv, t = float(k), float(v.get("tiempo_s", 0))
+            rec, xp = float(v.get("recursos", 0)), float(
+                v.get("xp", 0))
+        except Exception:
+            continue
+        if t < 300 or iv <= 0:
+            continue
+        filas.append({"intervalo": iv, "tiempo_s": t,
+                      "recursos_hora": rec / t * 3600,
+                      "xp_hora": xp / t * 3600,
+                      "impactos_s": (float(v.get("impactos", 0))
+                                     / t if v.get("impactos")
+                                     else None)})
+    if len(filas) < 2:
+        return {"recomendado": None, "filas": filas,
+                "razon": "menos de 2 estrategias con >=300 s "
+                         "medidos: no se decide produccion aun"}
+    xp_por_rec = [f["xp_hora"] / f["recursos_hora"]
+                   for f in filas if f["recursos_hora"] > 0]
+    escala = (sorted(xp_por_rec)[len(xp_por_rec) // 2]
+              if xp_por_rec else 0) or 1.0
+    for f in filas:
+        f["produccion"] = round(
+            f["recursos_hora"] + f["xp_hora"] / escala, 2)
+    mejor = max(filas, key=lambda f: f["produccion"])
+    actual = next((f for f in filas if intervalo_actual
+                   and abs(f["intervalo"] - intervalo_actual)
+                   < 0.03), None)
+    if actual is None or mejor is actual:
+        return {"recomendado": None, "filas": filas,
+                "razon": "la estrategia actual ya es la mejor "
+                         "medida o no tiene medicion comparable"}
+    ventaja = mejor["produccion"] / max(1e-9, actual["produccion"])
+    if ventaja <= 1.15:
+        return {"recomendado": None, "filas": filas,
+                "razon": "ventaja %.0f%% <= 15%%: ruido, no se "
+                         "cambia" % ((ventaja - 1) * 100)}
+    return {"recomendado": mejor["intervalo"], "filas": filas,
+            "razon": "produccion +%.0f%% medida en >=300 s por "
+                     "estrategia" % ((ventaja - 1) * 100)}
+
+def _frecuencia_recogida_s(drops_visibles, fallos_recientes=0):
+    """Cada cuanto recoger: 10 s de Jose por defecto; antes si
+    se acumulan drops (>=6: 5 s, no dejar tirados), despues si
+    fallan clics (15 s, menos interrupcion). Acotado 5-15."""
+    if fallos_recientes >= 2:
+        return 15.0
+    if drops_visibles >= 6:
+        return 5.0
+    return 10.0
 
 def _huella_escena(frame):
     """Huella del lugar: rejilla 16x9 de colores cuantizados
@@ -4353,7 +4468,7 @@ def _verificar_cdp(puerto):
 # título, tamaño de ventana y canvas. Si el puerto no abre o no
 # expone nada útil, se sigue jugando por pantalla igual que antes.
 _CDP_EXPR_LECTURA = (
-    "(()=>{const re=/minigame|dart|hoop|basketball|cooldown/i;"
+    "(()=>{const re=/minigame|dart|hoop|basketball|cooldown|mining|chopping|woodcutting|ore|log|skill|exp/i;"
     "const g={};let _n=0;"
     "for(const k of Object.keys(window).slice(0,3000)){"
     "if(_n>=40)break;"
@@ -5745,7 +5860,8 @@ class App:
                 "avisos_previos": {}, "avisos_recientes": [],
                 "ores_avisos_total": 0, "ores_avisos_por_tipo": {},
                 "xp_avisos_total": 0, "xp_por_golpe_muestras": [],
-                "xp_ultima_lectura": None, "golpes_estimados": 0}
+                "xp_ultima_lectura": None, "golpes_estimados": 0,
+                "por_familia": {}}
 
     def _selftest(self):
         log("AUTOPRUEBA", python=sys.version.split()[0], plataforma=platform.platform(),
@@ -6446,15 +6562,31 @@ class App:
             tasas=_tasas_mineria(self._stats_mineria,ahora)
             def _fmt(v):
                 return "{:,}".format(v) if v is not None else "—"
+            _perfil_ui = self._perfil_actual() or {}
+            _fam_ui = _familia_recurso(getattr(
+                self, "_recurso_actual", None))
+            _act_ui = ACTIVIDADES_RECOLECCION.get(
+                _fam_ui, {}).get("etiqueta", "Sin detectar")
+            _cal_ui = _perfil_ui.get("cal") or {}
+            _fila_ui = (_cal_ui.get("tabla") or {}).get(
+                str(_cal_ui.get("elegido"))) or {}
+            _golpes_ui = _fila_ui.get("impactos_s")
             self.mineria_ahora_label.set(
-                "%s recurso/hora · %s Exp/hora\n"
-                "Recogidos %s · Exp ganada %s · Ctrl %.2f s"
-                %(_fmt(round(tasas["ores_hora"]))
+                "%s · %s · aprendizaje %d%%\n"
+                "%s recurso/hora · %s Exp/hora · recogidos %s\n"
+                "Exp %s · golpes %s/s · Ctrl optimo %.2f s"
+                %(_act_ui,
+                  getattr(self, "_recurso_actual", None)
+                  or "recurso sin leer",
+                  round(_confianza_perfil(_perfil_ui) * 100),
+                  _fmt(round(tasas["ores_hora"]))
                   if tasas["ores_hora"] is not None else "—",
                   _fmt(tasas["xp_hora"]),
                   _fmt(tasas["ores_total"])
                   if tasas["tiempo_minando_s"]>0 else "—",
                   _fmt(tasas["xp_ganada"]),
+                  ("%.2f" % _golpes_ui
+                   if _golpes_ui is not None else "—"),
                   self._mineria_intervalo_base()))
         except Exception as e:
             self._error_ui_una_vez("mockup", e)
@@ -7932,7 +8064,10 @@ class App:
                             "tiempo_s", "pulsaciones",
                             "recursos_total", "recursos_por_tipo",
                             "xp_total", "drops_recogidos",
-                            "drops_no_recogidos", "ultimo_uso")}
+                            "drops_no_recogidos", "ultimo_uso",
+                            "herramienta_inferida", "apariencias",
+                            "zonas_aparicion", "estrategias",
+                            "animacion", "recogida")}
                         | {"cal_elegido": (v.get("cal") or {}).get(
                                "elegido"),
                            "cal_confianza": (v.get("cal") or {}).get(
@@ -7944,6 +8079,18 @@ class App:
                                "zona_golpe_frac")}
                         for k, v in self._perfiles_minar_talar(
                         ).items() if isinstance(v, dict)},
+                    "confianza_actual": _confianza_perfil(
+                        self._perfil_actual()),
+                    "candidatos_desconocidos": getattr(
+                        self, "_drops_candidatos_diag", []),
+                    "evaluacion_estrategias":
+                        _evaluar_estrategias_produccion(
+                            (self._perfil_actual() or {}).get(
+                                "estrategias"),
+                            self._mineria_intervalo_base()),
+                    "por_familia": (getattr(
+                        self, "_stats_mineria", {}) or {}).get(
+                            "por_familia", {}),
                     "nota": "aprendizaje por lugar+recurso: cada "
                             "perfil tiene su zona de golpe, "
                             "umbrales, tabla/elegido y totales; "
@@ -11825,7 +11972,75 @@ class App:
                     "x": (x + w * (j + 0.5) / k) * esc_x,
                     "y": (y + h / 2) * esc_y,
                     "confianza": round(brillante, 3), "tipo": tipo,
-                    "fuente": "contorno"})
+                    "fuente": "contorno",
+                    "descriptor": _descriptor_drop(
+                        media, w / k, h, brillante),
+                    "solapados": k})
+        # Recurso desconocido (otra forma/tamano/color): contorno
+        # relajado solo se promueve si su apariencia coincide con
+        # una aprendida de drops verificados, o si el mismo
+        # candidato estable aparece 3 escaneos seguidos en el
+        # mismo sitio (un brillo de fondo no se queda quieto asi
+        # junto al nodo). Sin promover: queda evidencia en el
+        # diagnostico, no se clica a ciegas.
+        perfil = self._perfil_actual()
+        aprendidas = (perfil or {}).get("apariencias") or []
+        estables = getattr(self, "_drops_candidatos", None)
+        if estables is None:
+            estables = self._drops_candidatos = {}
+        vistos_ahora = set()
+        for i in range(1, n):
+            x, y, w, h, a = (int(v) for v in stats[i])
+            if not (12 <= h <= 36 and 10 <= w <= 90 and a >= 30):
+                continue
+            if a / (w * h) > 0.35:
+                continue
+            cx, cy = x + w / 2, y + h / 2
+            if _motivo_zona_prohibida_mineria(
+                    cx, cy, Wn, Hn,
+                    inv_abierto=bool(self._mineria_inv_abierto),
+                    panel_chat=getattr(
+                        self, "_mineria_panel_chat", False)):
+                continue
+            if any(abs(d["x"] / esc_x - cx) < 14
+                   and abs(d["y"] / esc_y - cy) < 14
+                   for d in drops):
+                continue
+            sub = norm[y:y + h, x:x + w].astype(int)
+            interior = sub[negro[y:y + h, x:x + w] == 0]
+            if len(interior) < 25:
+                continue
+            brillante = float((interior.max(axis=1) > 150).mean())
+            if brillante < 0.45:
+                continue
+            desc = _descriptor_drop(interior.mean(axis=0), w, h,
+                                    brillante)
+            conocida = any(
+                (_d := _distancia_descriptor(
+                    desc, ap.get("descriptor"))) is not None
+                and _d <= 0.12 for ap in aprendidas)
+            spot = (round(cx / 18), round(cy / 18))
+            vistos_ahora.add(spot)
+            veces = estables.get(spot, {}).get("veces", 0) + 1 \
+                if spot in estables else 1
+            estables[spot] = {"veces": veces,
+                              "descriptor": desc,
+                              "pos": [round(cx), round(cy)]}
+            if conocida or veces >= 3:
+                drops.append({
+                    "x": cx * esc_x, "y": cy * esc_y,
+                    "confianza": round(brillante, 3),
+                    "tipo": "desconocido",
+                    "fuente": ("apariencia_aprendida" if conocida
+                               else "candidato_estable"),
+                    "descriptor": desc, "solapados": 1})
+        for spot in list(estables):
+            if spot not in vistos_ahora:
+                del estables[spot]
+        self._drops_candidatos_diag = [
+            {"pos": v["pos"], "veces": v["veces"],
+             "descriptor": v["descriptor"]}
+            for v in list(estables.values())[:12]]
         if drops:
             self._mineria_mejor_conf = max(d["confianza"]
                                            for d in drops)
@@ -11957,6 +12172,37 @@ class App:
         vieja = self._contexto_clave_actual
         if vieja == clave:
             return
+        # segmentar: tiempo/pulsaciones del tramo van al perfil
+        # viejo, no al final de la sesion (mezclaba minar/talar)
+        if vieja and getattr(self, "_mineria_activa", False):
+            perfil_viejo = self._perfiles_minar_talar().get(vieja)
+            if isinstance(perfil_viejo, dict):
+                desde = getattr(self, "_segmento_desde", None) \
+                    or getattr(self, "_mineria_desde", ahora)
+                perfil_viejo["tiempo_s"] = round(float(
+                    perfil_viejo.get("tiempo_s", 0)) + max(
+                        0.0, ahora - desde), 1)
+                perfil_viejo["pulsaciones"] = int(
+                    perfil_viejo.get("pulsaciones", 0)) + max(
+                        0, int(getattr(
+                            self, "_ctrl_pulsaciones", 0)) - int(
+                            getattr(self,
+                                    "_segmento_pulsaciones", 0)))
+        self._segmento_desde = ahora
+        self._segmento_pulsaciones = int(getattr(
+            self, "_ctrl_pulsaciones", 0))
+        # XP de barra es por skill: al cambiar familia no se
+        # hereda el delta de la otra
+        fam_nueva = (self._perfiles_minar_talar().get(clave)
+                     or {}).get("familia")
+        if fam_nueva and fam_nueva != getattr(
+                self, "_familia_xp_barra", None):
+            self._familia_xp_barra = fam_nueva
+            stats = getattr(self, "_stats_mineria", None)
+            if isinstance(stats, dict):
+                stats["xp_inicial"] = None
+                stats["xp_actual"] = None
+                stats["xp_ganada_barra"] = None
         if getattr(self, "_cal", None):
             self._mineria_cal_persistir(completa=False)
             self._cal = None
@@ -12119,6 +12365,13 @@ class App:
             "recursos_total": 0, "recursos_por_tipo": {},
             "xp_total": 0, "drops_recogidos": 0,
             "drops_no_recogidos": 0, "creado": ahora,
+            "herramienta_inferida": ACTIVIDADES_RECOLECCION.get(
+                _familia_recurso(recurso) if recurso else
+                "recurso", {}).get("herramienta"),
+            "apariencias": [], "zonas_aparicion": {},
+            "estrategias": {}, "animacion": {},
+            "recogida": {"clics": 0, "verificados": 0,
+                         "fallidos": 0, "inaccesibles": 0},
             "ultimo_uso": ahora}
         while len(perfiles) > MINAR_TALAR_MAX_PERFILES:
             victimas = [k for k in perfiles if k != clave]
@@ -12134,6 +12387,45 @@ class App:
         self._contexto_cambiar(clave, ahora, "lugar_nuevo",
                                distancia)
         return clave
+
+    def _estrategia_sumar(self, campo, n):
+        """Produccion real por intervalo en el perfil actual:
+        comparar estrategias con datos, no asumir que Ctrl mas
+        rapido produce mas."""
+        perfil = self._perfil_actual()
+        if perfil is None or getattr(self, "_cal", None):
+            return
+        iv = "%.2f" % float(getattr(
+            self, "_ctrl_intervalo", 0.5) or 0.5)
+        est = perfil.setdefault("estrategias", {}) \
+            .setdefault(iv, {"tiempo_s": 0.0, "recursos": 0,
+                             "xp": 0, "impactos": 0})
+        est[campo] = est.get(campo, 0) + n
+
+    def _aprender_apariencia_drop(self, descriptor, x_frac,
+                                  y_frac):
+        """Solo drops VERIFICADOS recogidos ensenan apariencia y
+        zona de aparicion; un candidato falso no contamina."""
+        perfil = self._perfil_actual()
+        if perfil is None or not descriptor:
+            return
+        aps = perfil.setdefault("apariencias", [])
+        for ap in aps:
+            d = _distancia_descriptor(descriptor,
+                                      ap.get("descriptor"))
+            if d is not None and d <= 0.12:
+                n = int(ap.get("n", 1))
+                ap["descriptor"] = [
+                    round((float(a) * n + float(b)) / (n + 1), 3)
+                    for a, b in zip(ap["descriptor"], descriptor)]
+                ap["n"] = n + 1
+                break
+        else:
+            aps.append({"descriptor": descriptor, "n": 1})
+            del aps[:-8]
+        zona = "%d,%d" % (int(x_frac * 8), int(y_frac * 6))
+        zonas = perfil.setdefault("zonas_aparicion", {})
+        zonas[zona] = int(zonas.get(zona, 0)) + 1
 
     def _mineria_sesiones_contexto(self):
         perfil = self._perfil_actual()
@@ -12171,8 +12463,13 @@ class App:
         """Intervalo fijado por Jose con los botones -/+ de la
         tarjeta MINERIA, o None si nunca lo toco. Manda sobre
         la calibracion automatica: esta no lo pisa."""
-        guardado = (getattr(self, "cfg", {}) or {}).get(
-            "mineria_ctrl_manual_s")
+        cfg = getattr(self, "cfg", {}) or {}
+        por_familia = cfg.get("minar_talar_manual_s") or {}
+        fam = _familia_recurso(getattr(
+            self, "_recurso_actual", None))
+        guardado = por_familia.get(fam)
+        if guardado is None and fam == "minar":
+            guardado = cfg.get("mineria_ctrl_manual_s")
         if guardado is None:
             return None
         try:
@@ -12203,7 +12500,13 @@ class App:
                      "se corta y no pisa su valor")
             self._cal = None
             self._cal_prev_zona = None
-        self.cfg["mineria_ctrl_manual_s"] = nuevo
+        fam = _familia_recurso(getattr(
+            self, "_recurso_actual", None))
+        if fam not in ("minar", "talar"):
+            fam = "minar"
+        self.cfg.setdefault("minar_talar_manual_s", {})[fam] = nuevo
+        if fam == "minar":
+            self.cfg["mineria_ctrl_manual_s"] = nuevo
         self._ctrl_intervalo_base = nuevo
         self._ctrl_intervalo = nuevo
         ahora = time.time()
@@ -12888,11 +13191,34 @@ class App:
         if perfil is not None:
             perfil["tiempo_s"] = round(
                 float(perfil.get("tiempo_s", 0.0)) + max(
-                    0.0, time.time() - self._mineria_desde), 1)
+                    0.0, time.time() - (getattr(
+                        self, "_segmento_desde", None)
+                        or self._mineria_desde)), 1)
             perfil["pulsaciones"] = int(
-                perfil.get("pulsaciones", 0)) + int(
-                    self._ctrl_pulsaciones)
+                perfil.get("pulsaciones", 0)) + max(
+                    0, int(self._ctrl_pulsaciones) - int(
+                        getattr(self,
+                                "_segmento_pulsaciones", 0)))
             perfil["ultimo_uso"] = time.time()
+            iv = "%.2f" % float(getattr(
+                self, "_ctrl_intervalo", 0.5) or 0.5)
+            est = perfil.setdefault("estrategias", {}) \
+                .setdefault(iv, {"tiempo_s": 0.0, "recursos": 0,
+                                 "xp": 0, "impactos": 0})
+            est["tiempo_s"] = round(float(
+                est.get("tiempo_s", 0)) + max(
+                    0.0, time.time() - self._mineria_desde), 1)
+            cal = perfil.get("cal") or {}
+            tabla = cal.get("tabla") or {}
+            fila = tabla.get(str(cal.get("elegido"))) or {}
+            if fila:
+                perfil["animacion"] = {
+                    "impactos_s": fila.get("impactos_s"),
+                    "fraccion_respuesta": fila.get("fraccion"),
+                    "latencia_mediana_s": fila.get(
+                        "latencia_mediana"),
+                    "herramienta_inferida": perfil.get(
+                        "herramienta_inferida")}
             try:
                 self._persistir()
             except Exception:
@@ -12940,6 +13266,8 @@ class App:
             self._ctrl_intervalo = self._ctrl_intervalo_base
             self._ctrl_proximo = ahora
             self._ctrl_pulsaciones = 0
+            self._segmento_desde = ahora
+            self._segmento_pulsaciones = 0
             self._mineria_clics = 0
             self._mineria_detectados = 0
             self._mineria_vistos = 0
@@ -13069,6 +13397,15 @@ class App:
                             self._mineria_no_recogidos += 1
                             self._perfil_sumar(
                                 "drops_no_recogidos")
+                            _pf = self._perfil_actual()
+                            if _pf is not None:
+                                _rec = _pf.setdefault(
+                                    "recogida", {})
+                                _rec["fallidos"] = int(
+                                    _rec.get("fallidos", 0)) + 1
+                                _rec["inaccesibles"] = int(
+                                    _rec.get(
+                                        "inaccesibles", 0)) + 1
                             if len(self._mineria_sitios_no_recogidos) >= 2:
                                 self._mineria_recogida_pausa_hasta = (
                                     ahora + 300.0)
@@ -13094,6 +13431,11 @@ class App:
                     else:
                         self._mineria_recogidos += 1
                         self._perfil_sumar("drops_recogidos")
+                        if len(pend) > 5 and pend[5]:
+                            self._aprender_apariencia_drop(
+                                pend[5],
+                                px / max(1, frame.shape[1]),
+                                py / max(1, frame.shape[0]))
                         self._mineria_sitios_no_recogidos = set()
                         self._mineria_recogida_pausa_hasta = 0.0
                         # ore ganado verificado, por tipo; el sitio
@@ -13180,7 +13522,9 @@ class App:
                     candidatos = _mineria_rafaga_sin_duplicados(
                         candidatos)
                     self._mineria_recogida_proxima = (
-                        ahora + MINERIA_RECOGIDA_CADA_S)
+                        ahora + _frecuencia_recogida_s(
+                            len(drops),
+                            self._mineria_no_recogidos))
                     _pendientes = []
                     for intentos, _x, spot, mineral in candidatos[:12]:
                         if intentos == 0:
@@ -13217,7 +13561,8 @@ class App:
                             _pendientes.append((
                                 mineral["x"], mineral["y"],
                                 mineral.get("tipo", "otro"), spot,
-                                intentos + 1))
+                                intentos + 1,
+                                mineral.get("descriptor")))
                             self._mineria_clics += 1
                             if getattr(self, "_cal", None):
                                 self._cal["clics_mineral"] += 1
@@ -13438,7 +13783,8 @@ class App:
                                "texto": texto})
                 continue
             m = re.fullmatch(
-                r"\+(\d+)([A-Z]+)(ORE|LOG|LOGS)", texto)
+                r"\+(\d+)([A-Z]+)(ORE|LOG|LOGS|FIBRES|FIBERS|"
+                r"ROLLS|HIVE|LEAVES)", texto)
             if m:
                 avisos.append({
                     "tipo": _normalizar_tipo_recurso(
@@ -13551,8 +13897,8 @@ class App:
             # estan) debe llegar al OCR para contar el log y
             # aprender esos glifos; antes EXP leido los borraba.
             lineas_recurso = {i for i, c in enumerate(crudas)
-                              if "?" in c and ("LOG" in c
-                                               or "ORE" in c)}
+                              if "?" in c and any(
+                                  suf in c for suf in _RECURSO_SUFIJOS)}
             if lineas_recurso:
                 ys = []
                 for linea in lineas:
@@ -13587,6 +13933,15 @@ class App:
         for tipo, delta in deltas.items():
             if tipo == "EXP":
                 self._perfil_sumar("xp_total", delta)
+                self._estrategia_sumar("xp", delta)
+                fam_xp = _familia_recurso(getattr(
+                    self, "_recurso_actual", None))
+                if fam_xp in ("minar", "talar"):
+                    pf = stats.setdefault("por_familia", {}) \
+                        .setdefault(fam_xp, {"recursos": 0,
+                                             "xp": 0,
+                                             "por_tipo": {}})
+                    pf["xp"] += delta
                 stats["xp_avisos_total"] = stats.get(
                     "xp_avisos_total", 0) + delta
                 muestras = stats.setdefault(
@@ -13608,6 +13963,14 @@ class App:
                         "recursos_por_tipo", {})
                     por_tipo_p[tipo] = \
                         por_tipo_p.get(tipo, 0) + delta
+                fam = _familia_recurso(tipo)
+                pf = stats.setdefault("por_familia", {}) \
+                    .setdefault(fam, {"recursos": 0, "xp": 0,
+                                      "por_tipo": {}})
+                pf["recursos"] += delta
+                pf["por_tipo"][tipo] = pf["por_tipo"].get(
+                    tipo, 0) + delta
+                self._estrategia_sumar("recursos", delta)
                 stats["ores_avisos_total"] = stats.get(
                     "ores_avisos_total", 0) + delta
                 por_tipo = stats.setdefault(
