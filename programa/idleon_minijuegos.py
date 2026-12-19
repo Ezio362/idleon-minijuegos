@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-53"
+PROGRAMA_VERSION = "2026.12.18-54"
 
 def _ram_proceso_mb():
     """RAM residente del proceso en MB o None (sin inventar).
@@ -525,8 +525,7 @@ MINERIA_CAL_ZONA = (0.05, 0.10, 0.65, 0.85)
 # que el drop desapareció; si sigue, se reintenta con pequeños
 # desplazamientos y luego se deja ese sitio en pausa, sin insistir
 # infinito ni abandonar los demás drops.
-MINERIA_DROP_OFFSETS = [(0, 0), (0, 4), (-4, 2), (4, 2), (0, -4),
-                        (-6, -2), (6, -2)]
+MINERIA_DROP_OFFSETS = [(0, 0), (0, 4)]  # v54: 1 reintento max, no rafaga sobre escenario
 MINERIA_DROP_PAUSA_SITIO_S = 30.0
 MINERIA_PLANTILLA_OFFSET = {"oro": (-5, 9), "gris": (0, 2)}
 
@@ -8737,7 +8736,7 @@ class App:
                     "confianza_actual": _confianza_perfil(
                         self._perfil_actual()),
                     "candidatos_desconocidos": getattr(self, "_drops_candidatos_diag", []),
-                    "descartes_drops": getattr(self,"_drops_descartes",[]),
+                    "descartes_drops": getattr(self,"_drops_descartes",[]),"recogida_eventos": getattr(self,"_recogida_eventos",[])[-30:],"apariencias_cuarentena": sum(1 for v in self._perfiles_minar_talar().values() if isinstance(v,dict) for a in (v.get("apariencias") or []) if not a.get("verificada_v54")),
                     "drops_sin_recoger": getattr(self,"_mineria_ultimos_drops",[]),
                     "pausas_recogida": {"inventario_hasta_en_s": round(max(0.0,getattr(self,"_mineria_recogida_pausa_hasta",0)-time.time()),1),"sitios_pausa": len(getattr(self,"_mineria_sitio_pausa",{}) or {}),"proxima_en_s": round(max(0.0,getattr(self,"_mineria_recogida_proxima",0)-time.time()),1)},
                     "evaluacion_estrategias":
@@ -12585,6 +12584,19 @@ class App:
         _h=_huella_escena(norm);_hb=getattr(self,'_drop_fondo_huella',None)
         if _h and _hb and sum(abs(a-b) for a,b in zip(_h,_hb))/len(_h)>0.45:
             self._drop_fondo=norm.copy();self._drop_fondo_huella=_h;self._drop_fondo_t=time.time();self._temporal_spots={};return []
+        # v54 compensacion camara: desplazamiento global por
+        # correlacion de fase; si la camara se movio, el fondo
+        # se desplaza igual y lo estatico del escenario no
+        # aparece como objeto nuevo. Sin respuesta fiable: reset.
+        try:
+            _g1=cv2.cvtColor(base,cv2.COLOR_RGB2GRAY).astype('float32');_g2=cv2.cvtColor(norm,cv2.COLOR_RGB2GRAY).astype('float32')
+            (_sx,_sy),_resp=cv2.phaseCorrelate(_g1,_g2)
+        except Exception:
+            _sx=_sy=0.0;_resp=1.0
+        if _resp>=0.25 and (abs(_sx)>60 or abs(_sy)>60):
+            self._drop_fondo=norm.copy();self._drop_fondo_t=time.time();self._temporal_spots={};return []
+        if _resp>=0.25 and (abs(_sx)>=2 or abs(_sy)>=2):
+            _M=np.float32([[1,0,_sx],[0,1,_sy]]);base=cv2.warpAffine(base,_M,(Wn,Hn),borderMode=cv2.BORDER_REPLICATE)
         dif=cv2.absdiff(norm,base).max(axis=2)
         if float((dif>35).mean())>0.18:
             self._drop_fondo=norm.copy();self._drop_fondo_t=time.time();return []
@@ -12599,7 +12611,7 @@ class App:
             if cy>Hn*0.84 or not(10<=w<=90 and 10<=h<=42 and a>=60): continue
             if a/(w*h)<0.35: continue
             if _motivo_zona_prohibida_mineria(cx,cy,Wn,Hn,inv_abierto=bool(self._mineria_inv_abierto),panel_chat=getattr(self,'_mineria_panel_chat',False)): continue
-            if any(abs(d['x']-cx)<16 and abs(d['y']-cy)<16 for d in existentes): continue
+            if any(d.get('clicable') and abs(d['x']-cx)<16 and abs(d['y']-cy)<16 for d in existentes): continue  # v54 contorno no clicable no bloquea corroboracion
             sub=norm[y:y+h,x:x+w].astype(int);m=lab[y:y+h,x:x+w]==i
             if m.sum()<40: continue
             if float((sub.max(axis=2)<45).mean())<0.08: continue
@@ -12607,9 +12619,16 @@ class App:
             if media.max()<60: continue
             br=float((sub[m].max(axis=1)>150).mean())
             spot=(round(cx/18),round(cy/18));_vistos.add(spot);prev=getattr(self,'_temporal_spots',{}) or {}
-            veces=prev.get(spot,0)+1;self._temporal_spots={**prev,spot:veces}
-            if veces<2: continue
-            out.append({'x':cx,'y':cy,'confianza':round(min(.95,.55+a/(w*h)*.4),3),'tipo':'log' if media[0]-media[2]>25 and media[0]<180 else 'desconocido','fuente':'temporal_nuevo','descriptor':_descriptor_drop(media,w,h,br),'solapados':1})
+            _pr=prev.get(spot) or {}
+            # estatico de verdad: centro y tamano estables entre
+            # scans; animacion/personaje se mueve o cambia forma
+            if _pr and (abs(_pr.get('cx',cx)-cx)>6 or abs(_pr.get('cy',cy)-cy)>6 or abs(_pr.get('w',w)-w)>8 or abs(_pr.get('h',h)-h)>8):
+                veces=1
+            else:
+                veces=int(_pr.get('veces',0))+1
+            self._temporal_spots={**prev,spot:{'veces':veces,'cx':cx,'cy':cy,'w':w,'h':h}}
+            if veces<3: continue
+            out.append({'x':cx,'y':cy,'confianza':round(min(.92,.62+a/(w*h)*.3),3),'tipo':'log' if media[0]-media[2]>25 and media[0]<180 else 'desconocido','fuente':'temporal_nuevo','descriptor':_descriptor_drop(media,w,h,br),'solapados':1,'clicable':True,'motivo':'aparecio vs fondo compensado y estatico 3 scans'})
         self._temporal_spots={k:v for k,v in (getattr(self,'_temporal_spots',{}) or {}).items() if k in _vistos}
         return out
 
@@ -12682,8 +12701,13 @@ class App:
                 drops.append({
                     "x": (x + w * (j + 0.5) / k) * esc_x,
                     "y": (y + h / 2) * esc_y,
-                    "confianza": round(max(brillante,0.65 if _marron else 0),3), "tipo": tipo,
+                    "confianza": round(brillante,3), "tipo": tipo,
                     "fuente": "contorno",
+                    # v54: marron de escenario == marron de log;
+                    # contorno marron solo NO se clica (abandona
+                    # el arbol). Necesita corroboracion temporal.
+                    "clicable": bool(brillante>=0.70 and not _marron),
+                    "motivo": ("contorno brillante validado" if brillante>=0.70 and not _marron else "marron_sin_corroborar_no_clic"),
                     "descriptor": _descriptor_drop(
                         media, w / k, h, brillante),
                     "solapados": k})
@@ -12695,7 +12719,7 @@ class App:
         # junto al nodo). Sin promover: queda evidencia en el
         # diagnostico, no se clica a ciegas.
         perfil = self._perfil_actual()
-        aprendidas = [a for a in ((perfil or {}).get('apariencias') or []) if a.get('fuente') in ('contorno','temporal_nuevo','apariencia_aprendida')]
+        aprendidas = [a for a in ((perfil or {}).get('apariencias') or []) if a.get('fuente')=='temporal_nuevo' and a.get('verificada_v54')]  # v54 cuarentena: apariencias previas contaminadas por UI/escenario no promueven
         estables = getattr(self, "_drops_candidatos", None)
         if estables is None:
             estables = self._drops_candidatos = {}
@@ -12743,6 +12767,8 @@ class App:
                 drops.append({
                     "x": cx * esc_x, "y": cy * esc_y,
                     "confianza": round(brillante, 3),
+                    "clicable": bool(brillante>=0.60),
+                    "motivo": "apariencia verificada v54",
                     "tipo": "desconocido",
                     "fuente": ("apariencia_aprendida" if conocida
                                else "candidato_estable"),
@@ -12755,7 +12781,12 @@ class App:
              "descriptor": v["descriptor"]}
             for v in list(estables.values())[:12]]
         for _td in self._drops_temporales(norm,drops):
-            _td['x']*=(W/Wn);_td['y']*=(H/Hn);drops.append(_td)
+            _td['x']*=(W/Wn);_td['y']*=(H/Hn)
+            _cerca=[d for d in drops if abs(d['x']-_td['x'])<20 and abs(d['y']-_td['y'])<20]
+            if _cerca:
+                _d=_cerca[0];_d['clicable']=True;_d['fuente']='temporal_nuevo';_d['confianza']=max(_d['confianza'],_td['confianza']);_d['motivo']='contorno corroborado por aparicion temporal estatica';_d['descriptor']=_td.get('descriptor') or _d.get('descriptor')
+            else:
+                drops.append(_td)
         if drops:
             self._mineria_mejor_conf = max(d["confianza"]
                                            for d in drops)
@@ -12795,7 +12826,8 @@ class App:
         if conf < MINERAL_UMBRAL:
             return []
         ox, oy = MINERIA_PLANTILLA_OFFSET.get(tipo, (0, 0))
-        return [{"x": (x + tw / 2 + ox) * esc_x,
+        return [{"clicable": True, "motivo": "plantilla mineral",
+                 "x": (x + tw / 2 + ox) * esc_x,
                  "y": (y + th / 2 + oy) * esc_y,
                  "confianza": round(conf, 3), "tipo": tipo,
                  "fuente": "plantilla"}]
@@ -13129,6 +13161,7 @@ class App:
             d = _distancia_descriptor(descriptor,
                                       ap.get("descriptor"))
             if d is not None and d <= 0.12:
+                if fuente=="temporal_nuevo": ap["verificada_v54"]=True;ap["fuente"]=fuente
                 n = int(ap.get("n", 1))
                 ap["descriptor"] = [
                     round((float(a) * n + float(b)) / (n + 1), 3)
@@ -13136,7 +13169,7 @@ class App:
                 ap["n"] = n + 1
                 break
         else:
-            aps.append({"descriptor": descriptor, "n": 1, "fuente": fuente})
+            aps.append({"descriptor": descriptor, "n": 1, "fuente": fuente, "verificada_v54": fuente=="temporal_nuevo"})
             del aps[:-8]
         zona = "%d,%d" % (int(x_frac * 8), int(y_frac * 6))
         zonas = perfil.setdefault("zonas_aparicion", {})
@@ -14086,9 +14119,7 @@ class App:
                         continue
                     _vistos_spot.add(_sp)
                     _pends_unicos.append(_p)
-                if not getattr(self,'_mineria_diag_despues',False):
-                    self._mineria_diag_despues=True
-                    self._queue_annotated(frame,"mineria","mineria-recogida-despues",{"minerales":self._mineria_ultimos_drops})
+                self._queue_annotated(frame,"mineria","mineria-recogida-despues",{"minerales":self._mineria_ultimos_drops,"pendientes":[[round(q[0]),round(q[1])] for q in _pends_unicos]})
                 for pend in _pends_unicos:
                     px, py = pend[0], pend[1]
                     tipo_pend = pend[2] if len(pend) > 2 else "otro"
@@ -14097,6 +14128,15 @@ class App:
                         log("MINERIA_DROP_SIN_VERIFICAR",
                             nota="inventario abierto: no cuento recogido")
                         self._mineria_pendiente = _pends
+                    elif len(pend)>7 and pend[7] and _huella_escena(frame) and sum(abs(a-b) for a,b in zip(_huella_escena(frame),pend[7]))/len(pend[7])>0.45:
+                        # v54: escena/camara/personaje se movio:
+                        # desaparicion NO es recogida, no aprende,
+                        # cancela siguientes clics (pausa 60 s)
+                        self._mineria_recogida_pausa_hasta=ahora+60.0
+                        log("MINERIA_INTERRUPCION_ACTIVIDAD",pos=[round(px),round(py)],contexto=getattr(self,"_contexto_clave_actual",None),nota="escena cambio tras clic: posible abandono de actividad; no cuento recogido, no aprendo, pauso recogida 60 s y sigo Ctrl; no clico arbol a ciegas")
+                        _ev=getattr(self,"_recogida_eventos",None)
+                        if _ev is None:_ev=self._recogida_eventos=[]
+                        _ev.append({"t":round(ahora,1),"pos":[round(px),round(py)],"resultado":"interrupcion_escena_sin_verificar"})
                     elif any(abs(d["x"] - px) < 14 and abs(d["y"] - py) < 14
                            for d in drops):
                         log("MINERIA_DROP_SIGUE", pos=[round(px),
@@ -14194,6 +14234,11 @@ class App:
                     self._mineria_detectados, len(drops))
                 candidatos = []
                 for d in drops:
+                    if not d.get("clicable", False):
+                        if ahora-getattr(self,"_mineria_abstencion_log_t",0)>30:
+                            self._mineria_abstencion_log_t=ahora
+                            log("MINERIA_ABSTENCION_CLIC",pos=[round(d["x"]),round(d["y"])],tipo=d.get("tipo"),confianza=d.get("confianza"),fuente=d.get("fuente"),motivo=d.get("motivo"),nota="incierto: prefiero dejarlo tirado a interrumpir produccion")
+                        continue
                     spot = (round(d["x"] / 18), round(d["y"] / 18))
                     if ahora < self._mineria_sitio_pausa.get(spot, 0):
                         continue
@@ -14252,11 +14297,9 @@ class App:
                         ahora + _frecuencia_recogida_s(
                             len(drops),
                             self._mineria_no_recogidos))
-                    if not getattr(self,'_mineria_diag_antes',False):
-                        self._mineria_diag_antes=True
-                        self._queue_annotated(frame,"mineria","mineria-recogida-antes",{"minerales":self._mineria_ultimos_drops,"descartes":getattr(self,'_drops_descartes',[])[:12]})
+                    self._queue_annotated(frame,"mineria","mineria-recogida-antes",{"minerales":self._mineria_ultimos_drops,"descartes":getattr(self,'_drops_descartes',[])[:12],"elegido":[round(candidatos[0][3]["x"]),round(candidatos[0][3]["y"])],"confianza":candidatos[0][3].get("confianza"),"motivo":candidatos[0][3].get("motivo"),"contexto":getattr(self,"_contexto_clave_actual",None)})
                     _pendientes = []
-                    for intentos, _x, spot, mineral in candidatos[:12]:
+                    for intentos, _x, spot, mineral in candidatos[:1]:  # v54 un clic y verificar, sin rafaga
                         if intentos == 0:
                             self._mineria_vistos += 1
                         ox, oy = MINERIA_DROP_OFFSETS[
@@ -14269,7 +14312,7 @@ class App:
                                   round(mineral["y"])],
                             visibles=len(drops), intento=intentos + 1,
                             confianza=mineral["confianza"],
-                            fuente=mineral.get("fuente"),
+                            fuente=mineral.get("fuente"),motivo=mineral.get("motivo"),contexto=getattr(self,"_contexto_clave_actual",None),
                             nota="recogida cada %.0f s: clic y sigo "
                                  "con Ctrl a su ritmo, sin pausar la "
                                  "mineria" % MINERIA_RECOGIDA_CADA_S)
@@ -14292,7 +14335,11 @@ class App:
                                 mineral["x"], mineral["y"],
                                 mineral.get("tipo", "otro"), spot,
                                 intentos + 1,
-                                mineral.get("descriptor"), mineral.get('fuente')))
+                                mineral.get("descriptor"), mineral.get('fuente'),
+                                _huella_escena(frame)))
+                            _ev=getattr(self,"_recogida_eventos",None)
+                            if _ev is None:_ev=self._recogida_eventos=[]
+                            _ev.append({"t":round(ahora,1),"pos":[round(cx),round(cy)],"tipo":mineral.get("tipo"),"confianza":mineral.get("confianza"),"fuente":mineral.get("fuente"),"motivo":mineral.get("motivo"),"contexto":getattr(self,"_contexto_clave_actual",None),"recurso":getattr(self,"_recurso_actual",None)});del _ev[:-60]
                             self._mineria_clics += 1
                             _pfc = self._perfil_actual()
                             if _pfc is not None:
@@ -16588,7 +16635,8 @@ try {
                     panel_chat=getattr(
                         self, "_mineria_panel_chat", False)):
                 continue
-            validos.append(d)
+            if d.get("clicable", False):
+                validos.append(d)
         if not validos:
             log("ORES_PREVIOS_SIN_DROPS", actividad=modo,
                 nota="sin ores visibles antes del minijuego")
@@ -16602,7 +16650,7 @@ try {
                    for o in _previos):
                 continue
             _previos.append(d)
-        for d in _previos[:8]:
+        for d in _previos[:3]:  # v54 solo corroborados
             if self._es_prueba():
                 clics += 1
                 continue

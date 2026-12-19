@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-53",
-  "fecha": "2026-12-19T01:16:13Z",
-  "notas": "Barras rendimiento mockup aprobado: precision/aprendizaje/confiabilidad/eficiencia Wilson+geometrica, tooltip, tendencia, diagnostico indicadores; recopilacion segundo plano",
+  "version": "2026.12.18-54",
+  "fecha": "2026-12-19T01:47:55Z",
+  "notas": "Cero clics escenario: marron sin corroborar no clica, temporal 3 scans+camara, un clic verificado, cuarentena apariencias, interrupcion huella",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "a652955b0f92977adeec54c548f61b405657cc2d6577e0d29c7b832984f34acd"
+      "sha256": "65447475469307ffdfde211c6a857e933f72a33af9e52b36ad827bf4a0a4df4c"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
