@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-52"
+PROGRAMA_VERSION = "2026.12.18-53"
 
 def _ram_proceso_mb():
     """RAM residente del proceso en MB o None (sin inventar).
@@ -1187,6 +1187,513 @@ def _frecuencia_recogida_s(drops_visibles, fallos_recientes=0):
     if drops_visibles >= 6:
         return 5.0
     return 10.0
+
+
+# ---------- barras de rendimiento (Jose 2026-12-18, mockup aprobado) ----------
+# Auditoria matematica: cada indicador = media geometrica de
+# componentes 0-1 (sin pesos arbitrarios; un componente malo no
+# se tapa con uno bueno). Tasas con limite inferior de Wilson
+# 95%: 3/3 vale ~44%, no 100%. Sin muestra minima: valor None
+# -> gris "Aprendiendo", nunca 0% ni 100% inventado. Errores,
+# no observables y sin-recoger bajan el indicador que les toca.
+# Formula v1; el diagnostico guarda componentes/entradas/n.
+INDICADORES_FORMULA = "v1-geometrica-wilson95"
+
+def _wilson_inf(k, n, z=1.96):
+    """Limite inferior Wilson 95% de una tasa k/n, o None."""
+    try:
+        k, n = float(k), float(n)
+    except Exception:
+        return None
+    if n <= 0 or k < 0 or k > n:
+        return None
+    ph = k / n
+    den = 1.0 + z * z / n
+    centro = (ph + z * z / (2 * n)) / den
+    margen = z * math.sqrt(ph * (1 - ph) / n
+                           + z * z / (4 * n * n)) / den
+    return max(0.0, min(1.0, centro - margen))
+
+def _media_geom(componentes):
+    """(valor0-1|None, componente_limitante|None).
+    Componentes None se omiten SOLO si el llamador ya decidio
+    que no aplican; un 0 real hunde el indicador a 0."""
+    comps = {k: max(0.0, min(1.0, float(v)))
+             for k, v in (componentes or {}).items()
+             if v is not None}
+    if not comps:
+        return None, None
+    limitante = min(comps, key=comps.get)
+    if any(v <= 0 for v in comps.values()):
+        return 0.0, limitante
+    valor = math.exp(sum(math.log(v) for v in comps.values())
+                     / len(comps))
+    return max(0.0, min(1.0, valor)), limitante
+
+def _color_indicador(v):
+    if v is None:
+        return "#64748b"
+    if v < 40:
+        return "#ef4444"
+    if v < 60:
+        return "#f97316"
+    if v < 75:
+        return "#facc15"
+    if v < 90:
+        return "#4ade80"
+    return "#a3ff5a"
+
+def _indicador(valor01, n, componentes, entradas, que_mide,
+               como, bloquea=None, minimo=None):
+    valor = (round(valor01 * 100) if valor01 is not None
+             else None)
+    if valor is None and not bloquea:
+        bloquea = ("evidencia insuficiente: hacen falta %s "
+                   "muestras y hay %s" % (minimo, n))
+    return {"valor": valor, "n": int(n or 0),
+            "componentes": {k: (round(float(v), 4)
+                                if v is not None else None)
+                            for k, v in (componentes or {}).items()},
+            "entradas": entradas or {},
+            "que_mide": que_mide, "como_se_calcula": como,
+            "que_impide_mejorar": bloquea or "",
+            "formula": INDICADORES_FORMULA}
+
+def _mae(valores):
+    vals = [abs(float(v)) for v in valores
+            if v is not None and math.isfinite(float(v))]
+    return sum(vals) / len(vals) if vals else None
+
+def _contexto_tiro(modo, h):
+    """Situacion del tiro para cobertura/generalizacion."""
+    if modo == "darts":
+        om = float(h.get("omega") or 0)
+        direc = "sube" if om > 10 else "baja" if om < -10 else "quieto"
+        viento = h.get("viento_mph")
+        v = ("viento_sin_leer" if viento is None else
+             "sin_viento" if not viento else
+             "viento_%s" % (h.get("viento_dir") or "?"))
+        dist = h.get("dist_px")
+        d = ("dist_sin_leer" if not dist else
+             "cerca" if float(dist) < 450 else
+             "media" if float(dist) < 580 else "lejos")
+        return "%s|%s|%s" % (direc, v, d)
+    dist = h.get("distancia_x_aro")
+    esc = float(h.get("escala_juego") or 1.0)
+    dn = float(dist) / esc if dist else None
+    d = ("dist_sin_leer" if dn is None else
+         "cerca" if dn < 450 else "media" if dn < 580 else "lejos")
+    vel = float(h.get("vel_norm") or h.get("vel") or 0)
+    return "%s|%s" % (d, "sube" if vel > 20 else
+                      "baja" if vel < -20 else "quieto")
+
+def _indicadores_juego(modo, hist, contadores=None,
+                       deteccion=None, recop=None):
+    """Indicadores de dardos/canastas desde historial REAL.
+    hist: filas del modelo (confirmadas, tope 60: es la ventana
+    disponible, se declara). contadores: persistentes de
+    resultados (total/observables/no_observables/contradicciones).
+    deteccion: (validos, frames) de la sesion. recop: progreso
+    de recopilacion (tiros/confirmados/partidas) de la version."""
+    contadores = contadores or {}
+    recop = recop or {}
+    filas = [h for h in (hist or []) if isinstance(h, dict)
+             and h.get("confirmacion") in _CONFIRMACIONES
+             and not h.get("inicio")]
+    recientes = filas[-40:]
+    n = len(recientes)
+    if modo == "darts":
+        exitos = sum(1 for h in recientes
+                     if h.get("segmento") == "rojo")
+        errores = [h.get("error_norm") for h in recientes]
+        # semi-altura rojo ~30px a escala 514 (medida -38)
+        cercania = (1.0 / (1.0 + _mae(errores) / 30.0)
+                    if _mae(errores) is not None else None)
+        que_prec = ("aciertos al centro rojo y distancia media "
+                    "al centro en los ultimos 40 confirmados")
+        como_prec = ("100*raiz(Wilson95(rojos/confirmados) * "
+                     "1/(1+MAE_distancia/30px_rojo))")
+        entradas_prec = {"rojos": exitos, "confirmados": n,
+                         "mae_distancia_norm": (
+                             round(_mae(errores), 1)
+                             if _mae(errores) is not None else None)}
+    else:
+        exitos = sum(1 for h in recientes
+                     if h.get("resultado") == "acierto")
+        residuos = []
+        for h in recientes:
+            if h.get("prediccion_error_px") is not None \
+                    and h.get("error_norm") is not None:
+                esc = float(h.get("escala_juego") or 1.0)
+                residuos.append(float(h["error_norm"])
+                                - float(h["prediccion_error_px"]) / esc)
+        # altura aro ~45px escala 960
+        cercania = (1.0 / (1.0 + _mae(residuos) / 45.0)
+                    if _mae(residuos) is not None else None)
+        que_prec = ("encestes confirmados y error de la "
+                    "prediccion en los ultimos 40 confirmados")
+        como_prec = ("100*raiz(Wilson95(encestes/confirmados) * "
+                     "1/(1+MAE_residuo/45px_aro))")
+        entradas_prec = {"encestes": exitos, "confirmados": n,
+                         "mae_residuo_norm": (
+                             round(_mae(residuos), 1)
+                             if _mae(residuos) is not None else None),
+                         "residuos_n": len(residuos)}
+    comp_prec = {"tasa_exito_wilson": _wilson_inf(exitos, n),
+                 "cercania_objetivo": cercania}
+    val_prec, lim_prec = (_media_geom(comp_prec)
+                          if n >= 10 and cercania is not None
+                          else (None, None))
+    precision = _indicador(
+        val_prec, n, comp_prec, entradas_prec, que_prec,
+        como_prec,
+        bloquea=(("lo limita: %s (exitos %d/%d)" % (
+            lim_prec, exitos, n)) if val_prec is not None
+            else None),
+        minimo=10)
+    # --- aprendizaje: conocimiento validado, no intentos ---
+    base = filas[:20]
+    err_base = _mae([h.get("error_norm") for h in base]) \
+        if modo == "darts" else None
+    err_rec = _mae([h.get("error_norm") for h in recientes]) \
+        if modo == "darts" else None
+    if modo == "hoops":
+        def _res(filas_):
+            out = []
+            for h in filas_:
+                if h.get("prediccion_error_px") is not None \
+                        and h.get("error_norm") is not None:
+                    esc = float(h.get("escala_juego") or 1.0)
+                    out.append(float(h["error_norm"])
+                               - float(h["prediccion_error_px"]) / esc)
+            return _mae(out)
+        err_base, err_rec = _res(base), _res(recientes)
+    contextos = {}
+    for h in filas:
+        contextos.setdefault(_contexto_tiro(modo, h), 0)
+        contextos[_contexto_tiro(modo, h)] += 1
+    validados = sum(1 for c in contextos.values() if c >= 5)
+    cobertura = (validados / len(contextos)
+                 if contextos else None)
+    mejora = (max(0.0, min(1.0, 1.0 - err_rec / err_base))
+              if err_base and err_rec is not None else None)
+    residuos_rec = []
+    for h in recientes:
+        if h.get("prediccion_error_px") is not None \
+                and h.get("error_norm") is not None:
+            esc = float(h.get("escala_juego") or 1.0) \
+                if modo == "hoops" else float(
+                    h.get("dist_px") or 514) / 514.0
+            residuos_rec.append(float(h["error_norm"])
+                                - float(h["prediccion_error_px"]) / esc)
+    mae_res = _mae(residuos_rec)
+    if mae_res and len(residuos_rec) >= 10:
+        media = sum(residuos_rec) / len(residuos_rec)
+        desv = math.sqrt(sum((r - media) ** 2
+                             for r in residuos_rec)
+                         / len(residuos_rec))
+        estabilidad = 1.0 / (1.0 + desv / mae_res)
+    else:
+        estabilidad = None
+    # generalizacion: contextos que aparecen solo en la mitad
+    # reciente vs conocidos de la primera mitad
+    mitad = len(filas) // 2
+    conocidos = {_contexto_tiro(modo, h) for h in filas[:mitad]}
+    nuevos = [h for h in filas[mitad:]
+              if _contexto_tiro(modo, h) not in conocidos]
+    viejos = [h for h in filas[mitad:]
+              if _contexto_tiro(modo, h) in conocidos]
+    err_nuevos = _mae([h.get("error_norm") for h in nuevos])
+    err_viejos = _mae([h.get("error_norm") for h in viejos])
+    generalizacion = (max(0.0, min(1.0, err_viejos / err_nuevos))
+                      if err_nuevos and err_viejos is not None
+                      and len(nuevos) >= 5 else None)
+    comp_apr = {"cobertura_validada": cobertura,
+                "mejora_error": mejora,
+                "estabilidad": estabilidad,
+                "generalizacion": generalizacion}
+    # sin base de 20 + recientes 10 no hay porcentaje: acumular
+    # tiros sin mejorar el error deja mejora=0 y hunde la barra
+    val_apr, lim_apr = (_media_geom(comp_apr)
+                        if len(filas) >= 30 and mejora is not None
+                        and estabilidad is not None
+                        else (None, None))
+    aprendizaje = _indicador(
+        val_apr, len(filas), comp_apr,
+        {"contextos_vistos": len(contextos),
+         "contextos_validados_5mas": validados,
+         "mae_base_primeros20": (round(err_base, 1)
+                                 if err_base else None),
+         "mae_reciente": (round(err_rec, 1)
+                          if err_rec is not None else None),
+         "contextos_nuevos_n": len(nuevos)},
+        "conocimiento validado: situaciones cubiertas, error "
+        "que baja contra la base, estabilidad y generalizar a "
+        "situaciones nuevas (no cantidad de intentos)",
+        "media geometrica de cobertura validada, mejora de "
+        "MAE vs primeros 20, estabilidad 1/(1+CV) y "
+        "generalizacion; sin base no hay porcentaje",
+        bloquea=(("lo limita: %s" % lim_apr)
+                 if val_apr is not None else
+                 "faltan base de 20 + 10 recientes confirmados "
+                 "(hay %d en historial)" % len(filas)),
+        minimo=30)
+    # --- confiabilidad ---
+    total_res = int(contadores.get("total") or 0)
+    no_obs = int(contadores.get("no_observables") or 0)
+    contradic = int(contadores.get("contradicciones") or 0)
+    observables = (max(0.0, 1.0 - no_obs / total_res)
+                   if total_res else None)
+    sin_contra = (max(0.0, 1.0 - contradic / total_res)
+                  if total_res else None)
+    # calibracion: residuo dentro de banda +-30 norm
+    dentro = (sum(1 for r in residuos_rec if abs(r) <= 30)
+              / len(residuos_rec) if residuos_rec else None)
+    det_val, det_tot = (deteccion or (None, None))
+    det = (float(det_val) / float(det_tot)
+           if det_val is not None and det_tot else None)
+    comp_conf = {"observables": observables,
+                 "sin_contradicciones": sin_contra,
+                 "calibracion_banda30": dentro,
+                 "deteccion_visual_sesion": det}
+    val_conf, lim_conf = (_media_geom(comp_conf)
+                          if total_res >= 10 else (None, None))
+    confiabilidad = _indicador(
+        val_conf, total_res, comp_conf,
+        {"resultados_total": total_res, "no_observables": no_obs,
+         "contradicciones": contradic,
+         "residuos_n": len(residuos_rec),
+         "deteccion": "%s/%s" % (det_val, det_tot)},
+        "que tan confiables son mediciones y decisiones: "
+        "resultados observables, sin contradicciones, "
+        "prediccion calibrada y deteccion visual",
+        "media geometrica de observables, 1-contradicciones, "
+        "residuos dentro de +-30 y deteccion de la sesion",
+        bloquea=(("lo limita: %s (no observables %d/%d)" % (
+            lim_conf, no_obs, total_res))
+            if val_conf is not None else None),
+        minimo=10)
+    # --- eficiencia ---
+    tiros_recop = int(recop.get("tiros") or 0)
+    conf_recop = int(recop.get("confirmados") or 0)
+    acciones = (_wilson_inf(conf_recop, tiros_recop)
+                if tiros_recop else None)
+    # produccion: exitos por confirmado reciente vs mejor
+    # ventana de 20 del historial disponible (equivalente)
+    tasas20 = []
+    for i in range(0, max(0, len(filas) - 19)):
+        ventana = filas[i:i + 20]
+        if modo == "darts":
+            tasas20.append(sum(1 for h in ventana
+                               if h.get("segmento") == "rojo") / 20)
+        else:
+            tasas20.append(sum(1 for h in ventana
+                               if h.get("resultado") == "acierto") / 20)
+    tasa_rec = (exitos / n if n else None)
+    produccion = (min(1.0, tasa_rec / max(tasas20))
+                  if tasas20 and max(tasas20) > 0
+                  and tasa_rec is not None else None)
+    comp_efi = {"acciones_utiles_wilson": acciones,
+                "produccion_vs_mejor_ventana20": produccion}
+    val_efi, lim_efi = (_media_geom(comp_efi)
+                        if tiros_recop >= 20 and produccion is not None
+                        else (None, None))
+    eficiencia = _indicador(
+        val_efi, tiros_recop, comp_efi,
+        {"tiros_recopilacion": tiros_recop,
+         "confirmados_recopilacion": conf_recop,
+         "tasa_exito_reciente": (round(tasa_rec, 3)
+                                 if tasa_rec is not None else None),
+         "mejor_ventana20": (round(max(tasas20), 3)
+                             if tasas20 else None)},
+        "acciones que producen resultado confirmado y "
+        "produccion reciente contra la mejor ventana "
+        "equivalente de 20 del historial",
+        "media geometrica de Wilson(confirmados/tiros) y "
+        "tasa reciente/mejor ventana 20 (tope 1)",
+        bloquea=(("lo limita: %s" % lim_efi)
+                 if val_efi is not None else None),
+        minimo=20)
+    return {"precision": precision, "aprendizaje": aprendizaje,
+            "confiabilidad": confiabilidad,
+            "eficiencia": eficiencia,
+            "n_total_historial": len(filas)}
+
+def _indicadores_minar_talar(perfil, visibles_sin_recoger=0,
+                             tasas=None):
+    """Indicadores SOLO del perfil activo (lugar+recurso).
+    Sin perfil identificado: todo Aprendiendo."""
+    perfil = perfil if isinstance(perfil, dict) else {}
+    rec = perfil.get("recogida") or {}
+    clics = int(rec.get("clics") or 0)
+    verificados = int(rec.get("verificados") or 0)
+    # perfiles viejos: drops_recogidos era el verificado
+    if not verificados and perfil.get("drops_recogidos"):
+        verificados = int(perfil["drops_recogidos"])
+    if not clics:
+        clics = verificados + int(rec.get("fallidos") or 0)
+    recogidos = int(perfil.get("drops_recogidos") or verificados)
+    no_recogidos = int(perfil.get("drops_no_recogidos") or 0)
+    visibles = max(0, int(visibles_sin_recoger or 0))
+    comp_prec = {
+        "recogidas_verificadas_wilson": _wilson_inf(
+            verificados, clics),
+        "no_quedar_tirados_wilson": _wilson_inf(
+            recogidos, recogidos + no_recogidos + visibles)}
+    n_prec = clics
+    val_prec, lim_prec = (_media_geom(comp_prec)
+                          if clics >= 10 else (None, None))
+    precision = _indicador(
+        val_prec, n_prec, comp_prec,
+        {"clics_recogida": clics, "verificados": verificados,
+         "recogidos": recogidos, "no_recogidos": no_recogidos,
+         "visibles_sin_recoger_ahora": visibles,
+         "recurso": perfil.get("recurso"),
+         "familia": perfil.get("familia")},
+        "recogidas verificadas por desaparicion y recursos "
+        "que no quedan tirados en ESTE perfil",
+        "100*raiz(Wilson(verificados/clics) * "
+        "Wilson(recogidos/(recogidos+no recogidos+visibles)))",
+        bloquea=(("lo limita: %s (visibles sin recoger ahora: "
+                  "%d)" % (lim_prec, visibles))
+                 if val_prec is not None else None),
+        minimo=10)
+    # aprendizaje del perfil: calibracion validada + apariencia
+    # verificada + zonas + estrategia medida. Nada de tiempo solo.
+    cal = perfil.get("cal") or {}
+    tabla = cal.get("tabla") or {}
+    filas_cal = [v for v in tabla.values()
+                 if isinstance(v, dict)
+                 and v.get("impactos_s") is not None]
+    cal_val = (min(1.0, len(filas_cal) / 6.0)
+               if cal.get("elegido") else
+               min(0.5, len(filas_cal) / 12.0))
+    apariencias = perfil.get("apariencias") or []
+    n_ap = sum(int(a.get("n", 1)) for a in apariencias
+               if isinstance(a, dict))
+    ap_val = _wilson_inf(min(n_ap, 20), 20) if n_ap else 0.0
+    zonas = perfil.get("zonas_aparicion") or {}
+    zona_val = min(1.0, len(zonas) / 6.0) if zonas else 0.0
+    estrategias = perfil.get("estrategias") or {}
+    est_medidas = sum(1 for v in estrategias.values()
+                      if isinstance(v, dict)
+                      and float(v.get("tiempo_s") or 0) >= 300)
+    est_val = min(1.0, est_medidas / 2.0)
+    comp_apr = {"calibracion_impactos": cal_val,
+                "apariencia_verificada": ap_val,
+                "zonas_aparicion": zona_val,
+                "estrategias_medidas_300s": est_val}
+    evidencia_apr = (len(filas_cal) + n_ap + len(zonas)
+                     + est_medidas)
+    val_apr, lim_apr = (_media_geom(comp_apr)
+                        if perfil.get("recurso")
+                        and evidencia_apr >= 10
+                        and n_ap >= 5 else (None, None))
+    aprendizaje = _indicador(
+        val_apr, evidencia_apr, comp_apr,
+        {"intervalos_calibrados": len(filas_cal),
+         "elegido": cal.get("elegido"),
+         "apariencias_verificadas_n": n_ap,
+         "zonas": len(zonas),
+         "estrategias_300s": est_medidas,
+         "sesiones": perfil.get("sesiones")},
+        "conocimiento validado de este lugar+recurso: "
+        "calibracion por impactos, apariencia de drops "
+        "verificados, zonas y estrategias medidas",
+        "media geometrica de calibracion, apariencia "
+        "verificada, zonas y estrategias >=300 s; el tiempo "
+        "solo no sube la barra",
+        bloquea=(("lo limita: %s" % lim_apr)
+                 if val_apr is not None else
+                 "perfil sin recurso identificado o evidencia "
+                 "validada insuficiente (apariencias %d)" % n_ap),
+        minimo=10)
+    # confiabilidad: contexto identificado + verificacion
+    comp_conf = {
+        "recurso_identificado": 1.0 if perfil.get("recurso") else 0.0,
+        "verificacion_recogida": _wilson_inf(verificados, clics),
+        "sin_no_recogidos": _wilson_inf(
+            recogidos, recogidos + no_recogidos + visibles)}
+    val_conf, lim_conf = (_media_geom(comp_conf)
+                          if clics >= 10 else (None, None))
+    confiabilidad = _indicador(
+        val_conf, clics, comp_conf,
+        {"recurso": perfil.get("recurso"),
+         "clics": clics, "verificados": verificados,
+         "visibles_sin_recoger_ahora": visibles},
+        "contexto identificado y recogidas verificadas sin "
+        "recursos tirados en este perfil",
+        "media geometrica de recurso identificado, "
+        "Wilson(verificados/clics) y no-quedar-tirados",
+        bloquea=(("lo limita: %s" % lim_conf)
+                 if val_conf is not None else None),
+        minimo=10)
+    # eficiencia: produccion del perfil vs su mejor estrategia
+    # medida equivalente (mismo perfil, nunca oro vs logs)
+    filas_est = []
+    for k, v in estrategias.items():
+        if isinstance(v, dict) and float(v.get("tiempo_s") or 0) >= 300:
+            filas_est.append(float(v.get("recursos") or 0)
+                             / float(v["tiempo_s"]) * 3600)
+    tiempo = float(perfil.get("tiempo_s") or 0)
+    recursos = float(perfil.get("recursos_total") or 0)
+    tasa_perfil = recursos / tiempo * 3600 if tiempo >= 300 else None
+    produccion = (min(1.0, tasa_perfil / max(filas_est))
+                  if filas_est and max(filas_est) > 0
+                  and tasa_perfil is not None else None)
+    acciones = _wilson_inf(verificados, clics) if clics else None
+    comp_efi = {"produccion_vs_mejor_estrategia": produccion,
+                "acciones_utiles_wilson": acciones}
+    val_efi, lim_efi = (_media_geom(comp_efi)
+                        if produccion is not None and clics >= 20
+                        else (None, None))
+    eficiencia = _indicador(
+        val_efi, clics, comp_efi,
+        {"tiempo_perfil_s": round(tiempo, 1),
+         "recursos_total": recursos,
+         "recursos_hora_perfil": (round(tasa_perfil, 1)
+                                  if tasa_perfil else None),
+         "mejor_estrategia_recursos_hora": (
+             round(max(filas_est), 1) if filas_est else None),
+         "clics": clics, "verificados": verificados},
+        "produccion de este perfil contra su mejor estrategia "
+        "medida >=300 s y clics utiles verificados",
+        "media geometrica de produccion relativa (tope 1) y "
+        "Wilson(verificados/clics); nunca se compara otro "
+        "recurso",
+        bloquea=(("lo limita: %s" % lim_efi)
+                 if val_efi is not None else
+                 "sin estrategia comparable >=300 s o clics "
+                 "insuficientes en este perfil"),
+        minimo=20)
+    return {"precision": precision, "aprendizaje": aprendizaje,
+            "confiabilidad": confiabilidad,
+            "eficiencia": eficiencia,
+            "n_total_historial": clics,
+            "perfil": {"recurso": perfil.get("recurso"),
+                       "familia": perfil.get("familia"),
+                       "sesiones": perfil.get("sesiones")}}
+
+def _tendencia_indicador(historial, modulo, perfil_clave,
+                         indicador, valor_actual):
+    """Puntos vs mediana de snapshots anteriores comparables
+    (mismo modulo/perfil/formula, valor no nulo). Sin comparable
+    o sin valor actual: None (sin flecha inventada)."""
+    if valor_actual is None:
+        return None
+    previos = [h.get("valor") for h in (historial or [])
+               if isinstance(h, dict)
+               and h.get("modulo") == modulo
+               and h.get("perfil") == perfil_clave
+               and h.get("indicador") == indicador
+               and h.get("formula") == INDICADORES_FORMULA
+               and h.get("valor") is not None]
+    if not previos:
+        return None
+    orden = sorted(previos)
+    mediana = orden[len(orden) // 2] if len(orden) % 2 else \
+        (orden[len(orden) // 2 - 1] + orden[len(orden) // 2]) / 2
+    return int(round(valor_actual - mediana))
 
 def _huella_escena(frame):
     """Huella del lugar: rejilla 16x9 de colores cuantizados
@@ -6122,6 +6629,135 @@ class App:
                 pa["como_termino"] or "—"))
         return "\n".join(lineas)
 
+
+    def _indicadores_actuales(self):
+        """Una sola fuente para ventana y diagnostico (v53)."""
+        cfg = getattr(self, "cfg", None) or {}
+        contadores = cfg.get("indicadores_contadores") or {}
+        stats = getattr(self, "stats", None) or {}
+        recop = {}
+        try:
+            recop = self._recop_progreso()
+        except Exception:
+            recop = {}
+        salida = {}
+        for modo, clave_hist, det in (
+                ("hoops", "hoops_modelo_hist",
+                 (stats.get("det_rim"), stats.get("frames_hoops"))),
+                ("darts", "darts_modelo_hist",
+                 (stats.get("det_dardo"),
+                  stats.get("frames_darts")))):
+            salida[modo] = _indicadores_juego(
+                modo, cfg.get(clave_hist) or [],
+                contadores=contadores.get(modo) or {},
+                deteccion=det, recop=recop.get(modo) or {})
+        perfil = None
+        try:
+            perfil = self._perfil_actual()
+        except Exception:
+            perfil = None
+        visibles = len(getattr(self, "_mineria_ultimos_drops",
+                               []) or [])
+        salida["mineria"] = _indicadores_minar_talar(
+            perfil, visibles_sin_recoger=visibles)
+        salida["mineria"]["perfil_clave"] = getattr(
+            self, "_contexto_clave_actual", None)
+        historial = cfg.get("indicadores_historial") or []
+        for modo in ("hoops", "darts", "mineria"):
+            clave_perfil = (salida[modo].get("perfil_clave")
+                            if modo == "mineria" else None)
+            for nombre in ("precision", "aprendizaje",
+                           "confiabilidad", "eficiencia"):
+                ind = salida[modo][nombre]
+                ind["tendencia"] = _tendencia_indicador(
+                    historial, modo, clave_perfil, nombre,
+                    ind.get("valor"))
+        salida["formula"] = INDICADORES_FORMULA
+        salida["version_programa"] = PROGRAMA_VERSION
+        return salida
+
+    def _indicadores_snapshot(self, indicadores=None):
+        """Guarda snapshot comparable (sesion/version/perfil)
+        para tendencia y retrocesos; tope acotado, sin duplicar
+        el mismo valor cada segundo: max 1 por 10 min/modulo."""
+        try:
+            indicadores = indicadores or self._indicadores_actuales()
+            historial = self.cfg.setdefault(
+                "indicadores_historial", [])
+            ahora = time.time()
+            cambio = False
+            for modo in ("hoops", "darts", "mineria"):
+                clave_perfil = (indicadores[modo].get(
+                    "perfil_clave") if modo == "mineria"
+                    else None)
+                for nombre in ("precision", "aprendizaje",
+                               "confiabilidad", "eficiencia"):
+                    ind = indicadores[modo][nombre]
+                    if ind.get("valor") is None:
+                        continue
+                    previos = [h for h in historial
+                               if h.get("modulo") == modo
+                               and h.get("perfil") == clave_perfil
+                               and h.get("indicador") == nombre]
+                    ultimo = previos[-1] if previos else None
+                    if ultimo and ahora - float(
+                            ultimo.get("t") or 0) < 600 \
+                            and ultimo.get("valor") == ind["valor"]:
+                        continue
+                    historial.append({
+                        "t": round(ahora, 1), "modulo": modo,
+                        "perfil": clave_perfil,
+                        "indicador": nombre,
+                        "valor": ind["valor"], "n": ind["n"],
+                        "version": PROGRAMA_VERSION,
+                        "formula": INDICADORES_FORMULA})
+                    cambio = True
+            del historial[:-600]
+            if cambio:
+                self._persistir()
+            return cambio
+        except Exception:
+            return False
+
+    def _tooltip_indicador(self, widget, modo, nombre):
+        """Tooltip al pasar el cursor: que mide, como se
+        calcula, muestras y que impide mejorar (Jose v53)."""
+        def mostrar(evento):
+            self._tooltip_ocultar()
+            ind = ((getattr(self, "_indicadores_cache", None)
+                    or {}).get(modo) or {}).get(nombre) or {}
+            valor = ind.get("valor")
+            texto = ("%s: %s (n=%s)\nMide: %s\nCalculo: %s\n"
+                     "Lo limita: %s" % (
+                         nombre.capitalize(),
+                         ("%d%%" % valor if valor is not None
+                          else "Aprendiendo / datos insuficientes"),
+                         ind.get("n", 0),
+                         ind.get("que_mide", ""),
+                         ind.get("como_se_calcula", ""),
+                         ind.get("que_impide_mejorar", "") or "—"))
+            tip = tk.Toplevel(self.root)
+            tip.wm_overrideredirect(True)
+            tip.configure(bg="#1e293b")
+            tk.Label(tip, text=texto, bg="#1e293b",
+                     fg="#e6edf3", justify="left",
+                     wraplength=420, padx=10, pady=8,
+                     font=("Segoe UI", 9)).pack()
+            tip.wm_geometry("+%d+%d" % (evento.x_root + 14,
+                                        evento.y_root + 14))
+            self._tooltip_win = tip
+        widget.bind("<Enter>", mostrar)
+        widget.bind("<Leave>", lambda e: self._tooltip_ocultar())
+
+    def _tooltip_ocultar(self):
+        tip = getattr(self, "_tooltip_win", None)
+        if tip is not None:
+            try:
+                tip.destroy()
+            except Exception:
+                pass
+            self._tooltip_win = None
+
     def _build_ui(self):
         # Mockup aprobado Jose 2026-12-18, 100%: oscuro, mitad
         # izquierda automatica, datos por modulo. Criterio:
@@ -6156,7 +6792,7 @@ class App:
         lienzo.configure(yscrollcommand=barra.set)
         self._barra_ventana=barra
         lienzo.pack(side="left",fill="both",expand=True)
-        f=tk.Frame(lienzo,bg=BG,padx=16,pady=4)
+        f=tk.Frame(lienzo,bg=BG,padx=16,pady=2)
         ventana_id=lienzo.create_window((0,0),window=f,anchor="nw")
         def _al_redimensionar(evento):
             lienzo.itemconfigure(ventana_id,width=evento.width)
@@ -6186,7 +6822,7 @@ class App:
             else: kw["text"]=texto
             return tk.Label(padre,**kw)
         cab=tk.Frame(f,bg=BG); cab.pack(fill="x")
-        lab(cab,"IdleOn minijuegos",size=24,bold=True).pack(side="left")
+        lab(cab,"IdleOn minijuegos",size=22,bold=True).pack(side="left")
         lab(cab,"v"+PROGRAMA_VERSION,size=12,color=AZUL,
             bold=True).pack(side="left",padx=(14,10))
         self.corrida_label=tk.StringVar(value="● EN PAUSA")
@@ -6203,7 +6839,7 @@ class App:
         lab(f,var=self.origen_label,size=10,color=MUT).pack(anchor="w")
         # status interno (no sale en mockup: va a Funcionamiento)
         self._etiquetas_wrap.append(lab(f,var=self.status,size=1,color=BG))
-        opc=tarjeta(f); opc.pack(fill="x",pady=(6,0))
+        opc=tarjeta(f); opc.pack(fill="x",pady=(4,0))
         fila1=tk.Frame(opc,bg=CARD); fila1.pack(fill="x",padx=10,pady=6)
         for valor,texto in CHECKS_HACER.items():
             ttk.Checkbutton(fila1,text=texto,
@@ -6215,89 +6851,91 @@ class App:
         lab(fila1,"Chat:",size=10,color=MUT,bg=CARD).pack(
             side="right",padx=(8,4))
         self.dev_label=tk.StringVar(value="")
-        cab2=tk.Frame(f,bg=BG); cab2.pack(fill="x",pady=(6,1))
-        lab(cab2,"DATOS RECOPILADOS POR MÓDULO",size=15,
+        cab2=tk.Frame(f,bg=BG); cab2.pack(fill="x",pady=(4,0))
+        lab(cab2,"RENDIMIENTO POR MÓDULO",size=15,
             color="#fbbf24",bold=True).pack(side="left")
-        lab(cab2,"meta por módulo ↓",size=10,color=MUT).pack(side="right")
+        lab(cab2,"tendencia vs sesiones anteriores",size=10,
+            color=MUT).pack(side="right")
+        # Mockup aprobado Jose 2026-12-18 100%: 3 tarjetas,
+        # 4 barras por modulo (Precision/Aprendizaje/
+        # Confiabilidad/Eficiencia), % + tendencia + n.
+        # La recopilacion de diagnostico sigue en segundo
+        # plano con su criterio; ya no se muestra como %.
         self._mod_ui={}
-        modulos=[("hoops","CANASTAS","#fb923c",
-                  ["Frames","Tiros","Confirmados","Partidas",
-                   "Capturas","Datos"]),
-                 ("darts","DARDOS","#4ade80",
-                  ["Frames","Tiros","Confirmados","Partidas",
-                   "Capturas","Datos"]),
-                 ("mineria","MINAR/TALAR","#38bdf8",
-                  ["Recurso/hora","Exp/hora","Recogidos",
-                   "Exp ganada","Tiempo","Velocidad","Datos"])]
-        for modo,nombre,acento,cols in modulos:
-            card=tarjeta(f); card.pack(fill="x",pady=2)
+        modulos=[("hoops","CANASTAS","#fb923c"),
+                 ("darts","DARDOS","#4ade80"),
+                 ("mineria","MINAR/TALAR","#38bdf8")]
+        for modo,nombre,acento in modulos:
+            card=tarjeta(f); card.pack(fill="x",pady=1)
             tk.Frame(card,bg=acento,width=6).pack(side="left",fill="y")
             cuerpo=tk.Frame(card,bg=CARD)
             cuerpo.pack(side="left",fill="both",expand=True,
-                        padx=12,pady=4)
+                        padx=12,pady=3)
             fila=tk.Frame(cuerpo,bg=CARD); fila.pack(fill="x")
             lab(fila,nombre,size=14,bold=True,bg=CARD).pack(side="left")
-            main=tk.StringVar(value="—")
-            lab(fila,var=main,size=12,color=acento,bold=True,
-                bg=CARD).pack(side="left",padx=18)
-            pct=tk.StringVar(value="0%")
-            bar=tk.Canvas(fila,width=250,height=18,bg="#05080c",
-                          highlightthickness=0)
-            bar.pack(side="right")
-            lab(fila,var=pct,size=11,color=acento,bold=True,
-                bg=CARD).pack(side="right",padx=(0,10))
-            nota=tk.StringVar(value="")
-            nota_w=lab(cuerpo,var=nota,size=9,color="#4ade80",
-                       bold=True,bg=CARD)
-            grilla=tk.Frame(cuerpo,bg=CARD); grilla.pack(fill="x",pady=(2,0))
-            vars_cols=[]
-            for i,titulo in enumerate(cols):
-                grilla.columnconfigure(i,weight=1)
-                celda=tk.Frame(grilla,bg=CARD)
-                celda.grid(row=0,column=i,sticky="w")
-                lab(celda,titulo,size=9,color=MUT,bg=CARD).pack(anchor="w")
-                v=tk.StringVar(value="0"); vars_cols.append(v)
-                if modo=="mineria" and titulo=="Velocidad":
-                    # mockup: [-] 0.50 s [+] entre Tiempo y Datos
-                    fila_v=tk.Frame(celda,bg=CARD)
-                    fila_v.pack(anchor="w")
-                    estilo=dict(bg="#232b38",fg="#7dd3fc",
-                        activebackground="#2d3a4d",
-                        activeforeground="#7dd3fc",relief="solid",
-                        bd=1,highlightbackground="#7dd3fc",
-                        highlightthickness=1,width=2,
-                        font=("Segoe UI",14,"bold"),padx=2,pady=0)
-                    tk.Button(fila_v,text="−",command=lambda:
-                        self._mineria_ajustar_velocidad(-1),
-                        **estilo).pack(side="left")
-                    lab(fila_v,var=v,size=13,bold=True,
-                        bg=CARD).pack(side="left",padx=4)
-                    tk.Button(fila_v,text="+",command=lambda:
-                        self._mineria_ajustar_velocidad(1),
-                        **estilo).pack(side="left")
-                    self._velocidad_mineria_label=v
-                else:
-                    lab(celda,var=v,size=14,bold=True,
-                        bg=CARD).pack(anchor="w")
-            self._mod_ui[modo]={"main":main,"pct":pct,"bar":bar,
-                "acento":acento,"cols":vars_cols,"nota":nota,
-                "nota_w":nota_w,"grilla":grilla}
+            sub=tk.StringVar(value="Aprendiendo")
+            lab(fila,var=sub,size=10,color=MUT,bg=CARD).pack(
+                side="left",padx=14)
+            barras={}
+            for nombre_ind in ("precision","aprendizaje",
+                               "confiabilidad","eficiencia"):
+                fr=tk.Frame(cuerpo,bg=CARD); fr.pack(fill="x",pady=0)
+                fr.columnconfigure(0,minsize=105)
+                fr.columnconfigure(1,weight=1)
+                fr.columnconfigure(2,minsize=95)
+                fr.columnconfigure(3,minsize=48)
+                fr.columnconfigure(4,minsize=52)
+                lab(fr,{"precision":"Precisión","aprendizaje":"Aprendizaje","confiabilidad":"Confiabilidad","eficiencia":"Eficiencia"}[nombre_ind],size=10,
+                    bg=CARD).grid(row=0,column=0,sticky="w")
+                bar=tk.Canvas(fr,height=15,bg="#05080c",
+                              highlightthickness=0)
+                bar.grid(row=0,column=1,sticky="ew",padx=(0,8))
+                pct=tk.StringVar(value="Aprendiendo")
+                pct_w=lab(fr,var=pct,size=11,color=MUT,bold=True,
+                          bg=CARD)
+                pct_w.grid(row=0,column=2,sticky="w")
+                tendencia=tk.StringVar(value="")
+                tend_w=lab(fr,var=tendencia,size=10,color=MUT,
+                           bold=True,bg=CARD)
+                tend_w.grid(row=0,column=3,sticky="w")
+                n_var=tk.StringVar(value="n=0")
+                lab(fr,var=n_var,size=9,color=MUT,bg=CARD).grid(
+                    row=0,column=4,sticky="e")
+                for w in (bar,pct_w):
+                    self._tooltip_indicador(w,modo,nombre_ind)
+                def _redibujar(evento,bar=bar,modo=modo,
+                               nombre_ind=nombre_ind):
+                    ind=((getattr(self,"_indicadores_cache",None)
+                          or {}).get(modo) or {}).get(
+                          nombre_ind) or {}
+                    valor=ind.get("valor")
+                    bar.delete("all")
+                    if valor is not None and valor>0:
+                        bar.create_rectangle(
+                            0,0,max(14,evento.width*valor/100.0),
+                            evento.height,
+                            fill=_color_indicador(valor),
+                            outline="")
+                    elif valor is None:
+                        bar.create_rectangle(
+                            0,0,evento.width-1,evento.height-1,
+                            outline="#64748b")
+                bar.bind("<Configure>",_redibujar)
+                barras[nombre_ind]={"bar":bar,"pct":pct,
+                    "pct_w":pct_w,"tendencia":tendencia,
+                    "tend_w":tend_w,"n":n_var}
+            self._mod_ui[modo]={"sub":sub,"barras":barras,
+                                "acento":acento}
         envio=tarjeta(f,bg="#0a281c",borde="#227046")
-        envio.pack(fill="x",pady=(6,3))
+        envio.pack(fill="x",pady=(4,2))
         self.envio_label=tk.StringVar(
-            value="ENVÍO al completar los 3 módulos")
+            value="Diagnóstico: recopilando en segundo plano · envío al completar criterio actual")
         lab(envio,var=self.envio_label,size=11,color="#86efac",
-            bold=True,bg="#0a281c").pack(side="left",padx=12,pady=6)
+            bold=True,bg="#0a281c").pack(side="left",padx=12,pady=4)
         lab(envio,"atasco: manda ya",size=10,color="#86efac",
             bg="#0a281c").pack(side="right",padx=12)
-        lab(f,"Dardos/Canastas: 40 tiros confirmados Y 4 "
-              "partidas completas, ambos criterios.  Minería: 3:00.",
-            size=10,color="#c8d2dc").pack(anchor="w")
-        lab(f,"Módulo completo = deja de recoger datos.  "
-              "Velocidad minería: + mina más rápido, − más lento.",
-            size=10,color="#c8d2dc").pack(anchor="w")
         lab(f,"Cooldowns (leídos del banner)",size=13,bold=True).pack(
-            anchor="w",pady=(6,2))
+            anchor="w",pady=(3,1))
         cd_f=tk.Frame(f,bg=BG); cd_f.pack(fill="x")
         cd_f.columnconfigure(0,weight=1); cd_f.columnconfigure(1,weight=1)
         self.cd_darts=tk.StringVar(value="Dardos sin leer")
@@ -6309,17 +6947,17 @@ class App:
             card.grid(row=0,column=col,sticky="nsew",
                       padx=(0,5) if col==0 else (5,0))
             fila=tk.Frame(card,bg=CARD)
-            fila.pack(fill="x",padx=12,pady=(6,0))
+            fila.pack(fill="x",padx=12,pady=(3,0))
             lab(fila,nombre,size=12,bold=True,bg=CARD).pack(side="left")
             grande=tk.StringVar(value="SIN LEER")
             gw=lab(fila,var=grande,size=15,color=MUT,bold=True,bg=CARD)
             gw.pack(side="right")
             sub=tk.StringVar(value="sin leer aún")
             lab(card,var=sub,size=9,color=MUT,bg=CARD).pack(
-                anchor="w",padx=12,pady=(0,6))
+                anchor="w",padx=12,pady=(0,3))
             self._cd_ui[modo]={"grande":grande,"sub":sub,
                                "grande_w":gw}
-        pa_f=tk.Frame(f,bg=BG); pa_f.pack(fill="x",pady=(6,0))
+        pa_f=tk.Frame(f,bg=BG); pa_f.pack(fill="x",pady=(4,0))
         pa_f.columnconfigure(0,weight=1); pa_f.columnconfigure(1,weight=1)
         self.partida_darts=tk.StringVar(value="")
         self.partida_hoops=tk.StringVar(value="")
@@ -6333,9 +6971,29 @@ class App:
             card.grid(row=0,column=col,sticky="nsew",
                       padx=(0,5) if col==0 else (5,0))
             lab(card,titulo,size=11,color="#93c5fd",bold=True,
-                bg="#121e30").pack(anchor="w",padx=12,pady=(6,1))
+                bg="#121e30").pack(anchor="w",padx=12,pady=(3,0))
             lab(card,var=var,size=10,bg="#121e30").pack(
                 anchor="w",padx=12,pady=(0,6))
+            if titulo=="MINAR/TALAR AHORA":
+                fila_v=tk.Frame(card,bg="#121e30")
+                fila_v.pack(side="right",anchor="e",padx=12,pady=(0,4))
+                estilo_v=dict(bg="#232b38",fg="#7dd3fc",
+                    activebackground="#2d3a4d",
+                    activeforeground="#7dd3fc",relief="solid",
+                    bd=1,highlightbackground="#7dd3fc",
+                    highlightthickness=1,width=2,
+                    font=("Segoe UI",14,"bold"),padx=2,pady=0)
+                tk.Button(fila_v,text="−",command=lambda:
+                    self._mineria_ajustar_velocidad(-1),
+                    **estilo_v).pack(side="left")
+                self._velocidad_mineria_label=tk.StringVar(
+                    value="0.50 s")
+                lab(fila_v,var=self._velocidad_mineria_label,
+                    size=11,bold=True,bg="#121e30").pack(
+                    side="left",padx=4)
+                tk.Button(fila_v,text="+",command=lambda:
+                    self._mineria_ajustar_velocidad(1),
+                    **estilo_v).pack(side="left")
         self.historial_label=tk.StringVar(value="")
         self.ctrl_label=tk.StringVar(value="")
         self.stats_label=tk.StringVar(value="")
@@ -6344,7 +7002,7 @@ class App:
         self.xp_label=tk.StringVar(value="—")
         self.xp_hora_label=tk.StringVar(value="—")
         self.tiempo_label=tk.StringVar(value="0:00")
-        btns=tk.Frame(f,bg=BG); btns.pack(anchor="w",pady=(6,1))
+        btns=tk.Frame(f,bg=BG); btns.pack(anchor="w",pady=(4,0))
         ttk.Button(btns,text="Iniciar / Pausar (F8)",
                    command=self.toggle).pack(side="left",padx=2)
         ttk.Button(btns,text="Detener (F9)",
@@ -6360,7 +7018,7 @@ class App:
         self.diag_check=tk.StringVar(value="")
         self.diag_check_label=lab(f,var=self.diag_check,size=10,
                                   color="#4ade80",bold=True)
-        self.diag_check_label.pack(anchor="w",pady=(1,4))
+        self.diag_check_label.pack(anchor="w",pady=(0,2))
         sal_f=tk.Frame(f,bg=BG); sal_f.pack(fill="both",expand=True)
         self.salidas={}
         for col,(clase,titulo,color) in enumerate((
@@ -6372,10 +7030,10 @@ class App:
             marco.grid(row=0,column=col,sticky="nsew",
                        padx=(0,5) if col==0 else (5,0) if col==2 else 5)
             lab(marco,titulo,size=9,color=color,bold=True,
-                bg="#141a24").pack(anchor="w",padx=10,pady=(4,0))
+                bg="#141a24").pack(anchor="w",padx=10,pady=(2,0))
             texto=tk.Text(marco,height=2,width=34,wrap="word",
                 font=("Segoe UI",9),bg="#141a24",fg="#c8d2dc",
-                bd=0,highlightthickness=0,padx=10,pady=4,
+                bd=0,highlightthickness=0,padx=10,pady=2,
                 state="disabled")
             texto.tag_configure("clase",foreground="#c8d2dc")
             texto.pack(fill="both",expand=True)
@@ -6433,77 +7091,72 @@ class App:
                   "mitad izquierda automatica, juego a la derecha"))
 
     def _actualizar_mockup(self, ahora):
-        """Tarjetas del mockup con datos reales (sin inventar)."""
+        """Tarjetas del mockup aprobado con indicadores reales.
+        Recopilacion sigue en segundo plano (criterio intacto);
+        solo dejo de mostrarla como porcentaje."""
         try:
-            pr=self._recop_progreso()
-            tiempos=getattr(self,"_recop_tiempos",None) or {}
-            for modo in ("hoops","darts"):
-                ui=self._mod_ui[modo]; v=pr.get(modo) or {}
-                conf=int(v.get("confirmados") or 0)
-                part=int(v.get("partidas") or 0)
-                completo=self._modulo_recop_completo(modo)
-                ui["main"].set("%d/40 conf. · %d/4 partidas"
-                               %(min(40,conf),min(4,part)))
-                pct=min(1.0,(min(40,conf)/40+min(4,part)/4)/2)
-                ui["pct"].set("COMPLETO" if completo
-                              else "%d%%"%round(pct*100))
-                ui["nota"].set("✓ ya no recoge datos"
-                               if completo else "")
-                if completo and not ui["nota_w"].winfo_ismapped():
-                    ui["nota_w"].pack(anchor="w",
-                                       before=ui["grilla"])
-                elif not completo and ui["nota_w"].winfo_ismapped():
-                    ui["nota_w"].pack_forget()
-                vals=["{:,}".format(int(v.get("frames") or 0)),
-                      str(int(v.get("tiros") or 0)),
-                      "%d/40"%min(40,conf),"%d/4"%min(4,part),
-                      str(int(v.get("capturas") or 0)),
-                      "%.1f MB"%((v.get("bytes") or 0)/1048576)]
-                for var,val in zip(ui["cols"],vals): var.set(val)
-                bar=ui["bar"]; bar.delete("all")
-                if pct>0:
-                    _bw=max(60,bar.winfo_width() or 250)
-                    bar.create_rectangle(
-                        0,0,max(18,_bw*pct),18,
-                        fill=ui["acento"],outline="")
-            ui=self._mod_ui["mineria"]; v=pr.get("mineria") or {}
-            tm=float(tiempos.get("mineria") or
-                     v.get("tiempo_s") or 0)
-            completo=self._modulo_recop_completo("mineria")
-            ui["main"].set("%d:%02d / 3:00"
-                           %(int(min(180,tm))//60,
-                             int(min(180,tm))%60))
-            pct=min(1.0,tm/180.0)
-            ui["pct"].set("COMPLETO" if completo
-                          else "%d%%"%round(pct*100))
-            ui["nota"].set("✓ ya no recoge datos" if completo else "")
-            if completo and not ui["nota_w"].winfo_ismapped():
-                ui["nota_w"].pack(anchor="w",before=ui["grilla"])
-            elif not completo and ui["nota_w"].winfo_ismapped():
-                ui["nota_w"].pack_forget()
-            tasas=_tasas_mineria(
-                getattr(self,"_stats_mineria",None) or {},ahora)
-            vals=[("{:,.0f}".format(tasas["ores_hora"])
-                   if tasas["ores_hora"] is not None else "—"),
-                  ("{:,}".format(tasas["xp_hora"])
-                   if tasas["xp_hora"] is not None else "—"),
-                  ("{:,}".format(tasas["ores_total"])
-                   if tasas["tiempo_minando_s"]>0 else "—"),
-                  ("{:,}".format(tasas["xp_ganada"])
-                   if tasas["xp_ganada"] is not None else "—"),
-                  "%d:%02d"%(int(tm)//60,int(tm)%60),
-                  "%.2f s"%(getattr(self,"_ctrl_intervalo",0.5)
-                             if getattr(self,"_cal",None)
-                             else self._mineria_intervalo_base()),
-                  "%.1f MB"%((v.get("bytes") or 0)/1048576)]
-            for var,val in zip(ui["cols"],vals): var.set(val)
-            bar=ui["bar"]; bar.delete("all")
-            if pct>0:
-                _bw=max(60,bar.winfo_width() or 250)
-                bar.create_rectangle(0,0,max(18,_bw*pct),18,
-                                     fill=ui["acento"],outline="")
+            indicadores=self._indicadores_actuales()
+            self._indicadores_cache=indicadores
+            if ahora-getattr(self,"_indicadores_snapshot_t",0)>=60:
+                self._indicadores_snapshot_t=ahora
+                self._indicadores_snapshot(indicadores)
+            subs={
+                "hoops":"últimos 40 tiros confirmados · n total %d"
+                        % indicadores["hoops"]["n_total_historial"],
+                "darts":"objetivo: centro rojo · últimos 40 "
+                        "confirmados · n total %d"
+                        % indicadores["darts"]["n_total_historial"],
+            }
+            perfil=indicadores["mineria"].get("perfil") or {}
+            if perfil.get("recurso"):
+                act=ACTIVIDADES_RECOLECCION.get(
+                    perfil.get("familia"),{}).get(
+                    "etiqueta","Recolectando")
+                subs["mineria"]=("perfil activo: %s · %s · "
+                                 "lugar conocido"
+                                 %(act,perfil["recurso"]))
+            else:
+                subs["mineria"]="perfil activo: sin identificar aún"
+            for modo in ("hoops","darts","mineria"):
+                ui=self._mod_ui[modo]
+                ui["sub"].set(subs[modo])
+                for nombre,barra in ui["barras"].items():
+                    ind=indicadores[modo][nombre]
+                    valor=ind.get("valor")
+                    color=_color_indicador(valor)
+                    barra["pct"].set("%d%%"%valor
+                                     if valor is not None
+                                     else "Aprendiendo")
+                    barra["pct_w"].configure(fg=color)
+                    tend=ind.get("tendencia")
+                    if tend is None or tend==0:
+                        barra["tendencia"].set(
+                            "→ 0" if tend==0 else "")
+                        barra["tend_w"].configure(fg="#8c96a5")
+                    elif tend>0:
+                        barra["tendencia"].set("↑ %d"%tend)
+                        barra["tend_w"].configure(fg="#4ade80")
+                    else:
+                        barra["tendencia"].set("↓ %d"%abs(tend))
+                        barra["tend_w"].configure(fg="#f87171")
+                    barra["n"].set("n=%d"%ind.get("n",0))
+                    bar=barra["bar"]; bar.delete("all")
+                    bw=max(60,bar.winfo_width() or 500)
+                    if valor is not None and valor>0:
+                        bar.create_rectangle(
+                            0,0,max(14,bw*valor/100.0),16,
+                            fill=color,outline="")
+                    elif valor is None:
+                        bar.create_rectangle(
+                            0,0,bw-1,15,outline="#64748b")
+            if getattr(self,"_velocidad_mineria_label",None):
+                self._velocidad_mineria_label.set(
+                    "%.2f s"%(getattr(self,"_ctrl_intervalo",0.5)
+                              if getattr(self,"_cal",None)
+                              else self._mineria_intervalo_base()))
             self.envio_label.set(
-                "ENVÍO al completar los 3 módulos"
+                "Diagnóstico: recopilando en segundo plano · "
+                "envío al completar criterio actual"
                 +(" · completo" if self._recop_todos_completos()
                   else ""))
             self.dev_label.set(self._texto_criterio_envio())
@@ -6572,13 +7225,12 @@ class App:
                 str(_cal_ui.get("elegido"))) or {}
             _golpes_ui = _fila_ui.get("impactos_s")
             self.mineria_ahora_label.set(
-                "%s · %s · aprendizaje %d%%\n"
+                "%s · %s\n"
                 "%s recurso/hora · %s Exp/hora · recogidos %s\n"
                 "Exp %s · golpes %s/s · Ctrl optimo %.2f s"
                 %(_act_ui,
                   getattr(self, "_recurso_actual", None)
                   or "recurso sin leer",
-                  round(_confianza_perfil(_perfil_ui) * 100),
                   _fmt(round(tasas["ores_hora"]))
                   if tasas["ores_hora"] is not None else "—",
                   _fmt(tasas["xp_hora"]),
@@ -8006,6 +8658,9 @@ class App:
                 "cpu_pct_1_nucleo": round(getattr(self, "_cpu_pct", 0)),
                 "ram": _ram_proceso_mb(),
                 "aprendizaje_auto": getattr(self, "_feedback_counts", {}),
+                "indicadores_rendimiento": self._indicadores_actuales(),
+                "indicadores_historial": (self.cfg.get(
+                    "indicadores_historial") or [])[-120:],
                 "sonda_juego": ("en sonda-datos-juego.json "
                                 "(no duplicada)"
                                 if getattr(self, "_sonda", None)
@@ -13495,6 +14150,12 @@ class App:
                     else:
                         self._mineria_recogidos += 1
                         self._perfil_sumar("drops_recogidos")
+                        _pfv = self._perfil_actual()
+                        if _pfv is not None:
+                            _recv = _pfv.setdefault(
+                                "recogida", {})
+                            _recv["verificados"] = int(
+                                _recv.get("verificados") or 0) + 1
                         if len(pend) > 5 and pend[5]:
                             if len(pend)<=6 or pend[6]!='candidato_estable':
                                 self._aprender_apariencia_drop(
@@ -13633,6 +14294,12 @@ class App:
                                 intentos + 1,
                                 mineral.get("descriptor"), mineral.get('fuente')))
                             self._mineria_clics += 1
+                            _pfc = self._perfil_actual()
+                            if _pfc is not None:
+                                _recc = _pfc.setdefault(
+                                    "recogida", {})
+                                _recc["clics"] = int(
+                                    _recc.get("clics") or 0) + 1
                             if getattr(self, "_cal", None):
                                 self._cal["clics_mineral"] += 1
                                 self._cal.setdefault(
@@ -16653,6 +17320,8 @@ try {
                 lat_press if ema is None
                 else 0.6 * ema + 0.4 * lat_press)
         fila = {
+            "t": round(time.time(), 1),
+            "version": PROGRAMA_VERSION,
             "pred_deg": round(pred_deg, 2),
             "pred_deg_decision": round(
                 float(det["pred_angulo_deg"]), 2),
@@ -16734,6 +17403,8 @@ try {
                 else 0.6 * ema + 0.4 * lat_press)
         hist = self.cfg.setdefault("hoops_modelo_hist", [])
         hist.append({
+            "t": round(time.time(), 1),
+            "version": PROGRAMA_VERSION,
             "pred_dy": round(pred, 1),
             "pred_dy_norm": round(pred / escala, 1),
             "vel": round(vel, 1),
@@ -17313,6 +17984,31 @@ try {
             resultado = "no_observable"
         detalle0["confirmado"] = confirmado
         detalle0["error_medido"] = error_medido
+        # v53 barras: denominadores persistentes honestos
+        # (antes no_observables/contradicciones solo vivian en
+        # la sesion y confiabilidad no se podia calcular).
+        try:
+            _cont = self.cfg.setdefault(
+                "indicadores_contadores", {}).setdefault(
+                modo, {"total": 0, "observables": 0,
+                       "no_observables": 0,
+                       "contradicciones": 0, "confirmados": 0})
+            _cont["total"] = int(_cont.get("total") or 0) + 1
+            if resultado == "no_observable":
+                _cont["no_observables"] = int(
+                    _cont.get("no_observables") or 0) + 1
+            else:
+                _cont["observables"] = int(
+                    _cont.get("observables") or 0) + 1
+            if confirmado:
+                _cont["confirmados"] = int(
+                    _cont.get("confirmados") or 0) + 1
+            if resultado == "ambiguo" or "contradiccion" in str(
+                    detalle0.get("motivo") or ""):
+                _cont["contradicciones"] = int(
+                    _cont.get("contradicciones") or 0) + 1
+        except Exception:
+            pass
         detalle = detalle0
         # Cerrar el tiro en la tabla con el resultado FINAL.
         for tiro in reversed(getattr(self, "_tiros_diag", [])):

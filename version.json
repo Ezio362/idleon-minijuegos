@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-52",
-  "fecha": "2026-12-19T01:07:49Z",
-  "notas": "Logs auditoria completa: candidato_estable ya no promueve UI, barra inferior esquinas excluida, pausa inventario no se arrastra entre sesiones",
+  "version": "2026.12.18-53",
+  "fecha": "2026-12-19T01:16:13Z",
+  "notas": "Barras rendimiento mockup aprobado: precision/aprendizaje/confiabilidad/eficiencia Wilson+geometrica, tooltip, tendencia, diagnostico indicadores; recopilacion segundo plano",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "3cae23ca88866d12ca23fe1c1242e5a0e725cf629c707fef2fb5283bfa251500"
+      "sha256": "a652955b0f92977adeec54c548f61b405657cc2d6577e0d29c7b832984f34acd"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
