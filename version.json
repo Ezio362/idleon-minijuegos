@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-50",
-  "fecha": "2026-12-19T00:52:15Z",
-  "notas": "Minar/Talar inteligente: perfiles lugar+recurso, apariencia drops, desconocidos estables, produccion por intervalo, stats separadas, UI actividad/confianza",
+  "version": "2026.12.18-51",
+  "fecha": "2026-12-19T01:07:20Z",
+  "notas": "Logs: tronco marron sin umbral brillo mineral, descubrimiento temporal nuevo vs fondo, desconocidos solo suelo, prioridad rafaga suelo/fiables, apariencias solo verificadas, diag descartes/pausas/antes-despues",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "01a5ee8a44d02abb0e62d7142739ac2af3a14b4fb9a1b30daa76848f60f99b2a"
+      "sha256": "6dae1aa0b02a6702ea655bfdeb581697f26de3ccba27d3cc524a79a3da2a6e72"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
