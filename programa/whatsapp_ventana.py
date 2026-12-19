@@ -188,13 +188,9 @@ class _Vista:
         debajo del buscador)."""
         y_desde = (self.buscador["y"] + self.buscador["h"]
                    if self.buscador else 0)
-        for linea in self.lineas:
-            if _norm(linea.get("texto")) != _norm(nombre):
-                continue
-            cx, cy = _centro(linea)
-            if cy > y_desde and cx < self.panel_izq + 40:
-                return linea
-        return None
+        candidatos=[l for l in self.lineas if _norm(l.get("texto"))==_norm(nombre)
+                    and _centro(l)[1]>y_desde and _centro(l)[0]<self.panel_izq+40]
+        return candidatos[0] if len(candidatos)==1 else None
 
     def contar(self, fragmento, solo_derecha=True):
         frag = _norm(fragmento)
@@ -793,8 +789,7 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
         # adjuntar/caption tardan y el chat pudo cambiar.
         if nombre_chat:
             _vista_enter = pantalla.vista(hwnd)
-            if not _vista_enter.chat_confirmado(nombre_chat) \
-                    and not _vista_enter.caption():
+            if not _vista_enter.chat_confirmado(nombre_chat):
                 registro("paso_chat_no_reconfirmado_enter",
                          nombre_chat)
                 return False, ("paso Enter: el chat exacto "
@@ -802,18 +797,17 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                                "Enter" % nombre_chat)
         _evidencia(pantalla, hwnd, registro, "enter", "antes")
         registro("paso_enter", os.path.basename(ruta))
+        import entregas
+        if not entregas.marcar_pulsacion():
+            return False,"Envío cancelado"
         pantalla.tecla(hwnd, "enter")
         # Verificar mensaje NUEVO: conteo del fragmento mayor
         # que la base de antes de adjuntar (un mensaje viejo no
         # verifica), o previa cerrada con la caja de vuelta.
-        fragmentos = [f for f in (
-            _norm(mensaje)[:60], "diagnostico idleon",
-            os.path.splitext(os.path.basename(ruta))[0]) if f]
+        fragmentos=[os.path.splitext(os.path.basename(ruta))[0]]
         base_conteo = getattr(pantalla, "_base_conteo_envio",
                               None) or {}
         limite = time.time() + 30
-        intentos_enviar = 0
-        previa_cerrada = 0
         chequeos = 0
         while time.time() < limite:
             pantalla.dormir(1.6)
@@ -837,36 +831,6 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                                "verificacion", "despues",
                                vista=vista)
                     return True, frag
-            if vista.caption() is None and vista.caja_mensaje \
-                    and (not nombre_chat
-                         or vista.chat_confirmado(nombre_chat)):
-                previa_cerrada += 1
-                if previa_cerrada >= 2:
-                    registro("paso_verificado_previa_cerrada",
-                             "vista previa cerrada y caja de "
-                             "mensaje de vuelta tras Enter")
-                    _evidencia(pantalla, hwnd, registro,
-                               "verificacion", "despues",
-                               vista=vista)
-                    return True, "vista previa cerrada tras enviar"
-            else:
-                previa_cerrada = 0
-            if vista.caption() and intentos_enviar < 4 and (
-                    not nombre_chat
-                    or vista.chat_confirmado(nombre_chat)
-                    or vista.caption()):
-                intentos_enviar += 1
-                registro("paso_boton_enviar",
-                         "la vista previa seguia abierta tras "
-                         "Enter, intento %d" % intentos_enviar)
-                if intentos_enviar % 2:
-                    pantalla.tecla(hwnd, "enter")
-                else:
-                    fx, fy = ((0.96, 0.94), (0.95, 0.92),
-                              (0.97, 0.95))[intentos_enviar // 2 - 1]
-                    pantalla.clic(hwnd, vista.ancho * fx,
-                                  vista.alto * fy)
-                pantalla.dormir(1.0)
         _evidencia(pantalla, hwnd, registro, "verificacion",
                    "fallo", vista=vista)
         # Enter ya se dio: puede haber salido sin verificarse.
@@ -878,8 +842,7 @@ def _enviar_archivo(pantalla, hwnd, ruta, mensaje, es_imagen,
                        % os.path.basename(ruta))
     finally:
         if guardado:
-            _restaurar_borrador(pantalla, hwnd, guardado,
-                                registro)
+            _restaurar_borrador_si_chat(pantalla,hwnd,nombre_chat,guardado,registro)
 
 
 def _restaurar_borrador_si_chat(pantalla, hwnd, nombre_chat,
@@ -988,6 +951,9 @@ def _enviar_texto(pantalla, hwnd, nombre_chat, texto, registro):
                            "estuviera solo en la caja del chat "
                            "exacto; no di Enter" % texto)
         registro("paso_version_texto_enter", texto)
+        import entregas
+        if not entregas.marcar_pulsacion():
+            return False,"Texto cancelado"
         pantalla.tecla(hwnd, "enter")
         for chequeo in range(14):
             pantalla.dormir(1.4)
@@ -1003,18 +969,6 @@ def _enviar_texto(pantalla, hwnd, nombre_chat, texto, registro):
                            "version_texto", "despues",
                            vista=vista)
                 return True, texto
-            region = " ".join(
-                _norm(l.get("texto"))
-                for l in vista.lineas_region_caja())
-            if chequeo in (3, 7) and region == _norm(texto) \
-                    and vista.chat_confirmado(nombre_chat):
-                # Sigue en la caja del chat exacto: Enter otra
-                # vez (si ya hubiera salido, la caja estaría
-                # vacía y no se repite).
-                registro("paso_version_texto_reenter",
-                         "seguía en la caja, chequeo=%d"
-                         % (chequeo + 1))
-                pantalla.tecla(hwnd, "enter")
         # No verificado: si el texto sigue solo en la caja, se
         # limpia para que no salga duplicado si Jose da Enter.
         vista = pantalla.vista(hwnd)
@@ -1031,8 +985,7 @@ def _enviar_texto(pantalla, hwnd, nombre_chat, texto, registro):
                  % texto)
         _evidencia(pantalla, hwnd, registro, "version_texto",
                    "fallo", vista=vista)
-        return False, ("no confirmé que «%s» apareciera en "
-                       "el chat" % texto)
+        return False,"INCIERTO tras Enter de versión"
     finally:
         if apartado and guardado:
             _restaurar_borrador_si_chat(
@@ -1150,6 +1103,13 @@ def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
             except Exception:
                 pass
         return fallo
+    if ruta_zip is None:
+        import entregas
+        def visible(t):
+            vista=pantalla.vista(hwnd_wa)
+            return vista.chat_confirmado(nombre_chat) and vista.contar_fuera_de_caja(t)>0
+        return entregas.comprobar(mensaje,mensaje_version,visible,
+            lambda:_enviar_texto(pantalla,hwnd_wa,nombre_chat,mensaje_version,_reg))
     ok, detalle = _enviar_archivo(pantalla, hwnd_wa, ruta_zip,
                                   mensaje, False, _reg,
                                   nombre_chat=nombre_chat)
@@ -1173,15 +1133,12 @@ def _enviar_en_ventana_inner(pantalla, hwnd_wa, nombre_chat, ruta_zip,
             ok_txt, det_txt = _enviar_texto(
                 pantalla, hwnd_wa, nombre_chat,
                 mensaje_version, _reg)
-        except Exception as e:
-            ok_txt, det_txt = False, "%s: %s" % (
-                type(e).__name__, e)
-            _reg("paso_version_texto_fallo", det_txt)
+        except Exception as exc:
+            return "verificar_texto","ZIP ya confirmado, texto incierto "+str(exc)
         if ok_txt:
             detalle += " + versión escrita «%s»" % mensaje_version
         else:
-            detalle += (" (el zip sí salió; no pude escribir "
-                        "la versión: %s)" % det_txt)
+            return ("verificar_texto" if "INCIERTO" in det_txt else "solo_texto"),det_txt
     if ruta_imagen and os.path.exists(ruta_imagen):
         try:
             ok_img, det_img = _enviar_archivo(
@@ -1563,7 +1520,7 @@ class PantallaWindows:
         if self._paso_capturas >= 30:
             self._paso_capturas_descartadas += 1
             return None
-        from PIL import Image, ImageFilter
+        from PIL import ImageFilter
         rect = self._rect(hwnd)
         img, _ = self._capturar(rect)
         img = img.convert("RGB")

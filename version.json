@@ -1,22 +1,37 @@
 {
-  "version": "2026.12.18-54",
-  "fecha": "2026-12-19T01:47:55Z",
-  "notas": "Cero clics escenario: marron sin corroborar no clica, temporal 3 scans+camara, un clic verificado, cuarentena apariencias, interrupcion huella",
+  "version": "2026.12.18-55",
+  "fecha": "2026-12-19T04:57:52Z",
+  "notas": "Minar/Talar verifica un objeto por vez y el nodo activo. F9 persistente, perfiles por recurso, precisión observada, tiros contradictorios aislados, reintentos independientes y restauración selectiva.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "6cdbbd7498df56db5f3444747b198c458c13cca9870c90be554b71919b275293"
+      "sha256": "d9e9c3cea07714e946277dd318ff1203b902e149ada6eee0468da5fa8a10fac8"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
       "destino": "desarrollo.py",
-      "sha256": "b1c92f66630f51ee7fa68b3dfe75913d5afb39762c873fb8866ed252fb5ded23"
+      "sha256": "19c95597d51fc28b10e3ab48f3c0fb8b6e8f53907a30a3842ce9e9662ddcc87f"
+    },
+    {
+      "ruta_repo": "programa/diagnostico.py",
+      "destino": "diagnostico.py",
+      "sha256": "c112b48e47c2eede5bdde959265eb6f9984e09e09a7ea1b729d5e85928897f27"
+    },
+    {
+      "ruta_repo": "programa/entrada.py",
+      "destino": "entrada.py",
+      "sha256": "74a39373c0a0babfec9778f91572e3906a6fbb7c5952e0cc553028a486ff971f"
+    },
+    {
+      "ruta_repo": "programa/entregas.py",
+      "destino": "entregas.py",
+      "sha256": "86906a72b04953f467d5a8bb4ca99066fb0a272747f20a643ec42c93e9a812a1"
     },
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "65447475469307ffdfde211c6a857e933f72a33af9e52b36ad827bf4a0a4df4c"
+      "sha256": "89f72ed527b18b6b9ed7142f1a1c9a573bb6457f002fa0b5f879f1e728080afd"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -254,6 +269,26 @@
       "sha256": "a5bbfff9e04a2c10630bdd9e8800450dc58df08a24cc9042c09f22b459ce48c7"
     },
     {
+      "ruta_repo": "programa/produccion.py",
+      "destino": "produccion.py",
+      "sha256": "604b75dfc370daadf74a5e045acc4d3e8ced014c983881ba4a0143519c73f3c0"
+    },
+    {
+      "ruta_repo": "programa/recogida.py",
+      "destino": "recogida.py",
+      "sha256": "67ac1cd91efa38a65e22e46490ab5b7090340d1a774915c4fe10c0f092b5adc7"
+    },
+    {
+      "ruta_repo": "programa/relevo.py",
+      "destino": "relevo.py",
+      "sha256": "c4fe2315268445077abd0ddafc444779ceed5e20e9c413073284b0d23fe2892c"
+    },
+    {
+      "ruta_repo": "programa/rendimiento.py",
+      "destino": "rendimiento.py",
+      "sha256": "c946132fed669641df73585554dc34067915e15c506be672f40eb159da60321b"
+    },
+    {
       "ruta_repo": "programa/requirements.txt",
       "destino": "requirements.txt",
       "sha256": "ae12e0292307d3d6bab5c4e3e3a5697933541bb5dc53b5b423d6d24d5928cc23"
@@ -261,12 +296,12 @@
     {
       "ruta_repo": "programa/whatsapp_envio.py",
       "destino": "whatsapp_envio.py",
-      "sha256": "8c37072fb8cc6b89f32ab25a6e2b91c17aba5e319c3b6700dc3fd02cb9f32e07"
+      "sha256": "e066b10bcbc168dc6aeb8e88e8d8d91fc2e28cb9cb4e30e67624f81ce09a0bd8"
     },
     {
       "ruta_repo": "programa/whatsapp_ventana.py",
       "destino": "whatsapp_ventana.py",
-      "sha256": "f9d96fa6cf5e07ae5faa7a1030f6d30beb0043e44d82a4d1f00832de05057862"
+      "sha256": "c5e00d9e910d6ee3ce988b56dcce11538334853b1dbe2cf4bcce703d12841bdb"
     }
   ]
 }

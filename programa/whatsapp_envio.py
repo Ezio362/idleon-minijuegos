@@ -179,14 +179,13 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     verificó: eso NO se reenvía por otra vía."""
     def _conteo(texto):
         try:
-            loc = page.locator("text=%s" % texto)
+            loc=page.locator("#main .message-out").filter(has_text=texto)
             n = loc.count()
             if n:
                 return n
             return 1 if loc.first.is_visible() else 0
         except Exception:
             return 0
-    base_mensaje = _conteo(mensaje) if mensaje else 0
     base_archivo = _conteo(os.path.basename(ruta))
     if nombre_chat and not _encabezado_exacto_pagina(
             page, nombre_chat):
@@ -247,6 +246,9 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
         return False, ("el chat exacto «%s» ya no se confirma "
                        "antes de enviar; no di clic"
                        % nombre_chat)
+    import entregas
+    if not entregas.marcar_pulsacion():
+        return False,"Envío cancelado"
     try:
         enviar.click()
     except Exception:
@@ -256,8 +258,8 @@ def _adjuntar_y_enviar(page, ruta, mensaje, captura_ruta=None,
     limite = time.time() + 30
     while time.time() < limite:
         try:
-            if (mensaje and _conteo(mensaje) > base_mensaje) or \
-                    _conteo(nombre_archivo) > base_archivo:
+            if (_encabezado_exacto_pagina(page,nombre_chat) and
+                    _conteo(nombre_archivo)>base_archivo):
                 if previo_guardado:
                     try:
                         caja = _primero(page, SEL_CAJA,
@@ -333,10 +335,13 @@ def _enviar_texto_en_pagina(page, nombre_chat, texto,
             return False, ("no confirmé solo «%s» en la caja "
                            "del chat exacto; no di Enter"
                            % texto)
+        import entregas
+        if not entregas.marcar_pulsacion():
+            return False,"Texto cancelado"
         try:
             caja.press("Enter")
         except Exception:
-            page.keyboard.press("Enter")
+            return False,"INCIERTO al pulsar Enter"
         for chequeo in range(14):
             page.wait_for_timeout(1400)
             en_caja = ""
@@ -347,19 +352,12 @@ def _enviar_texto_en_pagina(page, nombre_chat, texto,
             # Verificado solo si apareció una burbuja nueva Y
             # la caja ya no contiene el texto (si no salió,
             # el conteo incluye la propia caja).
-            if _conteo(texto) > base and en_caja != texto:
+            if _conteo(texto)>base and en_caja!=texto and _encabezado_exacto():
                 return True, texto
-            if chequeo in (3, 7) and en_caja == texto and \
-                    _encabezado_exacto():
-                try:
-                    caja.press("Enter")
-                except Exception:
-                    page.keyboard.press("Enter")
         _captura_fallo(page, captura_ruta,
                        "paso versión texto: no confirmé que "
                        "«%s» apareciera" % texto)
-        return False, ("no confirmé que «%s» apareciera en "
-                       "el chat" % texto)
+        return False,"INCIERTO tras Enter de versión"
     finally:
         # Restaurar el borrador (o limpiar nuestro texto si
         # quedó en la caja) solo en el chat exacto.
@@ -426,8 +424,13 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
     sel = "span[title='%s']" % str(nombre_chat).replace(
         "\\", "\\\\").replace("'", "\\'")
     try:
-        loc = page.locator(sel).first
+        encontrados=page.locator("#pane-side").locator(sel)
+        if encontrados.count()>1:
+            return "chat_no_encontrado","Hay varios chats con ese nombre exacto"
+        loc=encontrados.first
         loc.wait_for(state="visible", timeout=4000)
+        if encontrados.count()!=1:
+            return "chat_no_encontrado","No hay un único chat exacto"
         titulo = None
         try:
             titulo = loc.get_attribute("title")
@@ -461,6 +464,13 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         return "fallo", ("el chat exacto «%s» se perdió al "
                          "limpiar la búsqueda; no adjunté nada"
                          % nombre_chat)
+    if ruta_zip is None:
+        import entregas
+        def visible(t):
+            return (_encabezado_exacto_pagina(page,nombre_chat)
+                    and page.locator("#main .message-out").filter(has_text=t).count()>0)
+        return entregas.comprobar(mensaje,mensaje_version,visible,
+            lambda:_enviar_texto_en_pagina(page,nombre_chat,mensaje_version,captura_ruta))
     ok, detalle = _adjuntar_y_enviar(
         page, ruta_zip, mensaje, captura_ruta,
         nombre_chat=nombre_chat)
@@ -476,14 +486,12 @@ def enviar_en_pagina(page, nombre_chat, ruta_zip, mensaje,
         try:
             ok_txt, det_txt = _enviar_texto_en_pagina(
                 page, nombre_chat, mensaje_version, captura_ruta)
-        except Exception as e:
-            ok_txt, det_txt = False, "%s: %s" % (
-                type(e).__name__, e)
+        except Exception as exc:
+            return "verificar_texto","ZIP confirmado, texto incierto "+str(exc)
         if ok_txt:
             detalle += " + versión escrita «%s»" % mensaje_version
         else:
-            detalle += (" (el zip sí salió; no pude escribir "
-                        "la versión: %s)" % det_txt)
+            return ("verificar_texto" if "INCIERTO" in det_txt else "solo_texto"),det_txt
     if ruta_imagen and os.path.exists(ruta_imagen):
         try:
             ok_img, det_img = _adjuntar_y_enviar(
@@ -600,6 +608,9 @@ def _intentar_cdp(pw, nombre_chat, ruta_zip, mensaje, captura_ruta=None,
                 mensaje_version=mensaje_version)
             return res, "tu WhatsApp ya abierto en Chrome: " + det
         except Exception:
+            import entregas
+            if entregas.pendiente_de_verificacion():
+                return "fallo_posible_duplicado","Se interrumpió la comprobación"
             continue
     return None
 
@@ -632,6 +643,9 @@ def _intentar_perfil(pw, perfil, channels, nombre_chat, ruta_zip,
                                 ruta_imagen, mensaje_imagen,
                                 mensaje_version)
     except Exception as e:
+        import entregas
+        if entregas.pendiente_de_verificacion():
+            return "fallo_posible_duplicado","Se interrumpió la comprobación"
         return "fallo", str(e)
     finally:
         try:
@@ -721,7 +735,7 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                                     mensaje_version)
             if intento is not None:
                 _reg("chrome_ya_abierto", intento[1])
-                if intento[0] in ("ok", "chat_no_encontrado",
+                if intento[0] in ("ok","solo_texto","verificar_texto","chat_no_encontrado",
                                   "fallo_posible_duplicado"):
                     return intento
             # 2) Chrome abierto sin depuración: usar la ventana
@@ -744,7 +758,7 @@ def _enviar_diagnostico_locked(carpeta_programa, nombre_chat, ruta_zip,
                 _reg("perfil_real_chrome", det)
                 if res == "ok":
                     return res, "tu sesión de Chrome: " + det
-                if res in ("chat_no_encontrado",
+                if res in ("chat_no_encontrado","solo_texto","verificar_texto",
                            "fallo_posible_duplicado"):
                     return res, det  # no reenviar por otra vía
             # 4) perfil propio en Chrome: QR una vez

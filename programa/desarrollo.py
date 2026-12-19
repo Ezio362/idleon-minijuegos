@@ -151,12 +151,31 @@ class GitHubLectura:
                 GitHubLectura._api_bloqueada_hasta = time.time() + 900
             return None
 
-    def leer_archivo(self, ruta_repo):
-        return self.transporte(RAW + ruta_repo)
+    def fijar(self,datos):
+        # Una sola revisión para todas las descargas. Si la API está limitada,
+        # la lista inmutable de hashes sigue siendo obligatoria.
+        try:
+            raw=self.transporte("https://api.github.com/repos/"+REPO+"/commits/main")
+            sha=json.loads(raw)["sha"]
+            if len(sha)!=40 or not all(x in "0123456789abcdef" for x in sha):
+                return False
+            self.revision=sha
+            cabecera=_parse_version_json(self.leer_archivo("version.json") or self.leer_archivo_api("version.json"))
+            if not cabecera or any(cabecera.get(k)!=datos.get(k) for k in ("version","archivos")):
+                self.revision=None
+                return False
+            datos["_revision"]=sha
+            return True
+        except Exception:
+            self.revision=None
+            return False
 
-    def leer_archivo_api(self, ruta_repo):
-        return self.transporte(API_CONTENTS + ruta_repo +
-                               "?ref=main")
+    def leer_archivo(self,ruta_repo):
+        ref=getattr(self,"revision",None) or "main"
+        return self.transporte(RAW.replace("/main/","/"+ref+"/")+ruta_repo)
+
+    def leer_archivo_api(self,ruta_repo):
+        return self.transporte(API_CONTENTS+ruta_repo+"?ref="+(getattr(self,"revision",None) or "main"))
 
 
 def _clave_version(version):
@@ -204,10 +223,6 @@ def revisar_version(cliente, version_actual, confirmar_api=True):
     if datos:
         vistas.append((_clave_version(datos["version"]),
                        datos["version"], "raw", datos))
-        if vistas[0][0] > _clave_version(version_actual):
-            return {"nueva": datos,
-                    "version_github": datos["version"],
-                    "via": "raw", "error": ""}
     if confirmar_api:
         try:
             datos_api = _parse_version_json(
@@ -226,8 +241,10 @@ def revisar_version(cliente, version_actual, confirmar_api=True):
     clave, version, via, datos = max(vistas, key=lambda v: v[0])
     nueva = datos if clave > _clave_version(version_actual) \
         else None
-    return {"nueva": nueva, "version_github": version,
-            "via": via, "error": ""}
+    if nueva and hasattr(cliente,"fijar"):
+        cliente.fijar(nueva)
+    return {"nueva":nueva,"version_github":version,"via":via,"error":", ".join(errores),
+            "vistas":{v[2]:v[1] for v in vistas},"revision":getattr(cliente,"revision",None)}
 
 
 def hay_version_nueva(cliente, version_actual):
@@ -243,7 +260,7 @@ def sha256_hex(contenido):
 # Nunca se reemplazan al actualizar: calibración, sesión de
 # WhatsApp y el diagnóstico local quedan intactos.
 PROTEGIDOS = ("calibracion.json", "diagnostico-natalia.zip",
-              "whatsapp-perfil")
+              "whatsapp-perfil",".entregas","sesion.json","logs","capturas")
 
 
 _LOCK_ACTUALIZACION = threading.Lock()
@@ -260,8 +277,10 @@ def _destino_seguro(destino, carpeta_programa):
     partes = [x for x in destino.split("/") if x not in ("", ".")]
     if not partes or any(x == ".." for x in partes):
         return None
-    base = os.path.abspath(carpeta_programa)
-    ruta = os.path.abspath(os.path.join(base, *partes))
+    if any(x.endswith((" ",".")) or ":" in x for x in partes):
+        return None
+    base=os.path.realpath(carpeta_programa)
+    ruta=os.path.realpath(os.path.join(base,*partes))
     if os.path.commonpath([base, ruta]) != base or ruta == base:
         return None
     return ruta
@@ -312,35 +331,32 @@ def verificar_salud(carpeta_programa, archivos_py):
     return True, "compila e importa"
 
 
-def restaurar_respaldo(carpeta_programa, archivos):
-    """Rollback desde .bak tras health-check fallido. Archivo
-    nuevo sin .bak: se deja (no se sabe si existia) y se anota.
-    Devuelve (restaurados, sin_respaldo)."""
-    restaurados, sin_respaldo = [], []
-    for item in archivos_lista({"archivos": archivos}):
-        destino = item.get("destino") or ""
-        ruta = _destino_seguro(destino, carpeta_programa)
-        if ruta is None:
-            continue
-        if os.path.exists(ruta + ".bak"):
-            tmp = ruta + ".tmp-rollback-%d" % os.getpid()
-            with open(ruta + ".bak", "rb") as fh:
-                viejo = fh.read()
-            with open(tmp, "wb") as fh:
-                fh.write(viejo)
-            os.replace(tmp, ruta)
-            restaurados.append(destino)
-        else:
-            # Sin .bak = archivo nuevo de la actualizacion
-            # (aplicar crea .bak si existia): rollback total
-            # lo quita, no deja version mezclada.
-            try:
-                if os.path.exists(ruta):
+def restaurar_respaldo(carpeta_programa,archivos):
+    restaurados,fallidos=[],[]
+    for cambio in reversed(archivos):
+        nombre=cambio.get("destino","")
+        ruta=_destino_seguro(nombre,carpeta_programa)
+        try:
+            if ruta is None or nombre.split("/")[0].lower() in PROTEGIDOS:
+                raise ValueError("ruta no restaurable")
+            if cambio.get("nuevo"):
+                if os.path.isfile(ruta):
                     os.remove(ruta)
-                    restaurados.append(destino)
-            except Exception:
-                sin_respaldo.append(destino)
-    return restaurados, sin_respaldo
+            else:
+                with open(ruta+".bak","rb") as f:
+                    datos=f.read()
+                if cambio.get("anterior") and sha256_hex(datos)!=cambio["anterior"]:
+                    raise ValueError("respaldo incorrecto")
+                tmp=ruta+".tmp-restaurar-%d"%os.getpid()
+                with open(tmp,"wb") as f:
+                    f.write(datos)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp,ruta)
+            restaurados.append(nombre)
+        except (OSError,ValueError) as exc:
+            fallidos.append("%s (%s)"%(nombre,exc))
+    return restaurados,fallidos
 
 
 def archivos_lista(version_datos):
@@ -377,15 +393,17 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
         return False, ("version.json con %d archivos: no es "
                        "nuestro, no actualizo" % len(archivos))
     descargados = []
-    _destinos_vistos = set()
+    version_datos["_cambios"]=[]
+    omitidos=0
+    _destinos_vistos=set()
     for item in archivos:
-        if item.get("destino") in _destinos_vistos:
-            return False, ("destino duplicado en version.json: %r"
-                           % item.get("destino"))
-        _destinos_vistos.add(item.get("destino"))
-        destino = item.get("destino") or ""
-        if any(destino.split("/")[0] == p or
-               os.path.basename(destino) == p for p in PROTEGIDOS):
+        destino=item.get("destino") or ""
+        if not isinstance(destino,str) or any(x in ("",".","..") for x in destino.split("/")):
+            return False,"destino inválido"
+        if destino.casefold() in _destinos_vistos:
+            return False,"archivo duplicado "+destino
+        _destinos_vistos.add(destino.casefold())
+        if any(x.casefold() in PROTEGIDOS for x in destino.split("/")):
             continue
         ruta_final = _destino_seguro(destino, carpeta_programa)
         if ruta_final is None:
@@ -401,7 +419,11 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
                 with open(ruta_final, "rb") as _fh:
                     _local = _fh.read()
                 if sha256_hex(_local) == item.get("sha256"):
-                    contenido = _local
+                    if destino=="idleon_minijuegos.py" and version_datos.get("version") and (
+                            'PROGRAMA_VERSION = "%s"'%version_datos["version"]).encode() not in _local:
+                        return False,"versión local incoherente"
+                    omitidos+=1
+                    continue
         except Exception:
             contenido = None
         for leer in (() if contenido is not None else
@@ -420,7 +442,7 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
                            "API: " + item["ruta_repo"])
         descargados.append((destino, ruta_final, contenido))
     if not descargados:
-        return False, "version.json sin archivos actualizables"
+        return bool(omitidos),"%d verificados, 0 reemplazados"%omitidos
     # Health-check en memoria ANTES de reemplazar: si un .py no
     # compila, no se toca nada.
     for destino, _ruta, contenido in descargados:
@@ -455,8 +477,10 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
                 fh.write(contenido)
                 fh.flush(); os.fsync(fh.fileno())
             os.replace(tmp, ruta)
+            version_datos["_cambios"].append({"destino":destino,"nuevo":respaldos[ruta] is None,
+                "anterior":sha256_hex(respaldos[ruta]) if respaldos[ruta] is not None else None})
     except Exception as e:
-        # Rollback completo: restaurar todo lo ya cambiado.
+        restaurados,fallidos=[],[]
         for ruta, viejo in respaldos.items():
             try:
                 if viejo is None:
@@ -467,7 +491,8 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
                     with open(tmp, "wb") as fh:
                         fh.write(viejo)
                     os.replace(tmp, ruta)
-            except Exception:
-                pass
-        return False, "falló a mitad y restauré todo: %s" % e
-    return True, "%d archivos actualizados" % len(descargados)
+                restaurados.append(os.path.basename(ruta))
+            except Exception as fallo:
+                fallidos.append(os.path.basename(ruta)+" "+str(fallo))
+        return False,"falló %s. Restaurados %s. Sin restaurar %s"%(e,restaurados,fallidos)
+    return True,"%d actualizados, %d idénticos"%(len(descargados),omitidos)

@@ -1,524 +1,63 @@
-IdleOn minijuegos — Throwy Darts + Swishy Hoops
-================================================
+IdleOn minijuegos 2026.12.18-55
+Guía para Windows
 
-LO ÚNICO QUE TIENES QUE HACER
-1. Doble clic en IdleOn-Minijuegos.exe (no necesitas instalar
-   Python ni nada). Si Windows avisa que no reconoce la app
-   (SmartScreen, porque el exe no está firmado), dale «Más
-   información» y «Ejecutar de todas formas».
-   (El zip con iniciar.bat queda solo como respaldo.)
-   Nunca pide permisos de administrador: no hacen falta para
-   jugar por pantalla ni para leer los datos del juego (esa
-   lectura es de solo lectura). Si el juego corriera como
-   administrador y eso bloqueara los clics, el programa sigue
-   sin pedir la ventana de Windows y deja el motivo en Errores
-   y en el diagnóstico; abrir el juego normal quita el bloqueo.
-2. Deja IdleOn abierto y visible. Ni el inventario tienes que abrir.
-3. Pulsa F8 y ya. F9 detiene todo al instante.
+Para iniciar, extrae todo el ZIP y abre iniciar.bat dentro de programa.
+Se necesita Python de 64 bits con Tk y pip. La primera ejecución prepara
+un entorno local e instala las dependencias de requirements.txt.
+Deja IdleOn abierto y visible. Esta versión no incluye un ejecutable.
+Si ya usas la aplicación desde iniciar.bat, puedes usar su botón Actualizar.
+Conserva calibracion.json junto a iniciar.bat. El respaldo incluye código,
+plantillas y pruebas. La aplicación no necesita reiniciar el juego.
 
-No hay botones ni barras para que tú ajustes nada: el programa se
-ajusta solo viendo cómo pega cada tiro. Al dar F8 detecta en qué
-estado está todo (juego abierto o no, menú/inventario abierto o
-cerrado, minijuego iniciado o no, aviso de jugar, cooldown) y desde
-ahí llega solo a jugar: abre el inventario con ITEMS si hace falta,
-deja presionado el balón o los dardos 2 segundos, acepta el aviso,
-aprende, juega cuidando tus 3 fallos, detecta cuándo terminó o
-perdió, lee el cooldown, cambia a la otra actividad o espera y
-vuelve a iniciar. Puedes mover el mouse; si lo mueves, re-detecta
-y sigue sin pelear contigo.
+Controles
 
-También investiga (solo lectura, sin tocar el juego) qué datos del
-juego se pueden leer directo para ser más preciso que mirando la
-pantalla: proceso, ventana, carpeta de instalación y tipo de
-tecnología, carpetas de datos y puertos locales. Eso queda anotado
-en el log y en el diagnóstico para que Natalia decida el siguiente
-paso. Mientras tanto juega mirando la pantalla como respaldo.
+F8 inicia o pausa las actividades marcadas. F9 detiene las entradas del juego
+y conserva la parada al reiniciar. Pulsa F8 o Iniciar para continuar.
+Al mover el ratón, Minar/Talar espera para no disputar el control.
+Con las tres actividades disponibles, Canastas tiene prioridad sobre Dardos.
+Minar/Talar usa la espera entre partidas. Sitúa al personaje en el nodo
+y empieza a minar o talar. El programa no busca árboles a ciegas.
 
-SI TE AVISA QUE ACTUALIZÓ EL DIAGNÓSTICO
-Es UN solo archivo que se va actualizando: diagnostico-natalia.zip,
-siempre con ese nombre, en la misma carpeta donde está el exe (no
-dentro de data). Cada vez que se genera uno nuevo —solo o con el
-botón «Crear diagnóstico para Natalia»— se sobrescribe el mismo
-archivo, así que mándame siempre ese y trae lo último (el motivo y
-la hora van dentro). Los diagnósticos viejos con hora en el nombre
-ya no hacen falta; no se borran solos, pero ya no se crean más así.
-Tú eres la comunicación entre el programa y yo: con ese archivo veo
-qué estado no reconoció y le enseño en la siguiente versión. Lo
-actualiza solo si algo no reconoce o no puede ver cómo pegó un tiro.
+Cómo interpretar el panel
 
-NOTAS
-- Es automatización: úsalo bajo tu responsabilidad, el juego podría
-  sancionarlo si lo detecta. Empieza con sesiones cortas.
-- Consume pocos recursos: solo revisa las franjas del juego, máximo
-  30 fps, y dormido durante los cooldowns. En el log van fps y cpu.
+• Precisión muestra la fracción observada de rojos, encestes o recogidas
+  verificadas. Consulta el numerador y el tamaño de la muestra.
+• Aprendizaje compara los primeros 20 errores medidos con hasta 40 posteriores.
+  Minar/Talar requiere apariencias verificadas y visitas comparables.
+• Confiabilidad informa cuántos resultados se pudieron comprobar. El detalle
+  de Minar/Talar incluye las recogidas, el recurso y los objetos pendientes.
+• Eficiencia compara tasas con ventanas de la misma longitud o con estrategias
+  del mismo perfil. Los tiempos en pausa se descuentan del tramo.
+• Aprendiendo indica que faltan datos. El primer tiro de entrada de Dardos
+  se registra aparte. Los datos heredados dudosos se guardan por separado.
+  Las tasas nuevas pueden empezar vacías aun con una calibración anterior.
+• Las decisiones de recogida requieren evidencia visual y de actividad.
+  Si se pierde la continuidad, puede suspenderse la recogida. Revisa el nodo.
+  Los troncos y los minerales se suman por los avisos leídos. Un objeto
+  que desaparece sin confirmación no enseña al modelo.
 
-Si el programa no avanza en 90 segundos, se detiene solo y actualiza diagnostico-natalia.zip: mándaselo a Natalia.
+Diagnóstico y actualización
 
-Si entra en un loop repitiendo lo mismo sin avanzar, también se detiene solo y actualiza diagnostico-natalia.zip: mándaselo a Natalia.
+En modo desarrollo, el envío normal requiere 40 tiros confirmados y cuatro
+partidas por juego y tres minutos de Minar/Talar. Los avisos por atasco
+siguen su circuito propio. Sin el modo desarrollo no se envía automáticamente.
+El botón de prueba solicita un envío real al chat configurado. Usa un nombre
+único. La aplicación conserva el ZIP pendiente hasta confirmar la entrega.
+Si el resultado del envío es incierto, comprueba la conversación antes de
+repetir el envío por otra vía. El ZIP local se llama diagnostico-natalia.zip.
 
-El programa mira solo la ventana de IdleOn, no toda tu pantalla:
-puedes dejar el juego en ventana, no hace falta pantalla completa.
+El diagnóstico incluye métricas y capturas del juego, con máscara en la zona
+del chat. Puede aparecer información del personaje. Las imágenes de WhatsApp
+y el escritorio completo se omiten. La sonda resume cantidad de procesos del
+juego, fecha, tamaño del archivo de la aplicación y disponibilidad de lectura.
+La lectura directa del juego está desactivada por defecto. Solo se habilita
+con cdp_solo_lectura en true dentro de calibracion.json y una sesión
+de depuración que hayas habilitado por tu cuenta.
 
-Si la cuenta de cooldown no baja, el programa sale solo a re-detectar
-y, si se repite, se detiene y actualiza diagnostico-natalia.zip para Natalia.
-
-Si al presionar el item el juego entra directo a la pantalla
-inicial de dardos (sin aviso), el programa reconoce el texto
-«Hit the board to start the game!» y lanza para pegarle al tablero
-(el clic es un lanzamiento: si no pega, no empieza), verifica que
-el texto desaparezca y sigue solo. Si jugando pasan 15 segundos sin
-poder clicar, lo anota con los valores, se ajusta solo y, si se
-repite, genera diagnóstico en vez de quedarse callado.
-
-El cooldown es por actividad: si dardos está en cooldown, prueba
-canastas de verdad aunque una corrida anterior creyera que también
-estaba en cooldown. Solo espera cuando el juego confirmó el cooldown
-de las dos en esta sesión, y los segundos que dice el aviso del juego
-son los que mandan.
-
-El aviso de cooldown solo cuenta para la actividad que se acaba de
-intentar: si el aviso de dardos sigue visible, no se lo atribuye a
-canastas sin presionar el balón. Y si no puede leer cuántos segundos
-dice el aviso, no inventa una espera larga: espera unos segundos y
-reintenta, diciéndolo en la ventana.
-
-En dardos el clic puede ser en cualquier parte de la ventana: lo
-que importa es el momento según el ángulo del dardo, que sube y baja
-y así se apunta. El programa clica en un punto seguro de la ventana
-justo cuando el dardo llega al ángulo objetivo, observa el vuelo del
-dardo y ajusta ese ángulo según dónde cruzó el tablero, hasta pegar
-en el centro. Ese ángulo aprendido queda guardado. La sonda de datos del juego sigue siendo de solo
-lectura: ahora también busca dentro del archivo interno del juego
-(app.asar) nombres de los minijuegos para ver si se pueden leer los
-datos exactos; no modifica ni inyecta nada.
-
-La carpeta data junto al exe guarda calibración, logs y capturas;
-no la borres al actualizar el exe o pierde lo aprendido.
-
-Si al presionar el balón sale el aviso «Wanna shoot some hoops?»,
-el programa clica solo la opción verde «You know it!» y verifica
-que entre a canastas. Ese aviso manda sobre cualquier cooldown:
-aunque el aviso de cooldown de dardos siga visible arriba, no se
-pone a esperar con el diálogo en pantalla ni se lo atribuye a
-canastas. La sonda de datos ahora también anota la configuración
-de Electron, busca nombres de clave de minijuegos en el guardado
-local (solo nombres, sin valores) y deja escrito qué vía de datos
-directos es viable y qué falta para activarla. Todo de solo
-lectura, sin modificar el juego.
-
-Si la partida sigue en pantalla, el programa nunca se pone a
-esperar cooldown: la partida visible manda y vuelve a jugarla.
-El icono de recompensa de arriba a la derecha ya no se confunde
-con el balón en vuelo (eso contaba fallos falsos).
-
-- Si la partida termina («Game over»), el programa sale solo con EXIT
-  para reclamar los puntos; no sigue clicando una partida acabada.
-- Un solo diagnóstico automático por motivo en cada corrida (F8).
-- El diagnóstico es un solo archivo, diagnostico-natalia.zip, que
-  se sobrescribe en cada generación: manda siempre ese. Abajo en
-  la ventana sale un check cuando ya hay uno listo: «✓ Diagnóstico
-  listo para Natalia» con la hora en que se actualizó.
-
-- Si ambas actividades están en cooldown, el programa se pone a
-  minar mientras espera: presiona Ctrl derecho y recoge los
-  minerales del suelo dándoles clic en el centro del item, uno a
-  la vez, verificando que desaparezcan; si uno sigue ahí reintenta
-  moviendo un poco el clic y luego sigue con los demás.
-  La primera vez que mina mide solo el cooldown real de Ctrl:
-  prueba intervalos de 0.15 a 0.7 s contando los golpes visibles
-  y se queda con el más eficiente (la tabla queda en el
-  diagnóstico); si no se puede medir confiable, deja medio segundo
-  y lo dice. Al vencer el primer cooldown deja de minar y va a
-  jugarlo. Si mueves el mouse, pausa la minería unos segundos sin
-  pelear. La ventana te dice cuánto va a minar: «Ambas en
-  cooldown, mino ~X s hasta que venza dardos/canastas».
-- Para saber ese tiempo lee mejor el aviso de cooldown: usa el OCR
-  que ya trae Windows (sin instalar nada) para leer el número
-  completo y si dice Darts o Basketball. Si el OCR no está
-  disponible en tu PC, sigue con el lector anterior y espera corta
-  re-verificando, diciéndolo en la ventana sin inventar tiempos.
-- La sonda de datos del juego (solo lectura, no toca el juego)
-  ahora trae evidencia nueva en cada diagnóstico: fragmentos más
-  amplios del código interno alrededor de los diálogos de
-  minijuego, los nombres internos de variables cercanos
-  (cooldown/puntos/vidas), si el juego ya corre con alguna opción
-  de depuración, y qué cambió desde la sonda anterior (claves
-  nuevas en el guardado, archivos de datos que cambiaron de
-  tamaño/fecha, solo metadatos sin valores). Con eso Natalia puede
-  decirte el avance real de leer los datos directo en cada
-  análisis. Relanzar el juego con depuración no se hace solo:
-  necesita tu permiso.
-
-APRENDIZAJE RÁPIDO
-El programa aprende de cada tiro según dónde pegó de verdad: si el
-dardo cruzó muy abajo del rojo o el balón quedó muy corto, la
-corrección es grande de un solo salto; si pegó cerca, el ajuste es
-fino. Lo aprendido se guarda y se usa desde el primer tiro de la
-siguiente sesión, pero un tiro muy malo no contamina lo guardado:
-solo se guarda cuando el tiro pegó cerca o acertó. Si el ángulo
-aprendido no se alcanza en partida, dispara cerca del punto más
-alto del dardo y aprende de ahí en vez de quedarse esperando.
-
-QUÉ QUIERES QUE HAGA (checkboxes)
-En la ventana marcas los que quieras: Minar/Talar, Dardos, Canastas.
-Cualquier combinación sirve y se guarda sola:
-- Los tres marcados: hace todo (juega ambos y mina en cooldown).
-- Solo Minar/Talar: mina o tala continuo segun donde dejes
-  al personaje, no juega. Aprende por lugar y recurso
-  (ore o log): cada sitio guarda su calibracion y totales,
-  y al volver a un lugar reusa lo aprendido ahi.
-- Dardos o Canastas con Minar/Talar: juega ese y mina/tala
-  en su cooldown.
-- Sin Minar/Talar: juega lo marcado y en cooldown espera
-  sin minar/talar.
-- Ninguno marcado: no hace nada hasta que marques al menos uno.
-Puedes cambiar las marcas con el programa corriendo: aplica al
-momento, sin reiniciar.
-
-COOLDOWNS, VELOCIDAD DE MINADO Y ESTADÍSTICAS EN LA VENTANA
-En la ventana ves en todo momento:
-- «Dardos: listo» o «Dardos: 8:09» (cuenta regresiva en vivo) y
-  lo mismo para Canastas. Si aún no lo ha leído dice «sin leer
-  aún» y si sabe que está en cooldown pero no el tiempo, lo dice
-  sin inventar. Se muestra aunque la actividad no esté marcada.
-- «Velocidad de minado: Ctrl cada X s» con los golpes por minuto
-  estimados. La primera minería la mide de verdad: localiza la
-  zona del golpe por el movimiento, prueba intervalos de 0.25 a
-  0.70 s contando la respuesta de cada pulsación, confirma el
-  mejor repitiéndolo y se queda con el más eficiente (la tabla
-  queda en el diagnóstico). Mientras mide dice «midiendo…».
-- Ores ganados desde que diste F8, por tipo (oro, gris, otro
-  color) y ores por hora; XP de minería ganada y XP por hora,
-  leída de la barra inferior. Las tasas cuentan solo el tiempo
-  minando. Si el número de XP trae un dígito que aún no conoce,
-  muestra el avance de la barra en % y lo sigue intentando.
-- Aprende a leer los cooldowns más rápido: deduce los dígitos
-  que faltan porque el número baja segundo a segundo; cada
-  dígito aprendido queda guardado. La ventana distingue dígitos
-  realmente leídos de plantillas disponibles (no dice 10/10
-  si nunca los leyó en vivo).
-  Lee con plantillas rápidas y caché; el OCR de Windows solo
-  entra si las plantillas no pueden, sin frenar el juego.
-
-Novedades: ores y XP se leen de los avisos de abajo a la izquierda
-(+23 EXP, +1 GOLD ORE). La velocidad de Ctrl se mide con esa EXP.
-El paro de emergencia solo sucede si se atasca sin aprender nada
-nuevo; mientras aprenda, sigue. El diagnostico se actualiza solo
-cada minuto y viene optimizado (sin capturas repetidas).
-
-MODO DESARROLLO (envío solo + actualización sola)
-Si marcas «Modo desarrollo» en la ventana:
-1. Escribe el nombre del chat de WhatsApp tal como aparece en tu
-   WhatsApp (el chat de Natalia).
-2. Usa tu WhatsApp Web en Chrome (nunca Explorer/Edge) con la
-   sesión que ya tienes iniciada: si la ventana de WhatsApp Web
-   ya está abierta en Chrome, usa esa misma y no abre una nueva.
-   Si Chrome está cerrado, lo abre con tu perfil de siempre.
-   Si Chrome ya está abierto con WhatsApp, usa esa misma ventana
-   abierta: la trae al frente, busca el chat, adjunta el archivo
-   y la captura, los manda y verifica que salieron, sin pedirte
-   cerrarla ni abrir otra. Mientras manda, el juego se pausa un
-   momento y al terminar regresa IdleOn al frente.
-3. Cuando el diagnóstico tenga datos suficientes (aprendió cosas
-   nuevas, midió la velocidad de Ctrl o se atascó), el programa
-   lo manda solo por WhatsApp Web a ese chat. Ya no necesitas
-   mandarlo tú por WhatsApp Web; si quieres, también puedes
-   seguir mandándolo por ahí como respaldo.
-4. En cuanto lo manda, pasa a SOLO MINAR (dardos y canastas se
-   desactivan solos) mientras Natalia sube la versión nueva.
-5. El programa revisa GitHub, descarga la versión nueva, verifica
-   que sea íntegra, se actualiza solo sin perder tu calibración
-   ni tu sesión de WhatsApp, se reinicia, trae IdleOn al frente
-   y sigue recopilando con Minar, Dardos y Canastas
-   activadas. Así se repite el ciclo.
-Si no puede usar tu sesión ya iniciada, la ventana te lo dice
-en simple y sigue minando, sin atorarse.
-Sin modo desarrollo no abre WhatsApp ni manda nada: solo genera
-y actualiza diagnostico-natalia.zip en esta carpeta, como siempre.
-
-El programa corre con el juego ya iniciado en cualquier punto:
-mapa, inventario abierto, minijuego empezado o en curso, diálogo
-de canastas, partida terminada o cooldown visible. Al dar F8
-detecta dónde está y sigue desde ahí.
-
-Botón Actualizar: revisa si hay versión nueva y actualiza si quieres, aunque el modo desarrollo esté apagado. Abajo, «Salida» muestra errores y avisos. En modo desarrollo primero recopila datos un rato antes de mandar el archivo; si WhatsApp falla, el detalle queda dentro del diagnóstico.
-
-Si se atasca de verdad (por ejemplo no encuentra el item ni el
-botón ITEMS varias veces seguidas), ya no se queda parado en
-silencio: lo dice en la Salida, genera el diagnóstico y, en modo
-desarrollo, manda el archivo por WhatsApp aunque lleve poco
-tiempo corriendo. La actualización solo baja versiones más
-nuevas que la tuya; si una verificación falla, sale el error en
-la Salida y reintenta en 5 minutos.
-
-Cuando el programa manda el diagnóstico por WhatsApp Web en modo
-desarrollo, la captura de pantalla de tu PC de ese momento va
-SOLO dentro del diagnóstico, no como imagen suelta en el chat.
-Si la captura falla, el error sale en la Salida y el archivo se
-manda igual.
-
-Si el programa se detiene por cualquier razón que no seas tú
-(atasco, loop, error repetido, fallo al actualizar o que la
-ventana de IdleOn no llegue al frente porque otra ventana la
-tapa), en modo desarrollo manda solo el diagnóstico por WhatsApp
-Web con la captura y el motivo, sin esperar a recopilar datos,
-una vez por parada. Si pausas tú con F8, detienes con F9 o
-cierras la ventana, no manda nada: eso no es un error. Al
-arrancar, tras actualizar y tras mandar el archivo, trae la
-ventana de IdleOn al frente y verifica que quedó enfocada; si
-no puede, lo dice en la Salida y manda el diagnóstico.
-
-Si una partida termina («Game over!» en dardos o canastas), el programa sale solo con EXIT para reclamar los puntos, sigue con la otra actividad marcada o mina mientras pasa el cooldown, sin quedarse parado en esa pantalla.
-
-VERSIÓN 2026.12.17-15
-- Envío WhatsApp: pegar el archivo ya no falla en silencio
-  (portapapeles de Windows corregido) y nunca se manda Esc,
-  que cerraba tu chat antes de adjuntar. El botón «Probar
-  envío a Natalia» debe mandar diagnóstico + captura; si
-  algo falla, la Salida y el diagnóstico traen el paso y el
-  error exacto de Windows.
-- Canastas: el mapa de minería (aura verde + barra de HP) ya
-  no se confunde con el diálogo «Wanna shoot some hoops?».
-
-VERSIÓN 2026.12.17-14
-- Botón «Probar envío a Natalia»: manda el diagnóstico + captura
-  por tu WhatsApp Web ya abierto, sin esperar nada. Si falla, la
-  Salida dice el paso exacto.
-- Si entra en loop, para y manda el diagnóstico de inmediato,
-  aunque no haya datos nuevos y lleve menos de 5 minutos.
-- Canastas: si el objetivo no se alcanza con el aro en esa
-  posición, tira en el extremo más cercano y aprende del tiro.
-- Dardos: mide el ángulo del dardo (el que sube y baja), no del
-  brazo.
-- La ventana abre completa, sin barra de scroll si todo cabe.
-- El diagnóstico trae eventos con hora, cada tiro, historial
-  sin-clic, pasos del envío y capturas por evento.
-- Capturas de fallo bien sacadas: cuando algo falla (loop,
-  atasco, parada, tiro que no acierta o no se ve, cooldown
-  ilegible, IdleOn no al frente, envío de WhatsApp que no sale)
-  guarda la ventana completa a resolución real, anotada arriba
-  con motivo, hora y estado; el tiro fallado va con antes, clic
-  y resultado, y el fallo de WhatsApp con la pantalla donde se
-  quedó (lista de chats difuminada, chat destino visible). Esas
-  capturas nunca se descartan por parecerse a otra.
-
-VERSIÓN 2026.12.17-21 (auditoría completa, aprobada por Jose)
-- Una sola instancia: abrirlo dos veces no abre dos programas.
-- La ventana del programa ya no tapa el juego ni recibe los
-  clics del juego; cada clic verifica foco y destino.
-- Dardos: dispara solo subiendo y en ventana estrecha, con la
-  latencia real del clic en la predicción.
-- Canastas: 3 fallos ya no inventan un cooldown de 10 minutos
-  con la partida viva; espera el Game over real.
-- Cooldown: la espera corta de relectura no descarta la lectura
-  correcta ni marca «listo» al vencer; lo visto en banner sin
-  confirmar se dice así y no bloquea.
-- Minería: la calibración de Ctrl termina aunque falte foco y
-  el intervalo aprendido (0.30/0.45) no se pierde.
-- WhatsApp: chat exacto (no parecido), un mensaje viejo no
-  verifica el envío, tu borrador sin enviar no se toca, la
-  prueba de envío no pasa a solo-minar y tu pausa se respeta.
-- Actualización: destinos seguros, todo verificado antes de
-  reemplazar, rollback si falla a mitad y health-check antes
-  de reiniciar. Como exe avisa una vez por versión, sin bucle.
-- Si el juego corre como administrador y el programa no, no
-  clica en loop ni pide permisos: se degrada y lo dice claro.
-- Sonda de datos: línea de comandos redactada completa y un
-  puerto solo cuenta como vía si responde como depuración
-  (CDP) verificada; relanzar con depuración sigue necesitando
-  tu permiso.
-
-VERSIÓN 2026.12.17-22 (auditoría de método, Jose: «revisa si
-todo es correcto», no solo bugs)
-- Dardos: ya no dispara contra un ángulo fijo. Modelo completo:
-  ángulo del dardo + dirección (subiendo/bajando) + velocidad
-  angular + latencia del clic predicen dónde pega; dispara
-  cuando el error predicho cruza cero, en ambas direcciones, y
-  el modelo se reajusta con cada tiro observado. Historial
-  guardado; la ventana dice la confianza honesta (tiros y error
-  típico) y las capturas antes/clic/resultado traen predicción
-  vs impacto real.
-- Canastas: mismo criterio, diferencia + velocidad de la
-  plataforma + latencia predicen el error; con modelo
-  entrenado puede tirar con la plataforma más rápida.
-- Cooldown, minería, envío y actualización: revisado el método
-  y se quedan como están porque son el correcto con lo que hay
-  (banner del juego como autoridad; Ctrl elegido por golpes/s
-  medidos; tu WhatsApp Web ya abierto con chat exacto;
-  actualización con hashes, rollback y health-check). El dato
-  directo del juego sigue sin vía: sin puerto de depuración ni
-  clave de cooldown en disco.
-
-
-VERSIÓN 2026.12.17-24 (diagnóstico fedee3e7 + foco, Jose:
-«detener todo cuando intente mandarte mensaje»)
-- Al mandar el diagnóstico se detiene TODO: bucle de juego,
-  minería, Ctrl, clics, acomodo de ventanas, auto-actualización
-  y diagnósticos periódicos. El foco es solo de Chrome/WhatsApp
-  hasta que el envío termina; después vuelve al juego.
-- El envío ya no truena antes de empezar (error 'via' de la -23:
-  nunca llegó a abrir WhatsApp) y cualquier excepción queda
-  registrada como intento en el diagnóstico.
-- La ventana ya no roba el foco cada 2 s: el solape era fantasma
-  (borde invisible de 8 px) y el reacomodo levantaba la ventana
-  con lift(); ahora solo se acomoda con solape real y se levanta
-  sin activar el foco.
-- Canastas tiro por tiro: los aciertos ya no se cuentan como
-  no_observable (espera 4.8 s al Score/aro que reaparece, el
-  retroceso del balón en la red no invalida, Score no baja a 0
-  por glifo sin plantilla), el tiro anticipado solo sale si el
-  siguiente frame cruza cero, el objetivo sigue al acierto
-  reciente (no a la mediana vieja -103) con pasos cortos, y
-  Game Over se chequea cada 1 s en partida.
-
-
-VERSIÓN 2026.12.17-27 (diagnóstico f601629d)
-- El envío por parada sí salió solo y verificado en WhatsApp;
-  después minó solo (46 drops de oro) hasta el F9 de Jose.
-- XP de minería: glifos 0 y 9 cosechados de las capturas
-  reales (23830, 24285 y 25922 sobre 33876 leídos exactos).
-- Avisos abajo a la izquierda por template-match: "+1 GOLD
-  ORE" exacto (antes "+??L???E" por componentes).
-- OCR sin texto en el recorte ya no se marca no disponible;
-  sin drops visibles ya no sale en Errores; búsqueda de items
-  con más escalas para la ventana partida.
-
-VERSIÓN 2026.12.17-28 (diagnósticos 1e716141, 9be10998 y 4bf55d26)
-- Modo desarrollo marcado al abrir: autoarranca solo sin F8 con
-  Minar, Dardos y Canastas marcados, aunque hubiera pausa de
-  una corrida anterior; la pausa que pongas ya corriendo se
-  respeta hasta que cierres y reabras. Tras mandar el
-  diagnóstico desmarca Dardos y Canastas y sigue solo minando
-  en todos los estados.
-- Dardos y canastas más robustos: HUD anclado (Score, vidas y
-  viento con bandas), cruce fiable, y aprendizaje solo de
-  acierto/fallo confirmados: un tiro no_observable o ambiguo
-  ya no cuenta ni enseña (los fallos inventados del
-  diagnóstico 1e716141 quedan eliminados). Resolución y
-  escala normalizadas, con recalibración al cambiar el tamaño
-  de la ventana, y latencia real medida por clic.
-- Tras mandar el zip por WhatsApp escribe «diagnóstico
-  v2026.12.17-28» en el mismo chat.
-- Minería: la velocidad de Ctrl se calibra por impactos
-  visuales del pico por segundo (ya no por ores/XP) y recoge
-  los drops cada 10 s sin pausar el Ctrl.
-- Diagnóstico 4bf55d26: presión larga al item de dardos 4
-  veces sin aviso ni banner y el loop mató la corrida justo
-  al cambiar a canastas. Ahora tras 2 avisos no vistos
-  seguidos en una actividad cambia a la otra marcada, con
-  gracia anti-loop para que el intento nuevo se complete.
-
-VERSIÓN 2026.12.17-29 (diagnóstico 61170143, corrida con la -28)
-- La -28 sí autoarrancó sola al abrir con desarrollo marcado,
-  entró a dardos y mandó el diagnóstico sola al atascarse.
-  Score final 12 (pegó en segmentos), pero 7 tiros quedaron
-  no_observable y nunca salió del Game over.
-- EXIT: el clic fijo caía en la banda negra bajo el juego
-  (0.95 de la ventana; el botón real está al 0.75 con
-  bandas). Ahora detecta el botón EXIT beige del contenido
-  a cualquier resolución, reintenta a los 4 s variando el
-  punto y registra cada intento (EXIT_CLIC).
-- Dardos, objetivo el ROJO: el fallback disparaba con
-  predicción de -90 a -137 px y la pendiente del modelo
-  había colapsado a ~0 (predicción constante -130). Ya no
-  se tira con predicción mala; con pendiente no sana manda
-  la recta física anclada al ángulo objetivo, y se dispara
-  al cruzar el objetivo aprendido de impactos confirmados.
-- Resultado confirmado por cola clavada: si el vuelo no se
-  ve, el dardo clavado nuevo junto al tablero (contra el
-  snapshot previo al clic) es el impacto y enseña al modelo.
-- Rendimiento: el tablero no se re-detecta cada frame
-  (solo si falta el rojo o cada 2 s).
-- Reglas de Jose leídas de capturas/video: tras unos tiros
-  la leyenda +1 cambia a «Bust» (salmon) y el segmento gris
-  ya no cuenta acierto, cuenta error; se lee visualmente de
-  la pantalla, no solo por OCR. +1 Life = 3 aciertos al
-  rojo. El arranque vale en cualquier segmento; los tiros
-  de partida van al rojo. Viento, plataforma y Score los
-  calcula el programa.
-- Items (Jose): quedan siempre en el inventario, sin
-  limite diario, pueden cambiar de lugar, sin scroll y el
-  los deja ahi: se buscan por plantilla en todo el
-  inventario cada vez, sin asumir posicion ni limite.
-- EXIT siempre para reclamar los puntos al terminar.
-- Diag b670581c: misma corrida -28 que 61170143 (reintento
-  de envio 11:30 tras fallo de verificacion WhatsApp; el
-  archivo si llego). Sin datos nuevos de juego.
-
-VERSIÓN 2026.12.17-30 (permiso de Jose: depuración remota solo
-lectura; prioridad canastas, dardos, minería)
-- Datos directos por depuración remota SOLO LECTURA. Jose dio
-  permiso el 2026-12-17. Para activarlo (una sola vez, a mano;
-  el programa NUNCA cierra ni reabre el juego solo):
-  Steam > IdleOn > Propiedades > Opciones de lanzamiento >
-  escribir:  --remote-debugging-port=9222
-  Después cerrar y reabrir el juego una vez, dejarlo a mitad
-  de pantalla (esa ventana se mantiene) y abrir el programa.
-  Para quitarlo: borrar esa opción y reiniciar el juego.
-- Si el puerto está abierto, la sonda lee sin escribir nada
-  en el juego: nombres/tipos de globales que parezcan de
-  minijuego/cooldown, valores primitivos cortos de esas
-  globales, nombres de claves de localStorage de minijuego
-  con el largo de su valor (nunca el valor), título, tamaño
-  de ventana y canvas. Queda en el diagnóstico como
-  cdp_lectura. Si el puerto no abre o no expone nada útil,
-  se sigue jugando por pantalla igual que antes.
-- Prioridad de Jose: canastas, dardos, minería. Si ambas
-  actividades están libres se intenta canastas primero; la
-  minería sigue última, solo con ambas en cooldown.
-- Minería (respuestas de Jose): el mapa/nodo cambia, el
-  impacto del pico es una animación, Ctrl es toque por golpe
-  (no mantener), los drops no desaparecen si tardan, y con
-  el inventario lleno deja de poder recoger items: si dos
-  sitios distintos no se recogen seguidos, el programa
-  sospecha inventario lleno, pausa la recogida 5 minutos
-  sin insistir clicando drops y sigue minando con Ctrl.
-
-v2026.12.17-31 (diag-5401f7c6, -29)
-- WhatsApp: nunca clic en «Obtener WhatsApp para Windows»:
-  se cierra con su X o se ignora; buscador solo línea corta
-  exacta, chat exacto verificado antes de mandar.
-- Banner cooldown con bandas negras (mitad de pantalla):
-  se busca en 42% superior derecho por geometría del
-  componente; el banner Darts 437 s ya no se pierde ni
-  reintenta el item en loop. Sin aviso x2 bloquea esa
-  actividad 120 s (otra actividad o minería).
-- Canastas: aro teletransportado sí confirma acierto y
-  aprende; corregidos log() duplicado y KeyError captura.
-- Envío: antes de mandar el archivo junta 3 min dardos,
-  3 min canastas y 3 min minería. Atascado en minijuego:
-  solo EXIT y sigue recopilando.
-
-v2026.12.17-32 (diag-66fc80ca, era -30; mejoras por modulo)
-- Cooldown: banner Basketball 425 s ya se lee (plantillas
-  2b/5b del banner real); digitos aprendidos mal etiquetados
-  en tu cfg (un 2 guardado como 8, un 7 como 2) se sanean al
-  cargar contra las plantillas de fabrica. Banner con nombre
-  pero segundos ilegibles registra cooldown corto en vez de
-  re-presionar el item en loop; sin aviso x2 bloquea aunque
-  sea la unica actividad marcada, bloqueo escala 120 s.
-- Recopilacion: modulo con sus 3 min completos deja de
-  recopilar datos para Natalia de ese modulo (fallos siguen
-  guardandose) y el programa pasa al modulo que falta.
-- Canastas: el aro cambia de lugar (se adopta el sitio nuevo,
-  antes se rechazaba para siempre) y en nivel alto se mueve
-  lado a lado: velocidad lateral del aro en el modelo,
-  distancia predicha a la llegada del balon, franja de
-  busqueda ancha. Vidas leidas de pantalla (corazones Lives
-  Left): confirman resultado y con 1 vida solo tiro fino.
-- Dardos: vidas leidas de pantalla confirman fallo/acierto
-  (bajan/suben) y con 1 vida la compuerta al rojo es mas
-  estricta (35 px en vez de 60).
-- Diagnostico: recorte banner mas alto, capturas de la
-  sesion no se podan del zip, aviso no detectado guarda la
-  zona del banner; recuperacion de loop ya no se auto-dispara.
-
-v2026.12.18-50 Minar/Talar inteligente: perfiles por lugar+recurso
-con herramienta inferida, apariencia de drops aprendida solo de
-recogidos verificados, candidatos desconocidos estables, zonas de
-aparicion, produccion real por intervalo (recursos+XP, exige
->=300 s y ventaja >15% para recomendar), frecuencia de recogida
-adaptativa 5-15 s, estadisticas separadas minar/talar, velocidad
-manual por familia, segmentacion al cambiar de lugar y CDP de solo
-lectura tambien para recoleccion. Ventana: actividad, recurso,
-confianza de aprendizaje, golpes/s y Ctrl optimo.
+Antes de restaurar manualmente el programa, cierra la aplicación y respalda
+calibracion.json, el diagnóstico y tu sesión de WhatsApp.
+El manifiesto version.json enumera los archivos de la aplicación y sus hashes.
+Desde la carpeta que contiene programa y pruebas, ejecuta
+programa\.venv\Scripts\python.exe pruebas\verificar.py
+para validar copias de confianza. Estas pruebas no controlan tu escritorio
+ni envían mensajes.
