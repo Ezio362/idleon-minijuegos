@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-51"
+PROGRAMA_VERSION = "2026.12.18-52"
 
 def _ram_proceso_mb():
     """RAM residente del proceso en MB o None (sin inventar).
@@ -11991,6 +11991,8 @@ class App:
                     panel_chat=getattr(
                         self, "_mineria_panel_chat", False)):
                 continue  # chat/avisos/portal/HUD/inventario
+            if y+h/2>Hn*0.68 and (x+w/2<Wn*0.20 or x+w/2>Wn*0.80):
+                self._drop_descarte(x+w/2,y+h/2,w,h,'barra_inferior_ui',(y+h/2)/Hn);continue
             if y+h/2 < Hn*0.40:
                 self._drop_descarte(x+w/2,y+h/2,w,h,'fuera_suelo_ui',(y+h/2)/Hn);continue
             if not (14 <= h <= 34 and 12 <= w <= 80 and a >= 40):
@@ -12082,7 +12084,7 @@ class App:
             estables[spot] = {"veces": veces,
                               "descriptor": desc,
                               "pos": [round(cx), round(cy)]}
-            if conocida or veces >= 3:
+            if conocida:
                 drops.append({
                     "x": cx * esc_x, "y": cy * esc_y,
                     "confianza": round(brillante, 3),
@@ -13332,6 +13334,7 @@ class App:
             self._mineria_recogidos = 0
             self._mineria_no_recogidos = 0
             self._mineria_pendiente = None
+            self._mineria_recogida_pausa_hasta = 0.0
             self._mineria_sitios_no_recogidos = set()
             self._mineria_sin_mineral_desde = ahora
             self._mineria_diag_sin_mineral = False
