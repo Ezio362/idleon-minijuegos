@@ -14,17 +14,46 @@ def reloj(app,t):
     app._instante_activo=t if activo else None
 
 
-def memoria():
+def memoria_windows(kernel,psapi):
+    import ctypes as c
+    class Contadores(c.Structure):
+        _fields_=[("cb",c.c_uint32),("PageFaultCount",c.c_uint32)]+[
+            (k,c.c_size_t) for k in ("PeakWorkingSetSize","WorkingSetSize",
+                "QuotaPeakPagedPoolUsage","QuotaPagedPoolUsage",
+                "QuotaPeakNonPagedPoolUsage","QuotaNonPagedPoolUsage",
+                "PagefileUsage","PeakPagefileUsage","PrivateUsage")]
+    actual=kernel.GetCurrentProcess
+    actual.restype=c.c_void_p
+    actual.argtypes=[]
+    leer=psapi.GetProcessMemoryInfo
+    leer.argtypes=[c.c_void_p,c.POINTER(Contadores),c.c_uint32]
+    leer.restype=c.c_int
+    datos=Contadores()
+    datos.cb=c.sizeof(datos)
+    if not leer(actual(),c.byref(datos),datos.cb) or not datos.WorkingSetSize:
+        return None
+    return dict(ram_mb=round(datos.WorkingSetSize/1048576,2),
+                ram_pico_mb=round(datos.PeakWorkingSetSize/1048576,2),
+                ram_privada_mb=round(datos.PrivateUsage/1048576,2),
+                ram_privada_pico_mb=round(datos.PeakPagefileUsage/1048576,2),
+                ram_fuente="GetProcessMemoryInfo")
+
+
+def memoria_detalle():
     try:
         if os.name=="nt":
             import ctypes as c
-            v=(c.c_size_t*12)()
-            c.windll.psapi.GetProcessMemoryInfo(c.windll.kernel32.GetCurrentProcess(),c.byref(v),c.sizeof(v))
-            return round(v[1+8//c.sizeof(c.c_size_t)]/1048576,2)
+            return memoria_windows(c.windll.kernel32,c.windll.psapi)
         with open("/proc/self/statm") as f:
-            return round(int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")/1048576,2)
-    except (OSError,ValueError,AttributeError):
+            valor=int(f.read().split()[1])*os.sysconf("SC_PAGE_SIZE")
+            if valor>0:
+                return dict(ram_mb=round(valor/1048576,2),ram_pico_mb=None,ram_fuente="statm")
+    except (OSError,ValueError,AttributeError,IndexError,TypeError):
         return None
+
+
+def memoria():
+    return (memoria_detalle() or {}).get("ram_mb")
 
 
 def muestra(app,zip_bytes=None,forzar=False):
@@ -116,10 +145,12 @@ def resultado(app,modo,res,d,t):
     app._juego_activo_s=0.
     h={k:d.get(k) for k in ("segmento","confirmacion","dist_px","viento_mph","viento_dir",
                             "distancia_x_aro","escala_juego","prediccion_error_px","motivo","sombra",
-                            "score_antes","score_despues","vidas_antes","vidas_despues")}
+                            "score_antes","score_despues","vidas_antes","vidas_despues",
+                            "vidas_observadas","error_fuente","resultado_crudo_sin_confirmar")}
     h.update(evento=d.get("evento_tiro"),t=t,resultado=res,medido=bool(medido),error_norm=round(e/max(.01,esc),3) if medido else None,
              activo_s=duracion,omega=d.get("omega_deg_s"),vel=d.get("velocidad_px_s"),
-             conflicto=d.get("resultado_crudo_sin_confirmar")=="ambiguo",
+             conflicto=(d.get("resultado_crudo_sin_confirmar")=="ambiguo"
+                        or bool(d.get("segmento_descartado"))),
              confirmado=ok,sesion=getattr(app,"_sesion_datos",None))
     fila=app.cfg.setdefault("resultados_v55",{}).setdefault(modo,[])
     fila.append(h)
@@ -178,3 +209,32 @@ def medir(app,nombre,valor=True):
     if valor:
         serie["validos"]+=1
         serie["ultima"]=time.time()
+
+
+def registrar_inicio(app,evento,en_tablero,fiable,t):
+    if not evento:
+        return
+    for tiro in reversed(getattr(app,"_tiros_diag",[])):
+        if tiro.get("id")==evento and tiro.get("actividad")=="darts":
+            tiro.update(fase="inicio",resultado=("inicio_en_tablero" if en_tablero else
+                        "inicio_fuera") if fiable else "inicio_no_observable",
+                        confirmado=bool(fiable),t_resultado=t)
+            return
+
+
+def esperar_banner(app,actividad,segundos,ahora):
+    # El texto aparece por partes. Dejar que la siguiente captura
+    # complete la frase sin dormir ni reintentar el objeto.
+    if segundos is not None or actividad not in ("hoops","darts"):
+        app._parcial_banner=None
+        return False
+    if (app.estado!="aviso" or actividad!=getattr(app,"_ultimo_intento_actividad",None)
+            or not getattr(app,"_banner_incompleto",False)):
+        return False
+    intento=getattr(app,"_ultimo_intento_t",0)
+    clave=(actividad,intento)
+    previo=getattr(app,"_parcial_banner",None)
+    if not previo or previo[0]!=clave:
+        app._parcial_banner=(clave,ahora)
+    return ahora-app._parcial_banner[1]<1.6 and ahora-getattr(app,"estado_desde",ahora)<6.3
+

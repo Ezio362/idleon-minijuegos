@@ -530,5 +530,346 @@ class Instalacion(unittest.TestCase):
         self.assertTrue(ok,detalle)
 
 
+class Ciclo56(unittest.TestCase):
+    def preparar_cierre(self):
+        s=app()
+        s._mineria_desde=990.
+        s._stats_mineria["minando_desde"]=990.
+        s._cal={"tabla":{"0.5":{}},"pendientes":[.35],"fase":"barrido"}
+        s._mineria_cal_persistir=Mock()
+        return s
+
+    def test_f9_durante_fin_por_cooldown(self):
+        import threading
+        s=self.preparar_cierre()
+        entra=threading.Event()
+        salir=threading.Event()
+        errores=[]
+        def lento(**kw):
+            if not entra.is_set():
+                entra.set()
+                salir.wait(3)
+        def finalizar():
+            try:
+                s._terminar_mineria("venció un cooldown")
+            except Exception as e:
+                errores.append(str(e))
+        s._mineria_cal_persistir.side_effect=lento
+        with patch.object(m,"log") as registro,patch.object(m.time,"time",return_value=1000):
+            hilo=threading.Thread(target=finalizar)
+            hilo.start()
+            try:
+                self.assertTrue(entra.wait(2))
+                entrada.cancelar(s,True)
+                s._terminar_mineria("parada de emergencia")
+                s._soltar_mouse.assert_called_once()
+            finally:
+                salir.set()
+                hilo.join(3)
+            self.assertFalse(hilo.is_alive())
+            self.assertEqual(errores,[])
+            self.assertEqual(s._mineria_cal_persistir.call_count,1)
+            self.assertEqual(sum(c.args[0]=="MINERIA_FIN" for c in registro.call_args_list),1)
+        self.assertFalse(s._mineria_activa)
+        self.assertEqual(s._stats_mineria["tiempo_minando_s"],10)
+        self.assertIsNone(s._cal)
+
+    def test_manual_no_se_pierde_en_transicion(self):
+        s=app()
+        escena(s,"GOLD ORE")
+        s.cfg["mineria_ctrl_manual_s"]=.4
+        s._recurso_actual=None
+        s._contexto_candidato={"veces":1}
+        self.assertEqual(s._mineria_intervalo_manual(),.4)
+        self.assertFalse(s._mineria_necesita_calibracion())
+        s._contexto_candidato=None
+        self.assertFalse(s._mineria_necesita_calibracion())
+        escena(s,"OAK LOG")
+        self.assertIsNone(s._mineria_intervalo_manual())
+
+    def test_pausa_calibracion_solo_para_objeto_valido(self):
+        for recurso in ("OAK LOG","GOLD ORE"):
+            s=app()
+            base,img,objs=preparar(s,recurso)
+            s._cal={"tabla":{"0.5":{}},"pendientes":[.35],"fase":"barrido"}
+            s._mineria_cal_persistir=Mock()
+            falsos=[dict(o,clicable=False) for o in objs]
+            self.assertFalse(paso(s,img,1003,falsos))
+            s._click.assert_not_called()
+            self.assertIsNotNone(s._cal)
+            self.assertTrue(paso(s,img,1004,objs))
+            s._mineria_cal_persistir.assert_called_once()
+            self.assertIsNone(s._cal)
+            self.assertEqual(s._click.call_count,1)
+            self.assertTrue(any(e.get("estado")=="descartado" for e in s._recogida_eventos))
+
+    def test_inventario_pendiente_y_pausa_no_permiten_clic(self):
+        for causa in ("_mineria_inv_abierto","_contexto_candidato","_mineria_sin_foco","_mineria_recogida_pausa_hasta"):
+            s=app()
+            base,img,objs=preparar(s)
+            setattr(s,causa,None if causa=="_mineria_inv_abierto" else 1200)
+            s._cal={"fase":"localizar"}
+            self.assertFalse(paso(s,img,1003,objs))
+            s._click.assert_not_called()
+            self.assertTrue(s._cal)
+            self.assertEqual(len(s._recogida_eventos),1)
+            self.assertTrue(s._recogida_eventos[0]["motivo"])
+            paso(s,img,1004,objs)
+            self.assertEqual(len(s._recogida_eventos),1)
+
+    def test_cancelar_durante_relectura(self):
+        s=app()
+        base,img,objs=preparar(s)
+        s._debe_minar=lambda t: True
+        s._auto_diag=Mock()
+        s._releer_banner_programado=lambda t:entrada.cancelar(s,True)
+        s._actualizar_avisos=Mock()
+        s._mineria_cerrar_inventario=Mock()
+        s._presionar_ctrl_derecho=Mock()
+        self.assertFalse(s._paso_mineria(img,1004))
+        s._actualizar_avisos.assert_not_called()
+        s._mineria_cerrar_inventario.assert_not_called()
+        s._presionar_ctrl_derecho.assert_not_called()
+        s._click.assert_not_called()
+
+
+    def test_ram_windows_y_error_lectura(self):
+        import ctypes
+        kernel=Mock()
+        kernel.GetCurrentProcess.return_value=2**48+9
+        api=Mock()
+        def medir(handle,ptr,tam):
+            self.assertEqual(handle,2**48+9)
+            self.assertEqual(tam,8+9*ctypes.sizeof(ctypes.c_size_t))
+            self.assertEqual(ptr._obj.cb,tam)
+            ptr._obj.WorkingSetSize=143*1024**2
+            ptr._obj.PrivateUsage=119*1024**2
+            ptr._obj.PeakWorkingSetSize=201*1024**2
+            return 1
+        api.GetProcessMemoryInfo.side_effect=medir
+        r=rendimiento.memoria_windows(kernel,api)
+        self.assertEqual((r["ram_mb"],r["ram_privada_mb"],r["ram_pico_mb"]),(143,119,201))
+        api.GetProcessMemoryInfo.side_effect=None
+        for estado in (0,1):
+            api.GetProcessMemoryInfo.return_value=estado
+            self.assertIsNone(rendimiento.memoria_windows(kernel,api))
+
+    def test_sin_viento_dos_lecturas_y_dato_caducado(self):
+        s=app()
+        s.cfg.update(wind_mph=8,wind_dir=1)
+        s._viento_leido_t=1000
+        m._actualizar_viento_visual(s,"calma",None,1001)
+        self.assertIsNone(s.cfg["wind_mph"])
+        revision=s._revision_viento
+        m._actualizar_viento_visual(s,"calma",None,1001.5)
+        self.assertEqual(s.cfg["wind_mph"],0)
+        m._actualizar_viento_visual(s,"flecha",dict(viento_dir=1,viento_dir_x=1),1002)
+        self.assertIsNone(s.cfg["wind_mph"])
+        self.assertGreater(s._revision_viento,revision)
+        s._viento_leido_t=1002
+        s.cfg.update(wind_mph=8,wind_dir=1)
+        m._actualizar_viento_visual(s,None,None,1010)
+        self.assertIsNone(s.cfg["wind_mph"])
+        self.assertIsNone(s.cfg["wind_dir"])
+
+    def test_panel_viento_exige_leyenda_y_fondo(self):
+        im=np.zeros((1040,960,3),np.uint8)
+        im[267:315,481:605]=(60,18,3)
+        for x in range(507,536,7):
+            im[278:286,x:x+4]=(246,188,124)
+        self.assertIsNone(m._panel_viento(im))
+        for x in range(508,536,7):
+            im[298:304,x:x+5]=(251,250,248)
+        im[295:304,508:513]=(251,250,248)
+        cv2.circle(im,(734,292),10,(0,202,249),-1)
+        for escala in (1.,.75,.5,1.5):
+            f=cv2.resize(im,None,fx=escala,fy=escala,interpolation=cv2.INTER_AREA)
+            self.assertEqual(m._panel_viento(f),"calma",escala)
+            self.assertIsNone(m._direccion_flecha_viento(f))
+        im[281:301,566:590]=(32,192,247)
+        self.assertEqual(m._panel_viento(im),"flecha")
+        self.assertIsNone(m._panel_viento(np.zeros_like(im)))
+
+    def test_banner_parcial_no_gasta_un_intento(self):
+        s=app()
+        s.estado="aviso"
+        s.estado_desde=999.7
+        s._ultimo_intento_t=999
+        s._ultimo_intento_actividad="hoops"
+        s._banner_incompleto=True
+        self.assertTrue(rendimiento.esperar_banner(s,"hoops",None,1000))
+        self.assertFalse(rendimiento.esperar_banner(s,"darts",None,1000.2))
+        self.assertTrue(rendimiento.esperar_banner(s,"hoops",None,1000.4))
+        self.assertFalse(rendimiento.esperar_banner(s,"hoops",62,1000.7))
+        self.assertTrue(rendimiento.esperar_banner(s,"hoops",None,1001))
+        self.assertFalse(rendimiento.esperar_banner(s,"hoops",None,1002.8))
+        s.estado="jugando"
+        self.assertFalse(rendimiento.esperar_banner(s,"hoops",None,1003))
+
+    def test_frase_incompleta_sin_plantillas_ni_ocr(self):
+        s=app()
+        im=np.zeros((1040,960,3),np.uint8)
+        im[270:334,660:900]=(15,28,112)
+        im[290:299,679:809]=(255,255,255)
+        s._leer_digitos_banner=Mock(side_effect=AssertionError("plantillas prematuras"))
+        s._ocr_banner_async=Mock(side_effect=AssertionError("OCR prematuro"))
+        def parcial(*a):
+            s._banner_segmentacion=dict(motivo="banner_parcial")
+            return None,[],"darts"
+        s._segmentar_banner=parcial
+        s._recop_frame=s._recop_fase=s._recop_registrar=s._registrar_lectura_cd=Mock()
+        with patch.object(m,"log"):
+            for _ in range(2):
+                self.assertEqual(s._detectar_banner(im),(None,"darts"))
+                self.assertTrue(s._banner_incompleto)
+        s._leer_digitos_banner.assert_not_called()
+        s._ocr_banner_async.assert_not_called()
+
+    def test_apertura_y_tiro_no_se_pisan(self):
+        s=app()
+        s._tiros_diag=[{"actividad":"darts","id":i,"resultado":None} for i in ("1T1","1T2","1T3")]
+        rendimiento.registrar_inicio(s,"1T1",False,True,1001)
+        rendimiento.registrar_inicio(s,"1T2",True,True,1002)
+        self.assertEqual([h["resultado"] for h in s._tiros_diag],["inicio_fuera","inicio_en_tablero",None])
+        self.assertFalse(s.cfg.get("resultados_v55"))
+
+    def test_canastas_maximo_no_equivale_a_cruce(self):
+        h=dict(pred_dy=-10,vel=110,error_x=61,escala_juego=1.,distancia_x_aro=540,
+               resultado="acierto",confirmacion="aro_teletransportado",error_fuente="max_x")
+        self.assertEqual(m._aprendizaje_permitido("acierto",h)[:2],(True,False))
+        self.assertEqual(m._hoops_modelo_ajustar([h]*38,10),m._hoops_modelo_ajustar([],10))
+        h.update(error_fuente="cruce_aro")
+        self.assertTrue(m._aprendizaje_permitido("acierto",h)[1])
+        self.assertNotEqual(m._hoops_modelo_ajustar([h],10),m._hoops_modelo_ajustar([],10))
+
+    def test_orden_zip_reserva_mineria_y_secuencias(self):
+        caps=["mineria-recogida-descartado-R1.jpg","mineria-recogida-clic-R2.jpg",
+              "mineria-recogida-verificado-R2.jpg"]
+        for i in range(10,40):
+            for fase in ("antes","clic","resultado-acierto"):
+                caps.append("2026-%s-tiro-%s-1T%d.jpg"%("darts" if i%2 else "hoops",fase,i))
+        seleccion=diagnostico.ordenar_capturas(caps[::-1])
+        self.assertCountEqual(seleccion,caps)
+        self.assertCountEqual(seleccion[:3],caps[:3])
+        self.assertEqual(sum("hoops" in n for n in seleccion[:39]),18)
+        for i in range(3,39,3):
+            self.assertEqual(len({n.split("-")[-1] for n in seleccion[i:i+3]}),1)
+
+    def test_final_no_observable_y_primera_canasta(self):
+        s=app()
+        s._feedback_counts,s.intentos,s.sin_confirmar={},{},{}
+        s._auto_diag=s._recop_registrar=s._recop_congelar=s._recop_contar=Mock()
+        s._recop_progreso_guardar=s._marcar_aprendizaje=s._marcar_avance=Mock()
+        s._captura_fallo=Mock()
+        s._evento_tiro="123T45"
+        s._tiros_diag=[{"actividad":"darts","id":s._evento_tiro}]
+        with patch.object(m,"log"):
+            s._resultado_auto("darts","fallo_arriba",dict(error_y=-130,confirmacion=None))
+            self.assertEqual(s._tiros_diag[-1]["resultado"],"no_observable")
+            self.assertIsNone(s._tiros_diag[-1]["error_resultado"])
+            self.assertEqual(s._captura_fallo.call_args.args[0],"tiro-resultado-no_observable")
+            s._evento_tiro="123T46"
+            s._resultado_auto("hoops","acierto",dict(confirmacion="score"))
+        self.assertEqual(s.cfg["aperturas_v55"]["hoops"]["aciertos"],1)
+
+    def test_color_contradicho_por_vidas_no_entrena(self):
+        s=app()
+        s._darts_vidas_est=3
+        s._resultado_auto=Mock()
+        s._registrar_modelo_dardos=Mock()
+        s._viento_refrescar=Mock()
+        d=dict(rojo_cx=720,rojo_cy=341,mano=[200,356],vidas_est=3)
+        tiro=dict(det=d,observaciones=[],score_antes=10,score_despues=10)
+        with patch.object(m,"y_en_tablero_detalle",return_value=(398,True,{})), \
+             patch.object(m,"_contar_vidas_dardos",return_value=2), \
+             patch.object(m,"_segmento_dardos_en",return_value="verde"), \
+             patch.object(m,"_bust_visual",return_value=False):
+            s._resolver_tiro_dardos(tiro,np.zeros((600,960,3),np.uint8))
+        s._registrar_modelo_dardos.assert_not_called()
+        modo,res,detalle=s._resultado_auto.call_args.args
+        self.assertEqual((res,detalle["confirmacion"],detalle["segmento"]),("fallo","vidas",None))
+        self.assertEqual(m._aprendizaje_permitido(res,detalle)[:2],(True,False))
+
+
+    def test_panel_nuevo_con_pixel_central_intacto(self):
+        s=app()
+        base,img,objs=preparar(s)
+        pos=tuple(round(objs[0][k]) for k in ("x","y"))
+        s._validacion_objeto=(img,pos,"perfil",s._ventana,m._motivo_zona_prohibida_mineria)
+        cambio=img.copy()
+        cambio[:,:260]=240
+        s._grab=lambda:(cambio,None)
+        self.assertFalse(recogida.comprobar_punto(s,pos))
+        s._grab=lambda:(img.copy(),None)
+        self.assertTrue(recogida.comprobar_punto(s,pos))
+        s._mineria_inv_abierto=None
+        self.assertFalse(recogida.comprobar_punto(s,pos))
+
+    def test_recorrido_de_inventario_a_nodo_y_recogida(self):
+        for recurso,intervalo in (("GOLD ORE",.40),("OAK LOG",.65)):
+            with self.subTest(recurso=recurso):
+                s=app()
+                fondo,img=escena(s,recurso)
+                s.cfg["mineria_ctrl_manual_s"]=.4
+                s.cfg["minar_talar_manual_s"]={"talar":.65}
+                s._mineria_activa=False
+                s._debe_minar=lambda t:True
+                s._actividades_permitidas=lambda:[]
+                s._activar_ventana_juego=s._releer_banner_programado=s._mineria_observar_respuesta=Mock()
+                s._actualizar_xp=s._recop_fase=Mock()
+                s._mineria_cal_iniciar=Mock()
+                s._presionar_ctrl_derecho=Mock(return_value=True)
+                def inventario(frame,t):
+                    s._mineria_inv_abierto=t<1001
+                s._mineria_cerrar_inventario=inventario
+                def avisos(frame,t):
+                    s._impacto_xp=(t,s._contexto_clave_actual)
+                s._actualizar_avisos=avisos
+                with patch.object(m,"log"):
+                    for t,f in ((1000,img),(1002,fondo),(1004,img),(1006,img),(1008,img)):
+                        with patch.object(m.time,"time",return_value=t):
+                            self.assertTrue(s._paso_mineria(f,t))
+                            if t<=1002:
+                                s._click.assert_not_called()
+                    s._click.assert_called_once()
+                    s._mineria_cal_iniciar.assert_not_called()
+                    self.assertEqual(s._ctrl_intervalo,intervalo)
+                    s._ultimo_recurso=(1009,recurso,s._contexto_clave_actual)
+                    with patch.object(m.time,"time",return_value=1010):
+                        s._paso_mineria(fondo,1010)
+                        s._terminar_mineria("fin de prueba")
+                self.assertEqual(s._tramos_mineria[-1]["verificados"],1)
+                self.assertEqual(s._tramos_mineria[-1]["clics"],1)
+
+    def test_f9_durante_guardado_no_emite_clic(self):
+        s=app()
+        base,img,objs=preparar(s)
+        s._cal={"fase":"barrido"}
+        s._mineria_cal_persistir=lambda **kw:entrada.cancelar(s,True)
+        self.assertFalse(paso(s,img,1003,objs))
+        s._click.assert_not_called()
+        self.assertIsNone(s._mineria_pendiente)
+
+    def test_tercer_rojo_separa_recompensa_y_corazones(self):
+        for vidas,confirmada in ((None,False),(3,False),(4,True)):
+            s=app()
+            s._darts_vidas_est=3
+            s._darts_rojos_partida=2
+            s._registrar_modelo_dardos=Mock()
+            s._resultado_auto=Mock()
+            s._viento_refrescar=Mock()
+            d=dict(rojo_cx=720,rojo_cy=341,mano=[200,356],vidas_est=3)
+            tiro=dict(det=d,observaciones=[],score_antes=10,score_despues=15)
+            with patch.object(m,"y_en_tablero_detalle",return_value=(341,True,{})), \
+                 patch.object(m,"_contar_vidas_dardos",return_value=vidas), \
+                 patch.object(m,"_segmento_dardos_en",return_value="rojo"), \
+                 patch.object(m,"_bust_visual",return_value=False),patch.object(m,"log"):
+                s._resolver_tiro_dardos(tiro,np.zeros((600,960,3),np.uint8))
+            modo,res,detalle=s._resultado_auto.call_args.args
+            self.assertTrue(detalle["vida_prevista"])
+            self.assertEqual(detalle["suma_vida"],confirmada)
+            self.assertEqual(detalle["vidas_despues"],4 if confirmada else 3)
+
+
 if __name__=="__main__":
     unittest.main()

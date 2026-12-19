@@ -45,3 +45,47 @@ def geometria(app,anterior):
         return anterior==app._ventana and app._ventana_enfocada()
     except Exception:
         return False
+
+
+def paso_mineria(funcion):
+    from functools import wraps
+
+    @wraps(funcion)
+    def paso(app,*args,**kwargs):
+        with lock:
+            if getattr(app,"_ocupada_mineria",False) or not vigente(app,token(app)):
+                return False
+            app._ocupada_mineria=True
+        try:
+            return funcion(app,*args,**kwargs)
+        finally:
+            with lock:
+                app._ocupada_mineria=False
+                pendiente=getattr(app,"_fin_pendiente",None)
+                app._fin_pendiente=None
+            if pendiente:
+                app._terminar_mineria(pendiente)
+    return paso
+
+
+def cierre_mineria(funcion):
+    from functools import wraps
+
+    @wraps(funcion)
+    def cerrar(app,razon):
+        with lock:
+            if getattr(app,"_cerrando_mineria",False):
+                return
+            if getattr(app,"_ocupada_mineria",False):
+                if not getattr(app,"_fin_pendiente",None) or not app.running:
+                    app._fin_pendiente=razon
+                return
+            app._cerrando_mineria=True
+            app._ocupada_mineria=True
+        try:
+            return funcion(app,razon)
+        finally:
+            with lock:
+                app._ocupada_mineria=False
+                app._cerrando_mineria=False
+    return cerrar

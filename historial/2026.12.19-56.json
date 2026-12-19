@@ -1,0 +1,33 @@
+{
+  "version": "2026.12.19-56",
+  "anterior": "2026.12.18-55",
+  "fecha_utc": "2026-12-19T16:26:17Z",
+  "archivos_programa": 60,
+  "archivos_modificados": [
+    {
+      "archivo": "LEEME.txt",
+      "sha256": "b75049e6fa85a0867888f0e9eb8c94fc5dbafe43ef88f34e31f535f7f5863865"
+    },
+    {
+      "archivo": "diagnostico.py",
+      "sha256": "a4d9ef913743ffbf8935db8d6316c66902eb68a48b573ec13da87a85cf622286"
+    },
+    {
+      "archivo": "entrada.py",
+      "sha256": "e9d10ca2733175c3f59dc03c1ba047b7fff0c02dce5962381fd6dba5694571d4"
+    },
+    {
+      "archivo": "idleon_minijuegos.py",
+      "sha256": "6fc3e71c0cef55469615b734550155e288e61b37d53823234c8e8c7c9258e364"
+    },
+    {
+      "archivo": "recogida.py",
+      "sha256": "9742f3a9cc890485ca9182c1e7c5366ac7a3005a5df0def79a0eb590c698e704"
+    },
+    {
+      "archivo": "rendimiento.py",
+      "sha256": "693a4a7b2aeb66fdb1d085be4feef68b3ff351c14886691910747af2fb5daa9d"
+    }
+  ],
+  "manifest_sha256": "638bf06c85fb2f4df6aefd27d69f1618a8168c264e1b5001f46964bf9554e97c"
+}

@@ -61,15 +61,19 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
         d["clicable"]=False
         d["motivo"]="evidencia insuficiente"
         if not disponible or not d.get("caja"):
+            d["motivo"]=("cámara sin confirmar" if not disponible else "sin contorno")
             continue
         x,y,an,al=map(int,d["caja"])
         if x<0 or y<h*.42 or y+al>=h*.86 or x+an>=w:
+            d["motivo"]="fuera de la zona de objetos"
             continue
         cx,cy=d["x"]/sx,d["y"]/sy
         if zona(cx,cy,w,h,panel_chat=getattr(app,"_mineria_panel_chat",False)):
+            d["motivo"]="zona protegida"
             continue
         roi=norm[y:y+al,x:x+an]
         if not p.get("recurso"):
+            d["motivo"]="recurso sin confirmar"
             # Primer contacto. Dos objetos nuevos similares, dos avisos XP y zona de golpe activa.
             if (d["fuente"]=="temporal_nuevo" and
                 sum(ctx==app._contexto_clave_actual and 0<=t-cuando<10
@@ -80,6 +84,7 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
                     provisionales.append((familias[0],d))
             continue
         if not forma(roi,p.get("familia")):
+            d["motivo"]="forma incompatible con la familia"
             continue
         spot=round(cx/10),round(cy/10)
         prev=getattr(app,"_racha_objetos",{}).get(spot,(0,0))
@@ -92,6 +97,7 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
         xp,ctx=getattr(app,"_impacto_xp",(0,None))
         actividad_reciente=(ctx==app._contexto_clave_actual and 0<=t-xp<8
                              or 0<=t-getattr(app,"_movimiento_golpe",0)<3)
+        d["motivo"]="sin actividad reciente" if not actividad_reciente else "aparición sin confirmar"
         # Nunca usar el color o la mera persistencia para autorizar.
         if (nuevo or (conocida and n>=3) or (d["fuente"]=="plantilla" and n>=2 and d["confianza"]>=.8)) and actividad_reciente:
             d.update(clicable=True,tipo="log" if p.get("familia")=="talar" else d["tipo"],
@@ -118,7 +124,12 @@ def comprobar_punto(app,pos):
         nueva,_=app._grab()
         if (not ventana or ventana!=app._ventana or ctx!=app._contexto_clave_actual
                 or nueva.shape!=anterior.shape or app._contexto_candidato
-                or bloqueado(app,time.time())):
+                or app._mineria_inv_abierto is not False or bloqueado(app,time.time())):
+            return False
+        # Comprobar también el entorno. Un panel puede abrirse dejando
+        # intactos los píxeles del centro del supuesto objeto.
+        mini=[cv2.resize(img,(120,80),interpolation=cv2.INTER_AREA) for img in (anterior,nueva)]
+        if (cv2.absdiff(*mini).max(axis=2)>30).mean()>.12:
             return False
         x,y=map(round,pos)
         h,w=nueva.shape[:2]
@@ -134,15 +145,59 @@ def comprobar_punto(app,pos):
         return False
 
 
+def bloqueo(app,t):
+    if not entrada.vigente(app,entrada.token(app)):
+        return "pausa o cancelación"
+    if getattr(app,"_mineria_sin_foco",False):
+        return "sin foco"
+    if t<app._mineria_pausa_hasta:
+        return "pausa del ratón"
+    if t<app._mineria_recogida_pausa_hasta:
+        return "recogida suspendida"
+    if t<getattr(app,"_mineria_recogida_proxima",0):
+        return "intervalo de recogida"
+    return None
+
+
 def bloqueado(app,t):
-    return (not entrada.vigente(app,entrada.token(app)) or
-            t<max(app._mineria_pausa_hasta,app._mineria_recogida_pausa_hasta,
-                  getattr(app,"_mineria_recogida_proxima",0)) or
-            getattr(app,"_mineria_sin_foco",False) or bool(getattr(app,"_cal",None)))
+    return bool(bloqueo(app,t) or getattr(app,"_cal",None))
+
+
+def interrumpir_calibracion(app,t):
+    # No mezclar los fotogramas de la recogida con el barrido de Ctrl.
+    # Se conservan intervalos terminados y se repite el tramo interrumpido.
+    app._mineria_cal_persistir(completa=False)
+    app._cal=None
+    app._cal_prev_zona=app._cal_prev_full=None
+    app._ritmo_desde=t
+    app._ctrl_intervalo=app._ctrl_intervalo_base=app._mineria_intervalo_base()
+    app._ctrl_proximo=t+app._ctrl_intervalo
+    app._reanudar_cal=t+8
+
+
+def descarte(app,frame,t,via,obj,motivo):
+    ctx=app._contexto_clave_actual
+    clave=(ctx,via,motivo)
+    instante,anterior=getattr(app,"_ultimo_descarte_recogida",(-100,None))
+    if t-instante<(15 if clave==anterior else 3):
+        return
+    app._ultimo_descarte_recogida=(t,clave)
+    q=dict(id="R"+str(time.time_ns()),ctx=ctx,via=via,motivo=motivo,
+           recurso=(app._perfil_actual() or {}).get("recurso"),
+           fase=(getattr(app,"_cal",None) or {}).get("fase"))
+    for k in ("x","y","tipo","confianza","fuente"):
+        q[k]=obj.get(k)
+    foto=None
+    if (t-getattr(app,"_foto_descarte",-100)>=20 and entrada.vigente(app,entrada.token(app))
+            and not getattr(app,"_mineria_sin_foco",False)):
+        app._foto_descarte=t
+        foto=frame
+    evento(app,q,t,"descartado",foto)
 
 
 def evento(app,q,t,estado,frame=None):
-    registro={k:q.get(k) for k in ("id","x","y","ctx","via","recurso","tipo")}
+    registro={k:q.get(k) for k in ("id","x","y","ctx","via","recurso","tipo",
+                                   "motivo","fuente","confianza","fase") if k in q}
     registro.update(t=t,estado=estado)
     app._recogida_eventos=(getattr(app,"_recogida_eventos",[])+[registro])[-100:]
     if frame is not None:
@@ -223,8 +278,21 @@ def ciclo(app,frame,drops,t,via,huella,dist,zona):
                     app._mineria_recogida_pausa_hasta=t+300
         evento(app,q,t,estado,frame)
         return False
-    if (not validos or not ctx or app._contexto_candidato or
-            bloqueado(app,t) or app._mineria_inv_abierto or app._mineria_mouse_movido()):
+    if not drops:
+        return False
+    razon=bloqueo(app,t)
+    if not razon:
+        if app._mineria_inv_abierto is not False:
+            razon="inventario abierto o sin confirmar"
+        elif not ctx or app._contexto_candidato:
+            razon="perfil en transición"
+        elif not validos:
+            razon=("zona protegida" if drops[0].get("clicable")
+                   else drops[0].get("motivo") or "objeto sin verificar")
+        elif app._mineria_mouse_movido():
+            razon="movimiento manual"
+    if razon:
+        descarte(app,frame,t,via,drops[0],razon)
         return False
     app._mineria_sitio_pausa={k:v for k,v in app._mineria_sitio_pausa.items() if v>t}
     for obj in validos:
@@ -234,10 +302,22 @@ def ciclo(app,frame,drops,t,via,huella,dist,zona):
         spot=(ctx,round(x/w*54),round(y/w*54))
         if spot in app._mineria_sitio_pausa:
             continue
+        gen=entrada.token(app)
+        if getattr(app,"_cal",None):
+            if via!="rutina" or not app._mineria_activa:
+                descarte(app,frame,t,via,obj,"calibración fuera de rutina")
+                return False
+            interrumpir_calibracion(app,t)
+            if (not entrada.vigente(app,gen) or app._contexto_clave_actual!=ctx
+                    or app._contexto_candidato or app._mineria_mouse_movido()
+                    or app._mineria_inv_abierto is not False or bloqueado(app,t)):
+                descarte(app,frame,t,via,obj,"cambio al guardar calibración")
+                return False
         ventana=getattr(app,"_ventana",None)
         q=dict(id="R"+str(time.time_ns()),x=x,y=y,ctx=ctx,via=via,t=t,huella=huella(frame),
                descriptor=obj.get("descriptor"),tipo=obj["tipo"],recurso=recurso,spot=spot,
-               ventana=ventana,gen=entrada.token(app),imagen=None,perfil_id=id(perfil),
+               ventana=ventana,gen=gen,imagen=None,perfil_id=id(perfil),
+               fuente=obj.get("fuente"),confianza=obj.get("confianza"),
                provisional=obj.get("familia_provisional"))
         if not app._es_prueba():
             app._validacion_objeto=(frame,(x,y),ctx,ventana,zona)
@@ -245,7 +325,7 @@ def ciclo(app,frame,drops,t,via,huella,dist,zona):
                 _,pantalla=app._click((x,y),espera_mouse=.12,duracion=.09)
             finally:
                 app._validacion_objeto=None
-            if pantalla is None:
+            if pantalla is None or not entrada.vigente(app,gen):
                 evento(app,q,t,"cancelado",frame)
                 app._mineria_recogida_proxima=t+4
                 return False
@@ -259,4 +339,5 @@ def ciclo(app,frame,drops,t,via,huella,dist,zona):
         app._mineria_recogida_proxima=t+6
         evento(app,q,t,"clic",frame)
         return True
+    descarte(app,frame,t,via,validos[0],"punto suspendido o recurso sin identificar")
     return False

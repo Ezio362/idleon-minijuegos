@@ -131,7 +131,10 @@ def cargar(ruta):
         _activar_ventana_juego = _asegurar_cd = _soltar_ctrl = omitir
         _releer_banner_programado = _recop_fase = _queue_annotated = omitir
         _recop_serie = _mineria_observar_respuesta = _actualizar_xp = omitir
-        _mineria_cerrar_inventario = _auto_diag = omitir
+        _auto_diag = omitir
+
+        def _mineria_cerrar_inventario(self, frame, ahora):
+            self._mineria_inv_abierto=False  # La escena simulada no tiene paneles.
 
         def _mineria_necesita_calibracion(self):
             return False

@@ -1,4 +1,4 @@
-IdleOn minijuegos 2026.12.18-55
+IdleOn minijuegos 2026.12.19-56
 Guía para Windows
 
 Para iniciar, extrae todo el ZIP y abre iniciar.bat dentro de programa.
@@ -18,6 +18,19 @@ Con las tres actividades disponibles, Canastas tiene prioridad sobre Dardos.
 Minar/Talar usa la espera entre partidas. Sitúa al personaje en el nodo
 y empieza a minar o talar. El programa no busca árboles a ciegas.
 
+Novedades de la 56
+
+Al cambiar de pantalla se comprueba el inventario antes de calibrar. Si ya
+fijaste el intervalo de Ctrl, se conserva el valor del perfil o la actividad.
+Un objeto válido puede interrumpir el barrido automático. El programa vuelve
+a comprobar el punto y el entorno antes de hacer clic. No muevas al personaje
+para ayudar al detector. Si dejas de ver golpes, pulsa F9.
+
+La espera por un aviso incompleto está limitada. Si no se leen los segundos,
+el programa vuelve a comprobar el aviso más tarde. Dardos distingue el viento
+sin leer de la indicación de calma. Canastas usa cruces del aro medidos para
+ajustar el modelo. Los rebotes no se tratan como distancias exactas.
+
 Cómo interpretar el panel
 
 • Precisión muestra la fracción observada de rojos, encestes o recogidas
@@ -28,8 +41,8 @@ Cómo interpretar el panel
   de Minar/Talar incluye las recogidas, el recurso y los objetos pendientes.
 • Eficiencia compara tasas con ventanas de la misma longitud o con estrategias
   del mismo perfil. Los tiempos en pausa se descuentan del tramo.
-• Aprendiendo indica que faltan datos. El primer tiro de entrada de Dardos
-  se registra aparte. Los datos heredados dudosos se guardan por separado.
+• Aprendiendo indica que faltan datos. Los lanzamientos de entrada de Dardos
+  se registran aparte. Los datos heredados dudosos se guardan por separado.
   Las tasas nuevas pueden empezar vacías aun con una calibración anterior.
 • Las decisiones de recogida requieren evidencia visual y de actividad.
   Si se pierde la continuidad, puede suspenderse la recogida. Revisa el nodo.
@@ -46,7 +59,8 @@ El botón de prueba solicita un envío real al chat configurado. Usa un nombre
 Si el resultado del envío es incierto, comprueba la conversación antes de
 repetir el envío por otra vía. El ZIP local se llama diagnostico-natalia.zip.
 
-El diagnóstico incluye métricas y capturas del juego, con máscara en la zona
+El diagnóstico incluye los tramos de Minar/Talar y motivos de descarte.
+Conserva una muestra de las decisiones, métricas y capturas del juego, con máscara en la zona
 del chat. Puede aparecer información del personaje. Las imágenes de WhatsApp
 y el escritorio completo se omiten. La sonda resume cantidad de procesos del
 juego, fecha, tamaño del archivo de la aplicación y disponibilidad de lectura.

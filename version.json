@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.18-55",
-  "fecha": "2026-12-19T04:57:52Z",
-  "notas": "Minar/Talar verifica un objeto por vez y el nodo activo. F9 persistente, perfiles por recurso, precisión observada, tiros contradictorios aislados, reintentos independientes y restauración selectiva.",
+  "version": "2026.12.19-56",
+  "fecha": "2026-12-19T16:26:17Z",
+  "notas": "Minar/Talar respeta el intervalo manual, permite verificar objetos durante la calibración y guarda decisiones. Cierre único con F9, viento actualizado, avisos parciales, capturas y RAM de Windows.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "d9e9c3cea07714e946277dd318ff1203b902e149ada6eee0468da5fa8a10fac8"
+      "sha256": "b75049e6fa85a0867888f0e9eb8c94fc5dbafe43ef88f34e31f535f7f5863865"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
@@ -16,12 +16,12 @@
     {
       "ruta_repo": "programa/diagnostico.py",
       "destino": "diagnostico.py",
-      "sha256": "c112b48e47c2eede5bdde959265eb6f9984e09e09a7ea1b729d5e85928897f27"
+      "sha256": "a4d9ef913743ffbf8935db8d6316c66902eb68a48b573ec13da87a85cf622286"
     },
     {
       "ruta_repo": "programa/entrada.py",
       "destino": "entrada.py",
-      "sha256": "74a39373c0a0babfec9778f91572e3906a6fbb7c5952e0cc553028a486ff971f"
+      "sha256": "e9d10ca2733175c3f59dc03c1ba047b7fff0c02dce5962381fd6dba5694571d4"
     },
     {
       "ruta_repo": "programa/entregas.py",
@@ -31,7 +31,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "89f72ed527b18b6b9ed7142f1a1c9a573bb6457f002fa0b5f879f1e728080afd"
+      "sha256": "6fc3e71c0cef55469615b734550155e288e61b37d53823234c8e8c7c9258e364"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -276,7 +276,7 @@
     {
       "ruta_repo": "programa/recogida.py",
       "destino": "recogida.py",
-      "sha256": "67ac1cd91efa38a65e22e46490ab5b7090340d1a774915c4fe10c0f092b5adc7"
+      "sha256": "9742f3a9cc890485ca9182c1e7c5366ac7a3005a5df0def79a0eb590c698e704"
     },
     {
       "ruta_repo": "programa/relevo.py",
@@ -286,7 +286,7 @@
     {
       "ruta_repo": "programa/rendimiento.py",
       "destino": "rendimiento.py",
-      "sha256": "c946132fed669641df73585554dc34067915e15c506be672f40eb159da60321b"
+      "sha256": "693a4a7b2aeb66fdb1d085be4feef68b3ff351c14886691910747af2fb5daa9d"
     },
     {
       "ruta_repo": "programa/requirements.txt",

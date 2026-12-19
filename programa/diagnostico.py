@@ -54,3 +54,39 @@ def resumen(eventos,archivos):
             d["estados"].append(e.get("estado"))
     return {"acciones":grupos,"incompletas":sum("clic" in e["estados"] and
             (len(e["estados"])<2 or len(e["capturas"])<2) for e in grupos.values())}
+
+
+def ordenar_capturas(nombres):
+    """Reservar evidencia de recogida e intercalar secuencias de tiro completas."""
+    unicos=list(dict.fromkeys(nombres))
+    grupos={}
+    prioridad=[]
+    for nombre in unicos:
+        encontrado=re.search(r"-(\d+T\d+)(?:[.-]|$)",nombre)
+        if "-tiro-" not in nombre or not encontrado:
+            continue
+        clave=encontrado.group(1)
+        grupo=grupos.setdefault(clave,{})
+        for fase in ("antes","clic","resultado"):
+            if "-tiro-"+fase+"-" in nombre:
+                if fase not in grupo or "tras-clic" in grupo[fase]:
+                    grupo[fase]=nombre
+                break
+    acciones=[n for n in unicos if "mineria-recogida-" in n]
+    muestras=[n for n in acciones if "mineria-recogida-descartado-" in n]
+    prioridad.extend([n for n in acciones if n not in muestras][:8])
+    prioridad.extend(muestras[:3])
+    por_modo={"hoops":[],"darts":[]}
+    for clave in sorted(grupos,reverse=True):
+        g=grupos[clave]
+        if len(g)==3:
+            modo="hoops" if "-hoops-" in g["antes"] else "darts"
+            por_modo[modo].append([g[f] for f in ("antes","clic","resultado")])
+    for lista in por_modo.values():
+        lista.sort(key=lambda sec:0 if "no_observable" in sec[-1] else
+                   1 if "-inicio-" in sec[-1] else 2)
+    while any(por_modo.values()):
+        for lista in por_modo.values():
+            if lista:
+                prioridad.extend(lista.pop(0))
+    return list(dict.fromkeys(prioridad+unicos))
