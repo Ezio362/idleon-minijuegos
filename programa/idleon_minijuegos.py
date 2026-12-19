@@ -33,7 +33,48 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-47"
+PROGRAMA_VERSION = "2026.12.18-48"
+
+def _ram_proceso_mb():
+    """RAM residente del proceso en MB o None (sin inventar).
+    Windows: GetProcessMemoryInfo (WorkingSetSize) vía ctypes,
+    sin dependencia nueva; Linux/pruebas: /proc/self/status.
+    Auditoría v48: RAM nunca se medía (incumplimiento prompt)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            class _PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD),
+                            ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t),
+                            ("PrivateUsage", ctypes.c_size_t)]
+            pmc = _PMC(); pmc.cb = ctypes.sizeof(_PMC)
+            k32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            h = k32.GetCurrentProcess()
+            if psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+                return {"ram_mb": round(pmc.WorkingSetSize/1048576,1),
+                        "ram_pico_mb": round(pmc.PeakWorkingSetSize/1048576,1),
+                        "ram_privada_mb": round(pmc.PrivateUsage/1048576,1),
+                        "ram_privada_pico_mb": round(pmc.PeakPagefileUsage/1048576,1),
+                        "ram_fuente": "GetProcessMemoryInfo"}
+            return None
+        with open("/proc/self/status") as fh:
+            for linea in fh:
+                if linea.startswith("VmRSS:"):
+                    return {"ram_mb": round(int(linea.split()[1])/1024,1),
+                            "ram_pico_mb": None, "ram_fuente": "VmRSS"}
+    except Exception:
+        return None
+    return None
 try:
     import desarrollo as _desarrollo
     import whatsapp_envio as _whatsapp
@@ -1130,6 +1171,17 @@ def _recop_sanear(obj, profundidad=0):
     except Exception:
         return str(obj)[:120]
 
+def _recop_familia(etiqueta):
+    t = str(etiqueta).lower()
+    if "vuelo" in t: return "vuelo"
+    if "secuencia" in t: return "secuencia"
+    if "banner" in t or "cooldown" in t: return "banner_cd"
+    return "otro"
+# Cuotas v48 (simulado sobre llegadas diag c3b343f6: 1384 vuelo,
+# 474 secuencia, 55 banner -> antes 0/0/48 en buffer de 48).
+_RECOP_CUOTAS_FRAMES = {"vuelo": 16, "secuencia": 14,
+                        "banner_cd": 12, "otro": 6}
+
 def _recop_protegido(tipo):
     """Evento/frame/motivo raro que NO debe salir del buffer
     antes que la rutina por frame. diag-63240a1a: el buffer de
@@ -1221,9 +1273,22 @@ class _Recopilacion:
                 "datos": _recop_sanear(datos or {}),
                 "jpeg": jpeg})
             while len(self.frames) > RECOP_MAX_FRAMES:
-                idx = next(
-                    (i for i, f in enumerate(self.frames)
-                     if not _recop_protegido(f["etiqueta"])), 0)
+                # v48 cuotas por familia: sale el más viejo de la
+                # familia que más excede su cuota; si ninguna
+                # excede, rutina no protegida; último recurso 0.
+                from collections import Counter as _Counter
+                _conteo = _Counter(_recop_familia(f["etiqueta"])
+                                   for f in self.frames)
+                _exceso = {k: _conteo.get(k, 0) - v for k, v
+                           in _RECOP_CUOTAS_FRAMES.items()}
+                _fam = max(_exceso, key=_exceso.get)
+                if _exceso[_fam] > 0:
+                    idx = next(i for i, f in enumerate(self.frames)
+                               if _recop_familia(f["etiqueta"]) == _fam)
+                else:
+                    idx = next(
+                        (i for i, f in enumerate(self.frames)
+                         if not _recop_protegido(f["etiqueta"])), 0)
                 viejo = self.frames.pop(idx)
                 self._descartar(viejo["etiqueta"], "tope_frames")
             while (sum(len(f["jpeg"]) for f in self.frames)
@@ -1312,6 +1377,11 @@ class _Recopilacion:
                     "serie_avisos": len(self.serie_avisos),
                     "serie_xp": len(self.serie_xp),
                     "snapshots": len(self.snapshots)},
+                "frames_por_familia": {
+                    fam: sum(1 for f in self.frames
+                             if _recop_familia(f["etiqueta"]) == fam)
+                    for fam in _RECOP_CUOTAS_FRAMES},
+                "cuotas_frames": dict(_RECOP_CUOTAS_FRAMES),
                 "descartado_y_por_que": dict(self.descartados),
                 "nota": "buffer circular: lo viejo sale por "
                         "tope y queda contado aqui; congelados "
@@ -1329,7 +1399,23 @@ class _Recopilacion:
 
     def para_diagnostico(self):
         with self._lock:
-            _exportados = self.eventos[-1200:]
+            # v48: protegido primero; rutina modelo<=300,
+            # vuelo_mirada<=150 (antes últimos 1200: 71% rutina,
+            # 0 cooldown protegido en diag c3b343f6).
+            _prot = [e for e in self.eventos
+                     if _recop_protegido(e["tipo"])]
+            _rutina = [e for e in self.eventos
+                       if not _recop_protegido(e["tipo"])]
+            _modelo = [e for e in _rutina
+                       if "modelo_entrada" in e["tipo"]][-300:]
+            _mirada = [e for e in _rutina
+                       if "vuelo_mirada" in e["tipo"]][-150:]
+            _otra_rutina = [e for e in _rutina
+                            if "modelo_entrada" not in e["tipo"]
+                            and "vuelo_mirada" not in e["tipo"]][-300:]
+            _exportados = sorted(
+                _prot[-900:] + _modelo + _mirada + _otra_rutina,
+                key=lambda e: e["t"])
             _ids = {id(e) for e in _exportados}
             return {
                 "manifiesto": self.manifiesto(),
@@ -1864,7 +1950,7 @@ def _segmentar_score(frame, glifos_extra=None):
     # abajo; con una, esa.
     candidatas = []
     for c in sorted(comps, key=lambda c: (c["y"], c["x"])):
-        if c["x"] > 175 or not (5 <= c["h"] <= 8):
+        if c["x"] > 175 or not (5 <= c["h"] <= 10):
             continue
         letras = [d for d in comps
                   if abs(d["y"] - c["y"]) <= 4
@@ -7690,6 +7776,7 @@ class App:
                     "aro": pct(s["det_rim"], s["frames_hoops"])},
                 "clics": s["clicks"], "clics_prueba_habria_dado": s["test_clicks"],
                 "cpu_pct_1_nucleo": round(getattr(self, "_cpu_pct", 0)),
+                "ram": _ram_proceso_mb(),
                 "aprendizaje_auto": getattr(self, "_feedback_counts", {}),
                 "sonda_juego": ("en sonda-datos-juego.json "
                                 "(no duplicada)"
@@ -10393,6 +10480,22 @@ class App:
             if self._enviando():
                 self._watchdog_beat = time.time()
                 continue
+            # v48 RAM también en cooldown/minería/pausa: el
+            # bloque 1 s del bucle no corre en esos estados.
+            try:
+                _rec = self._asegurar_recop()
+                _ult = (_rec.serie_fps_cpu[-1]["t"]
+                        if _rec.serie_fps_cpu else 0)
+                if time.time() - _ult > 4:
+                    _rec.serie("serie_fps_cpu", {
+                        "t": round(time.time(), 3), "fps": None,
+                        "cpu_pct_1_nucleo": None,
+                        **(_ram_proceso_mb() or {"ram_mb": None}),
+                        "estado": self.estado,
+                        "actividad": getattr(self, "actividad", None),
+                        "muestra": "watchdog"}, 600)
+            except Exception:
+                pass
             # diag-33: actualizar el reloj de recopilación
             # también en pausa; si no, el F8 acreditaba el hueco.
             self._acumular_recopilacion()
@@ -14140,8 +14243,11 @@ try {
                     patron, segundos = patron2, int(patron2)
         ocr_confirmado = False
         if segundos is None:
-            # respaldo viejo por plantillas y OCR async
-            segundos = self._leer_digitos_banner(zona, blanco)
+            # v48: con patrón segmentado con «?» el respaldo
+            # plantillas costó 102-206 ms y dio None en frames
+            # reales 1912/1915: saltarlo, OCR async decide.
+            segundos = (None if patron and "?" in patron else
+                        self._leer_digitos_banner(zona, blanco))
             if segundos is not None and bitmaps \
                     and len(str(segundos)) == len(bitmaps):
                 # diag-0341: el respaldo leyó 330 (389 ms) pero el
@@ -15854,6 +15960,13 @@ try {
             self._objetivo_sesion = {}
         self._objetivo_sesion["darts"] = round(despues, 2)
         guardado = abs(float(error_y)) <= 90.0 * escala
+        # v48: doble aprendizaje — con modelo sano (n>=15) la
+        # rápida mueve sesión, no el objetivo cfg (ancla prior).
+        try:
+            if (_c or {}).get("tiros", 0) >= 15:
+                guardado = False
+        except Exception:
+            pass
         if guardado:
             self.cfg["darts_angulo_objetivo"] = round(despues, 2)
         self._persistir()
@@ -18170,6 +18283,8 @@ try {
                             "fps": round(fps, 1),
                             "cpu_pct_1_nucleo": round(
                                 self._cpu_pct),
+                            **(_ram_proceso_mb() or
+                               {"ram_mb": None}),
                             "estado": self.estado,
                             "actividad": mode,
                             "amplio": bool(amplio)}, 600)

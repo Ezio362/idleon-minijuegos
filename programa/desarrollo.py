@@ -393,8 +393,20 @@ def _aplicar_locked(cliente, version_datos, carpeta_programa):
         if not _ruta_repo_segura(item.get("ruta_repo")):
             return False, "ruta_repo insegura rechazada: %r" % item.get("ruta_repo")
         contenido = None
-        for leer in (cliente.leer_archivo, cliente.leer_archivo,
-                     cliente.leer_archivo_api):
+        # v48 hash-skip: si el archivo local ya tiene el sha256
+        # anunciado no se descarga (simulado: -23% solo main,
+        # -93% solo whatsapp_ventana, -98.5% solo desarrollo).
+        try:
+            if os.path.exists(ruta_final):
+                with open(ruta_final, "rb") as _fh:
+                    _local = _fh.read()
+                if sha256_hex(_local) == item.get("sha256"):
+                    contenido = _local
+        except Exception:
+            contenido = None
+        for leer in (() if contenido is not None else
+                     (cliente.leer_archivo, cliente.leer_archivo,
+                     cliente.leer_archivo_api)):
             try:
                 candidato = leer(item["ruta_repo"])
             except Exception:

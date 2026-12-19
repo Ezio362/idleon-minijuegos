@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.18-47",
-  "fecha": "2026-12-18T23:51:10.603465+00:00",
-  "notas": "Repeticion ciclo c3b343f6: pausa en vuelo, Score, vuelo dardos sin Reward, paso canastas censurado, evidencia vuelo protegida, bloqueo aviso se limpia al jugar",
+  "version": "2026.12.18-48",
+  "fecha": "2026-12-19T00:38:49Z",
+  "notas": "Auditoria prompt maestro: RAM proceso, cuotas evidencia, export protegido, Score h5-10, banner sin respaldo inutil, hash-skip update, rapida dardos no mueve cfg con modelo sano",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
@@ -11,12 +11,12 @@
     {
       "ruta_repo": "programa/desarrollo.py",
       "destino": "desarrollo.py",
-      "sha256": "c26b378737016151c135f95b4cecae832358e93af98097cbface54c1601b71af"
+      "sha256": "b1c92f66630f51ee7fa68b3dfe75913d5afb39762c873fb8866ed252fb5ded23"
     },
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "9a6bb51f54f15784133b4155ab87160dc69937129a09f8f4253a8be4ab747cf5"
+      "sha256": "f5731b5b40a71437f458bfacda48de9f481fff3a9e2240289d15029d3f26056e"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
