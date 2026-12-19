@@ -160,12 +160,17 @@ aprendido no se alcanza en partida, dispara cerca del punto más
 alto del dardo y aprende de ahí en vez de quedarse esperando.
 
 QUÉ QUIERES QUE HAGA (checkboxes)
-En la ventana marcas los que quieras: Minar, Dardos, Canastas.
+En la ventana marcas los que quieras: Minar/Talar, Dardos, Canastas.
 Cualquier combinación sirve y se guarda sola:
 - Los tres marcados: hace todo (juega ambos y mina en cooldown).
-- Solo Minar: mina continuo, no juega.
-- Dardos o Canastas con Minar: juega ese y mina en su cooldown.
-- Sin Minar: juega lo marcado y en cooldown espera sin minar.
+- Solo Minar/Talar: mina o tala continuo segun donde dejes
+  al personaje, no juega. Aprende por lugar y recurso
+  (ore o log): cada sitio guarda su calibracion y totales,
+  y al volver a un lugar reusa lo aprendido ahi.
+- Dardos o Canastas con Minar/Talar: juega ese y mina/tala
+  en su cooldown.
+- Sin Minar/Talar: juega lo marcado y en cooldown espera
+  sin minar/talar.
 - Ninguno marcado: no hace nada hasta que marques al menos uno.
 Puedes cambiar las marcas con el programa corriendo: aplica al
 momento, sin reiniciar.

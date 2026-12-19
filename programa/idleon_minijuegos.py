@@ -33,7 +33,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.18-48"
+PROGRAMA_VERSION = "2026.12.18-49"
 
 def _ram_proceso_mb():
     """RAM residente del proceso en MB o None (sin inventar).
@@ -441,7 +441,7 @@ COOLDOWN_REVERIFICAR_TRAS_S = 120.0  # conservador: reintentar pasado esto
 NOMBRES_ACTIVIDAD = {"darts": "dardos", "hoops": "canastas"}
 # Checkboxes que pide Jose (no es ajuste fino, es qué hacer):
 # marca los que quiera, cualquier combinación. Los tres = hacer todo.
-CHECKS_HACER = {"minar": "Minar", "darts": "Dardos", "hoops": "Canastas"}
+CHECKS_HACER = {"minar": "Minar/Talar", "darts": "Dardos", "hoops": "Canastas"}
 # Minería mientras ambas actividades están en cooldown confirmado
 # (pedido de Jose 2026-12-17): presionar Ctrl derecho para minar
 # más rápido y recoger los minerales clicándolos. Jose pidió
@@ -1001,6 +1001,10 @@ def _tasas_mineria(stats, ahora):
         fuente_xp = ("avisos abajo a la izquierda" if xp_avisos
                      else "barra de XP (respaldo)")
     return {"tiempo_minando_s": round(tiempo, 1),
+            "recursos_total": ores,
+            "recursos_por_tipo": por_tipo,
+            "recursos_hora": round(ores / horas, 1)
+                if horas > 0.001 else None,
             "ores_total": ores,
             "ores_por_tipo": por_tipo,
             "fuente_ores": fuente_ores, "fuente_xp": fuente_xp,
@@ -1028,6 +1032,95 @@ def _normalizar_tipo_ore(tipo):
         return "COPPER ORE"
     return t
 
+# ---------- minar/talar: aprendizaje por lugar y recurso ----------
+# Jose 2026-12-18: puede cambiar de lugar de minar, de ore, y
+# tambien talar logs. La calibracion global mezclaba lugares:
+# zona de golpe, umbrales y tabla de un sitio contaminaban otro
+# (y un log ni se contaba: los avisos solo entendian ORE/EXP).
+# Contexto = recurso leido del aviso (+N GOLD ORE / +N OAK LOG)
+# + huella de la escena (lugar). Cada contexto aprende su zona,
+# umbrales, tabla/elegido y estadisticas; volver a un lugar
+# reusa lo aprendido ahi. Alternativas descartadas: selector
+# manual (Jose: que aprenda solo), solo recurso (mismo ore en
+# otro lugar confluye), solo huella (mismo lugar, otro nodo/
+# arbol confluye), OCR de nombre de mapa (no hay nombre fiable
+# en pantalla). Huella 16x9 cuantizada /16 sobre el contenido
+# sin HUD/avisos: medido en frames reales diag-c3b343f6 misma
+# escena dist max 0.158, personaje 0.29, banner encima 0.21,
+# camara corrida 60px 0.56, otra escena min 4.19 -> umbral 0.45
+# (auditoria-v49/exp_huella2.py).
+MINAR_TALAR_UMBRAL_LUGAR = 0.45
+MINAR_TALAR_MAX_PERFILES = 24
+_RECURSO_SUFIJOS = ("ORE", "LOG", "LOGS", "FIBRES", "FIBERS",
+                    "ROLLS", "HIVE", "LEAVES")
+
+def _normalizar_tipo_recurso(tipo):
+    """'OAK LOGS'/'oak log' -> 'OAK LOG'; ORE con sus variantes
+    de glifos ya conocidas. Sin inventar: lo demas tal cual."""
+    t = re.sub(r"\s+", " ", (tipo or "").upper().strip())
+    if t.endswith(" ORE") or t == "ORE":
+        return _normalizar_tipo_ore(t)
+    if t.endswith(" LOGS"):
+        return t[:-1]
+    return t
+
+def _familia_recurso(tipo):
+    t = _normalizar_tipo_recurso(tipo)
+    if t.endswith(" ORE"):
+        return "minar"
+    if t.endswith(" LOG") or t.endswith(" FIBRES") \
+            or t.endswith(" FIBERS") or t.endswith(" LEAVES"):
+        return "talar"
+    return "recurso"
+
+def _huella_escena(frame):
+    """Huella del lugar: rejilla 16x9 de colores cuantizados
+    del contenido (sin bandas negras, HUD ni avisos). Lista de
+    432 floats 0-15 o None sin frame valido."""
+    try:
+        H, W = frame.shape[:2]
+        if H < 40 or W < 40:
+            return None
+        y0, y1 = _banda_contenido_y(W, H)
+        alto = max(1.0, y1 - y0)
+        c = frame[int(y0 + alto * 0.08):int(y0 + alto * 0.80),
+                  int(W * 0.04):int(W * 0.96)]
+        if c.size == 0:
+            return None
+        chico = cv2.resize(c, (16, 9),
+                           interpolation=cv2.INTER_AREA)
+        return [round(float(v), 3)
+                for v in (chico.astype(float) / 16.0).flatten()]
+    except Exception:
+        return None
+
+def _distancia_huella(a, b):
+    if not a or not b or len(a) != len(b):
+        return None
+    return sum(abs(float(x) - float(y))
+               for x, y in zip(a, b)) / len(a)
+
+def _contexto_clave(recurso, huella, perfiles,
+                    umbral=MINAR_TALAR_UMBRAL_LUGAR):
+    """(clave, distancia) del perfil que corresponde, o
+    (None, mejor_distancia) si es lugar/recurso nuevo. Con
+    recurso conocido solo compiten perfiles de ese recurso;
+    sin recurso, la huella puede heredar el de un perfil."""
+    mejor, mejor_d = None, None
+    for clave, perfil in (perfiles or {}).items():
+        if not isinstance(perfil, dict):
+            continue
+        if recurso and perfil.get("recurso") not in (None, recurso):
+            continue
+        d = _distancia_huella(huella, perfil.get("huella"))
+        if d is None:
+            continue
+        if mejor_d is None or d < mejor_d:
+            mejor, mejor_d = clave, d
+    if mejor is not None and mejor_d <= umbral:
+        return mejor, mejor_d
+    return None, mejor_d
+
 def _parsear_avisos_texto(texto):
     """Avisos abajo a la izquierda desde texto OCR:
     '+23 EXP', '+1 GOLD ORE'. Devuelve lista de dicts."""
@@ -1042,12 +1135,15 @@ def _parsear_avisos_texto(texto):
                            "cantidad": int(m.group(1)),
                            "texto": limpio})
             continue
-        m = re.search(r"\+\s*(\d{1,4})\s+([A-Z]+)\s+ORE\b",
-                      limpio)
+        m = re.search(
+            r"\+\s*(\d{1,4})\s+([A-Z]+(?:\s+[A-Z]+)?)\s+"
+            r"(ORE|LOG|LOGS|FIBRES|FIBERS|ROLLS|HIVE|LEAVES)\b",
+            limpio)
         if m:
-            avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
-                           "cantidad": int(m.group(1)),
-                           "texto": limpio})
+            avisos.append({
+                "tipo": _normalizar_tipo_recurso(
+                    m.group(2) + " " + m.group(3)),
+                "cantidad": int(m.group(1)), "texto": limpio})
     return avisos
 
 def _delta_avisos(previos, actuales):
@@ -6014,8 +6110,8 @@ class App:
                  ("darts","DARDOS","#4ade80",
                   ["Frames","Tiros","Confirmados","Partidas",
                    "Capturas","Datos"]),
-                 ("mineria","MINERÍA","#38bdf8",
-                  ["Ores/hora","Exp/hora","Ores recogidos",
+                 ("mineria","MINAR/TALAR","#38bdf8",
+                  ["Recurso/hora","Exp/hora","Recogidos",
                    "Exp ganada","Tiempo","Velocidad","Datos"])]
         for modo,nombre,acento,cols in modulos:
             card=tarjeta(f); card.pack(fill="x",pady=2)
@@ -6116,7 +6212,7 @@ class App:
         self.mineria_ahora_label=tk.StringVar(value="—")
         for col,(titulo,var) in enumerate((
                 ("ÚLTIMA PARTIDA",self.ultima_label),
-                ("MINERÍA AHORA",self.mineria_ahora_label))):
+                ("MINAR/TALAR AHORA",self.mineria_ahora_label))):
             card=tarjeta(pa_f,bg="#121e30",borde="#2d5078")
             card.grid(row=0,column=col,sticky="nsew",
                       padx=(0,5) if col==0 else (5,0))
@@ -6351,8 +6447,8 @@ class App:
             def _fmt(v):
                 return "{:,}".format(v) if v is not None else "—"
             self.mineria_ahora_label.set(
-                "%s ores/hora · %s Exp/hora\n"
-                "Ores recogidos %s · Exp ganada %s · Ctrl %.2f s"
+                "%s recurso/hora · %s Exp/hora\n"
+                "Recogidos %s · Exp ganada %s · Ctrl %.2f s"
                 %(_fmt(round(tasas["ores_hora"]))
                   if tasas["ores_hora"] is not None else "—",
                   _fmt(tasas["xp_hora"]),
@@ -7823,6 +7919,35 @@ class App:
                                         "_mineria_recogida_proxima",
                                         0.0) - time.time()), 1)},
                 "mineria_cooldown_ctrl": self._mineria_cal_resumen(),
+                "minar_talar": {
+                    "contexto_actual": getattr(
+                        self, "_contexto_clave_actual", None),
+                    "recurso_actual": getattr(
+                        self, "_recurso_actual", None),
+                    "familia_actual": _familia_recurso(getattr(
+                        self, "_recurso_actual", None)),
+                    "perfiles": {
+                        k: {campo: v.get(campo) for campo in (
+                            "recurso", "familia", "sesiones",
+                            "tiempo_s", "pulsaciones",
+                            "recursos_total", "recursos_por_tipo",
+                            "xp_total", "drops_recogidos",
+                            "drops_no_recogidos", "ultimo_uso")}
+                        | {"cal_elegido": (v.get("cal") or {}).get(
+                               "elegido"),
+                           "cal_confianza": (v.get("cal") or {}).get(
+                               "confianza"),
+                           "cal_intervalos_medidos": sorted(
+                               (v.get("cal") or {}).get(
+                                   "tabla") or {}),
+                           "cal_zona_golpe": (v.get("cal") or {}).get(
+                               "zona_golpe_frac")}
+                        for k, v in self._perfiles_minar_talar(
+                        ).items() if isinstance(v, dict)},
+                    "nota": "aprendizaje por lugar+recurso: cada "
+                            "perfil tiene su zona de golpe, "
+                            "umbrales, tabla/elegido y totales; "
+                            "huella de escena omitida aqui"},
                 "estadisticas_mineria": {
                     **_tasas_mineria(
                         getattr(self, "_stats_mineria", {})
@@ -7853,7 +7978,8 @@ class App:
                             "xp_ganada_barra"),
                     "nota": "totales desde F8; ores/XP de los "
                             "avisos abajo a la izquierda "
-                            "(+N EXP / +N ORE), drops y barra "
+                            "(+N EXP / +N ORE / +N LOG), drops "
+                            "y barra "
                             "de respaldo; tasas por hora de "
                             "tiempo solo minando"},
                 "evidencia_recopilada": {
@@ -11524,6 +11650,11 @@ class App:
             "_mineria_recogida_espera_log_t": 0.0,
             "_mineria_sitios_no_recogidos": set(),
             "_mineria_recogida_pausa_hasta": 0.0,
+            "_contexto_clave_actual": None,
+            "_recurso_actual": None, "_ultima_huella": None,
+            "_contexto_candidato": None,
+            "_clics_spot_contextos": {},
+            "_contexto_ultimo_check": 0.0,
         }
         for k, v in defectos.items():
             if not hasattr(self, k):
@@ -11679,7 +11810,10 @@ class App:
             if brillante < 0.70:
                 continue
             media = interior.mean(axis=0)
-            if media[0] - media[2] > 60 and media[0] > 140:
+            if _familia_recurso(getattr(
+                    self, "_recurso_actual", None)) == "talar":
+                tipo = "log"
+            elif media[0] - media[2] > 60 and media[0] > 140:
                 tipo = "oro"
             elif media.max() - media.min() < 45:
                 tipo = "gris"
@@ -11787,10 +11921,236 @@ class App:
             self._mineria_mouse_esperado = pantalla
             self._mineria_inv_espera_hasta = ahora + 2.0
 
+
+    # ---------- minar/talar: perfiles por lugar+recurso ----------
+    def _perfiles_minar_talar(self):
+        if not isinstance(getattr(self, "cfg", None), dict):
+            self.cfg = {}
+        perfiles = self.cfg.get("minar_talar_perfiles")
+        if not isinstance(perfiles, dict):
+            perfiles = {}
+            self.cfg["minar_talar_perfiles"] = perfiles
+        return perfiles
+
+    def _perfil_actual(self):
+        clave = getattr(self, "_contexto_clave_actual", None)
+        if not clave:
+            return None
+        perfil = self._perfiles_minar_talar().get(clave)
+        return perfil if isinstance(perfil, dict) else None
+
+    def _perfil_sumar(self, campo, n=1):
+        perfil = self._perfil_actual()
+        if perfil is not None:
+            try:
+                perfil[campo] = perfil.get(campo, 0) + n
+            except Exception:
+                pass
+
+    def _contexto_cambiar(self, clave, ahora, motivo,
+                          distancia=None):
+        """Entrar a un perfil: lo aprendido de clics de drop es
+        por lugar (coords de pantalla), la calibracion en curso
+        se guarda en el perfil viejo y el intervalo pasa a ser
+        el aprendido en este lugar (manual de Jose manda)."""
+        self._asegurar_mineria()
+        vieja = self._contexto_clave_actual
+        if vieja == clave:
+            return
+        if getattr(self, "_cal", None):
+            self._mineria_cal_persistir(completa=False)
+            self._cal = None
+            self._cal_prev_zona = None
+        if vieja:
+            self._clics_spot_contextos[vieja] = dict(
+                self._mineria_clics_spot or {})
+        self._contexto_clave_actual = clave
+        perfil = self._perfil_actual() or {}
+        perfil["sesiones"] = int(perfil.get("sesiones", 0)) + 1
+        perfil["ultimo_uso"] = ahora
+        self._mineria_clics_spot = dict(
+            self._clics_spot_contextos.get(clave) or {})
+        self._mineria_sitio_pausa = {}
+        self._mineria_sitios_no_recogidos = set()
+        if self._mineria_intervalo_manual() is None:
+            self._ctrl_intervalo_base = \
+                self._mineria_intervalo_base()
+            self._ctrl_intervalo = self._ctrl_intervalo_base
+        log("MINAR_TALAR_CONTEXTO", contexto=clave,
+            recurso=perfil.get("recurso"),
+            familia=perfil.get("familia"), motivo=motivo,
+            distancia_huella=(round(distancia, 3)
+                              if distancia is not None else None),
+            sesiones_en_lugar=perfil.get("sesiones"),
+            intervalo_ctrl_s=self._mineria_intervalo_base(),
+            nota="cada lugar+recurso aprende su zona de golpe, "
+                 "umbrales, tabla e intervalo; volver reusa lo "
+                 "aprendido ahi")
+        try:
+            self._persistir()
+        except Exception:
+            pass
+
+    def _contexto_actualizar(self, frame=None, recurso=None,
+                             ahora=None):
+        """Identifica lugar+recurso y entra a su perfil.
+        recurso fresco = leido de un aviso ahora; sin aviso se
+        usa el ultimo conocido, salvo que la escena ya no sea
+        la del perfil actual (ahi el recurso viejo no se hereda
+        a ciegas: lo dira el proximo aviso). Lugar nuevo exige
+        2 escaneos seguidos parecidos: un frame con inventario/
+        banner/portal no crea un lugar falso."""
+        self._asegurar_mineria()
+        ahora = time.time() if ahora is None else ahora
+        huella = _huella_escena(frame) if frame is not None \
+            else getattr(self, "_ultima_huella", None)
+        if huella:
+            self._ultima_huella = huella
+        if not huella:
+            return self._contexto_clave_actual
+        perfiles = self._perfiles_minar_talar()
+        actual = self._perfil_actual()
+        fresco = recurso is not None
+        if fresco:
+            recurso = _normalizar_tipo_recurso(recurso)
+            self._recurso_actual = recurso
+        else:
+            recurso = getattr(self, "_recurso_actual", None)
+            if recurso and actual is not None:
+                d_actual = _distancia_huella(
+                    huella, actual.get("huella"))
+                if d_actual is not None and \
+                        d_actual > MINAR_TALAR_UMBRAL_LUGAR * 2:
+                    recurso = None
+                    self._recurso_actual = None
+        if fresco and actual is not None and recurso and \
+                actual.get("recurso") not in (None, recurso) and \
+                not actual.get("recursos_total"):
+            d_actual = _distancia_huella(
+                huella, actual.get("huella"))
+            if d_actual is not None and \
+                    d_actual <= MINAR_TALAR_UMBRAL_LUGAR:
+                vieja = self._contexto_clave_actual
+                actual["recurso"] = recurso
+                actual["familia"] = _familia_recurso(recurso)
+                nueva = "%s|lugar%d" % (recurso, len(perfiles) + 1)
+                while nueva in perfiles:
+                    nueva += "b"
+                perfiles[nueva] = perfiles.pop(vieja)
+                self._contexto_clave_actual = nueva
+                log("MINAR_TALAR_CONTEXTO", contexto=nueva,
+                    recurso=recurso,
+                    motivo="recurso_corregido_por_aviso",
+                    nota="el perfil se creo con el recurso "
+                         "anterior heredado y aun no sumaba "
+                         "nada: se renombra sin perder el lugar")
+                return nueva
+        clave, distancia = _contexto_clave(
+            recurso, huella, perfiles)
+        if clave:
+            self._contexto_candidato = None
+            perfil = perfiles[clave]
+            if recurso and not perfil.get("recurso"):
+                perfil["recurso"] = recurso
+                perfil["familia"] = _familia_recurso(recurso)
+                nueva = "%s|lugar%d" % (
+                    recurso, len(perfiles) + 1)
+                while nueva in perfiles:
+                    nueva += "b"
+                perfiles[nueva] = perfiles.pop(clave)
+                if self._contexto_clave_actual == clave:
+                    self._contexto_clave_actual = nueva
+                clave = nueva
+                log("MINAR_TALAR_CONTEXTO", contexto=clave,
+                    recurso=recurso, motivo="recurso_identificado",
+                    nota="el lugar ya existia sin recurso; ahora "
+                         "queda identificado sin perder lo "
+                         "aprendido")
+            if clave != self._contexto_clave_actual:
+                self._contexto_cambiar(
+                    clave, ahora, "lugar_conocido", distancia)
+            else:
+                perfil["ultimo_uso"] = ahora
+                if distancia is not None and distancia < 0.22:
+                    vieja = perfil.get("huella") or huella
+                    perfil["huella"] = [
+                        round(float(v) + 0.02
+                              * (float(h) - float(v)), 3)
+                        for v, h in zip(vieja, huella)]
+            return clave
+        # lugar/recurso nuevo: confirmar con 2 escaneos
+        cand = getattr(self, "_contexto_candidato", None)
+        d_cand = (_distancia_huella(huella, cand.get("huella"))
+                  if cand else None)
+        if cand and cand.get("recurso") == recurso and \
+                d_cand is not None and d_cand <= 0.20:
+            cand["veces"] = cand.get("veces", 1) + 1
+            cand["huella"] = huella
+        else:
+            cand = {"huella": huella, "recurso": recurso,
+                    "veces": 1}
+            self._contexto_candidato = cand
+        if cand["veces"] < 2:
+            return self._contexto_clave_actual
+        self._contexto_candidato = None
+        n = len(perfiles) + 1
+        clave = "%s|lugar%d" % (recurso or "SIN_RECURSO", n)
+        while clave in perfiles:
+            n += 1
+            clave = "%s|lugar%d" % (recurso or "SIN_RECURSO", n)
+        cal = {"version": MINERIA_CAL_VERSION, "tabla": {},
+               "completa": False}
+        global_cal = (self.cfg.get("mineria_ctrl_calibracion")
+                      or {})
+        if recurso and _familia_recurso(recurso) == "minar" \
+                and global_cal.get("elegido"):
+            # prior, no evidencia: el intervalo global previo
+            # sirve de arranque, la tabla de ESTE lugar se mide
+            # desde cero (zona/umbrales del otro lugar no valen)
+            cal["elegido_previo_global"] = \
+                global_cal["elegido"]
+            cal["origen_prior"] = "global_previa_sin_lugar"
+        perfiles[clave] = {
+            "recurso": recurso,
+            "familia": (_familia_recurso(recurso)
+                        if recurso else None),
+            "huella": huella, "cal": cal, "sesiones": 0,
+            "tiempo_s": 0.0, "pulsaciones": 0,
+            "recursos_total": 0, "recursos_por_tipo": {},
+            "xp_total": 0, "drops_recogidos": 0,
+            "drops_no_recogidos": 0, "creado": ahora,
+            "ultimo_uso": ahora}
+        while len(perfiles) > MINAR_TALAR_MAX_PERFILES:
+            victimas = [k for k in perfiles if k != clave]
+            if not victimas:
+                break
+            vieja = min(victimas, key=lambda k: (
+                perfiles[k].get("ultimo_uso", 0),
+                perfiles[k].get("recursos_total", 0)))
+            log("MINAR_TALAR_PERFIL_OLVIDADO", contexto=vieja,
+                nota="tope de perfiles: se olvida el lugar "
+                     "menos usado")
+            del perfiles[vieja]
+        self._contexto_cambiar(clave, ahora, "lugar_nuevo",
+                               distancia)
+        return clave
+
+    def _mineria_sesiones_contexto(self):
+        perfil = self._perfil_actual()
+        if perfil is not None:
+            return int(perfil.get("sesiones", 0))
+        return int((getattr(self, "cfg", {}) or {}).get(
+            "mineria_sesiones", 0))
+
     # ---------- calibración del cooldown de Ctrl al minar ----------
     def _mineria_cal_cfg(self):
         cfg = getattr(self, "cfg", None) or {}
-        cal = cfg.get("mineria_ctrl_calibracion")
+        perfil = self._perfil_actual()
+        if perfil is not None and isinstance(
+                perfil.get("cal"), dict):
+            cal = perfil["cal"]
+        else:
+            cal = cfg.get("mineria_ctrl_calibracion")
         if not isinstance(cal, dict):
             return {}
         # Tabla completa guardada sin elegido (regla vieja la
@@ -11802,6 +12162,8 @@ class App:
             eleccion = _mineria_cal_elegir(cal["tabla"])
             if eleccion.get("elegido"):
                 cal = dict(cal, **eleccion)
+                if perfil is not None:
+                    perfil["cal"] = cal
                 cfg["mineria_ctrl_calibracion"] = cal
         return cal
 
@@ -11882,6 +12244,10 @@ class App:
         if cal.get("elegido"):
             return max(MINERIA_CTRL_MIN_S,
                        min(MINERIA_CTRL_MAX_S, float(cal["elegido"])))
+        if cal.get("elegido_previo_global"):
+            return max(MINERIA_CTRL_MIN_S, min(
+                MINERIA_CTRL_MAX_S,
+                float(cal["elegido_previo_global"])))
         guardado = (getattr(self, "cfg", {}) or {}).get(
             "mineria_ctrl_intervalo_s")
         if guardado:
@@ -11899,8 +12265,7 @@ class App:
         tabla = cal.get("tabla") or {}
         if len(tabla) < len(MINERIA_CAL_ORDEN):
             return True     # barrido incompleto: reanudar
-        sesiones = int((getattr(self, "cfg", {}) or {}).get(
-            "mineria_sesiones", 0))
+        sesiones = self._mineria_sesiones_contexto()
         if cal.get("confianza") not in ("alta", "media") \
                 or not cal.get("elegido"):
             # diag-0331: con confianza baja recalibrar en CADA
@@ -11953,6 +12318,8 @@ class App:
             # baseline sin presionar: el Ctrl espera a que acabe
             self._ctrl_proximo = ahora + MINERIA_CAL_BASELINE_S + 0.5
         log("MINERIA_CALIBRACION", fase="inicio_v4",
+            contexto=getattr(self, "_contexto_clave_actual", None),
+            recurso=getattr(self, "_recurso_actual", None),
             pendientes=pendientes, ya_medidos=sorted(tabla),
             fase_inicial=fase, zona_golpe=zona,
             nota="barrido 0.25-0.70 contando impactos visuales "
@@ -11971,8 +12338,11 @@ class App:
                                      .get("zona_golpe_frac")),
                  "cuando": datetime.datetime.now().isoformat(
                      timespec="seconds"),
-                 "sesion": int((getattr(self, "cfg", {}) or {}).get(
-                     "mineria_sesiones", 0)),
+                 "sesion": self._mineria_sesiones_contexto(),
+                 "contexto": getattr(
+                     self, "_contexto_clave_actual", None),
+                 "recurso": getattr(
+                     self, "_recurso_actual", None),
                  "umbral_dif": cal.get("umbral") if cal else
                  self._mineria_cal_cfg().get("umbral_dif"),
                  "baseline": cal.get("baseline") if cal else
@@ -11984,6 +12354,10 @@ class App:
         previa = self._mineria_cal_cfg()
         if previa.get("tabla_previa"):
             datos["tabla_previa"] = previa["tabla_previa"]
+        if previa.get("elegido_previo_global"):
+            datos["elegido_previo_global"] = \
+                previa["elegido_previo_global"]
+            datos["origen_prior"] = previa.get("origen_prior")
         if eleccion is not None and eleccion.get("elegido"):
             datos.update({"elegido": eleccion["elegido"],
                           "confianza": eleccion["confianza"],
@@ -11999,6 +12373,12 @@ class App:
                     datos["confianza"] = eleccion.get(
                         "confianza", "baja")
         try:
+            perfil = self._perfil_actual()
+            if perfil is not None:
+                perfil["cal"] = datos
+                perfil["ultimo_uso"] = time.time()
+            # espejo global: compatibilidad/diagnostico y prior
+            # para el proximo lugar de minar
             self.cfg["mineria_ctrl_calibracion"] = datos
             if datos.get("elegido") and \
                     self._mineria_intervalo_manual() is None:
@@ -12504,7 +12884,22 @@ class App:
             stats["tiempo_minando_s"] += max(
                 0.0, time.time() - stats["minando_desde"])
             stats["minando_desde"] = None
+        perfil = self._perfil_actual()
+        if perfil is not None:
+            perfil["tiempo_s"] = round(
+                float(perfil.get("tiempo_s", 0.0)) + max(
+                    0.0, time.time() - self._mineria_desde), 1)
+            perfil["pulsaciones"] = int(
+                perfil.get("pulsaciones", 0)) + int(
+                    self._ctrl_pulsaciones)
+            perfil["ultimo_uso"] = time.time()
+            try:
+                self._persistir()
+            except Exception:
+                pass
         log("MINERIA_FIN", razon=razon,
+            contexto=getattr(self, "_contexto_clave_actual", None),
+            recurso=getattr(self, "_recurso_actual", None),
             duracion_s=round(time.time() - self._mineria_desde, 1),
             pulsaciones_ctrl=self._ctrl_pulsaciones,
             minerales_clicados=self._mineria_clics,
@@ -12572,6 +12967,9 @@ class App:
             _vence_primero = (self._bloqueo_hasta(primero)
                               if primero else 0)
             log("MINERIA_INICIO",
+                contexto=getattr(
+                    self, "_contexto_clave_actual", None),
+                recurso=getattr(self, "_recurso_actual", None),
                 hacer=self._hacer(),
                 minara_s=(round(_vence_primero - ahora)
                           if _vence_primero > ahora else None),
@@ -12586,7 +12984,10 @@ class App:
                       "Ctrl derecho y recojo minerales hasta que "
                       "venza la primera"))
             self._activar_ventana_juego()
-            if self._mineria_necesita_calibracion():
+            if frame is not None and not self._mineria_inv_abierto:
+                self._contexto_actualizar(frame, ahora=ahora)
+            if self._contexto_clave_actual and \
+                    self._mineria_necesita_calibracion():
                 self._mineria_cal_iniciar(ahora)
         if ahora < self._mineria_pausa_hasta:
             return True  # Jose movió el mouse: pausa breve, no peleo
@@ -12612,6 +13013,12 @@ class App:
                                  "unos segundos y sigo solo.")
                 return True
             self._mineria_cerrar_inventario(frame, ahora)
+            if not self._mineria_inv_abierto:
+                self._contexto_actualizar(frame, ahora=ahora)
+            if self._contexto_clave_actual and \
+                    not getattr(self, "_cal", None) and \
+                    self._mineria_necesita_calibracion():
+                self._mineria_cal_iniciar(ahora)
             self._mineria_observar_respuesta(frame, ahora)
             self._actualizar_xp(frame, ahora)
             drops = self._detectar_minerales(frame)
@@ -12660,6 +13067,8 @@ class App:
                                 self._mineria_sitios_no_recogidos.add(
                                     spot_pend)
                             self._mineria_no_recogidos += 1
+                            self._perfil_sumar(
+                                "drops_no_recogidos")
                             if len(self._mineria_sitios_no_recogidos) >= 2:
                                 self._mineria_recogida_pausa_hasta = (
                                     ahora + 300.0)
@@ -12684,6 +13093,7 @@ class App:
                                      self._mineria_ultimos_drops})
                     else:
                         self._mineria_recogidos += 1
+                        self._perfil_sumar("drops_recogidos")
                         self._mineria_sitios_no_recogidos = set()
                         self._mineria_recogida_pausa_hasta = 0.0
                         # ore ganado verificado, por tipo; el sitio
@@ -13027,11 +13437,13 @@ class App:
                                "cantidad": int(m.group(1)),
                                "texto": texto})
                 continue
-            m = re.fullmatch(r"\+(\d+)([A-Z]+)ORE", texto)
+            m = re.fullmatch(
+                r"\+(\d+)([A-Z]+)(ORE|LOG|LOGS)", texto)
             if m:
-                avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
-                               "cantidad": int(m.group(1)),
-                               "texto": texto})
+                avisos.append({
+                    "tipo": _normalizar_tipo_recurso(
+                        m.group(2) + " " + m.group(3)),
+                    "cantidad": int(m.group(1)), "texto": texto})
         return avisos, crudas
 
     def _zona_avisos_rect(self, frame):
@@ -13119,11 +13531,13 @@ class App:
                                "cantidad": int(m.group(1)),
                                "texto": texto})
                 continue
-            m = re.fullmatch(r"\+(\d+)([A-Z]+)ORE", texto)
+            m = re.fullmatch(
+                r"\+(\d+)([A-Z]+)(ORE|LOG|LOGS)", texto)
             if m:
-                avisos.append({"tipo": _normalizar_tipo_ore(m.group(2) + " ORE"),
-                               "cantidad": int(m.group(1)),
-                               "texto": texto})
+                avisos.append({
+                    "tipo": _normalizar_tipo_recurso(
+                        m.group(2) + " " + m.group(3)),
+                    "cantidad": int(m.group(1)), "texto": texto})
         if avisos_tpl:
             tipos_tpl = {a["tipo"] for a in avisos_tpl}
             avisos = avisos_tpl + [a for a in avisos
@@ -13131,8 +13545,25 @@ class App:
             crudas = crudas_tpl + [c for c in crudas
                                    if c not in crudas_tpl]
             # si la plantilla ya leyo el aviso, los "?" del
-            # respaldo no disparan OCR ni capturas de fallo
-            desconocidos = []
+            # respaldo no disparan OCR ni capturas de fallo.
+            # EXCEPCION minar/talar: una linea +N...LOG/ORE con
+            # letras sin plantilla (OAK/BIRCH: A/K/B/I/H no
+            # estan) debe llegar al OCR para contar el log y
+            # aprender esos glifos; antes EXP leido los borraba.
+            lineas_recurso = {i for i, c in enumerate(crudas)
+                              if "?" in c and ("LOG" in c
+                                               or "ORE" in c)}
+            if lineas_recurso:
+                ys = []
+                for linea in lineas:
+                    ys.append(linea[0]["y"])
+                desconocidos = [
+                    d for d in desconocidos
+                    if any(abs(d["linea_y"] - ys[i]) <= 4
+                           for i in lineas_recurso
+                           if i < len(ys))]
+            else:
+                desconocidos = []
         return avisos, crudas, desconocidos
 
     def _aplicar_avisos(self, avisos, fuente, ahora):
@@ -13155,6 +13586,7 @@ class App:
                 "avisos_leidos", 0) + 1
         for tipo, delta in deltas.items():
             if tipo == "EXP":
+                self._perfil_sumar("xp_total", delta)
                 stats["xp_avisos_total"] = stats.get(
                     "xp_avisos_total", 0) + delta
                 muestras = stats.setdefault(
@@ -13163,6 +13595,19 @@ class App:
                     muestras.append(delta)
                     del muestras[:-40]
             else:
+                # aviso de recurso: ore o log. Identifica el
+                # contexto (lugar+recurso) y suma a su perfil;
+                # la tabla de calibracion de otro lugar no se
+                # contamina con este.
+                self._contexto_actualizar(recurso=tipo,
+                                          ahora=ahora)
+                self._perfil_sumar("recursos_total", delta)
+                perfil = self._perfil_actual()
+                if perfil is not None:
+                    por_tipo_p = perfil.setdefault(
+                        "recursos_por_tipo", {})
+                    por_tipo_p[tipo] = \
+                        por_tipo_p.get(tipo, 0) + delta
                 stats["ores_avisos_total"] = stats.get(
                     "ores_avisos_total", 0) + delta
                 por_tipo = stats.setdefault(

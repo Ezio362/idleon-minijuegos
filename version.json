@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.18-48",
-  "fecha": "2026-12-19T00:38:49Z",
-  "notas": "Auditoria prompt maestro: RAM proceso, cuotas evidencia, export protegido, Score h5-10, banner sin respaldo inutil, hash-skip update, rapida dardos no mueve cfg con modelo sano",
+  "version": "2026.12.18-49",
+  "fecha": "2026-12-19T00:48:18Z",
+  "notas": "Minar/Talar aprende por lugar+recurso: perfiles con zona/umbrales/tabla/elegido y totales propios, avisos +N LOG/FIBRES, glifos nuevos por OCR, recurso/hora en ventana",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "b3843a5563ca0d0542aa99793e1d6ad3db48b1e8a15b9718de63b77a9986e612"
+      "sha256": "10c610fb94a5c3a51cab3d586dd2dc19e00472bef36f1947026aa15cf0aa00e4"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
@@ -16,7 +16,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "f5731b5b40a71437f458bfacda48de9f481fff3a9e2240289d15029d3f26056e"
+      "sha256": "8375be2494b5a389e830b9ab06bb5f355fbc53f1b11c788ab117dd86757cf4ba"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
