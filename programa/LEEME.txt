@@ -1,4 +1,4 @@
-IdleOn minijuegos 2026.12.19-56
+IdleOn minijuegos 2026.12.19-57
 Guía para Windows
 
 Para iniciar, extrae todo el ZIP y abre iniciar.bat dentro de programa.
@@ -17,6 +17,19 @@ Al mover el ratón, Minar/Talar espera para no disputar el control.
 Con las tres actividades disponibles, Canastas tiene prioridad sobre Dardos.
 Minar/Talar usa la espera entre partidas. Sitúa al personaje en el nodo
 y empieza a minar o talar. El programa no busca árboles a ciegas.
+
+Novedades de la 57
+
+Minar/Talar comprueba el cierre de ITEMS aunque las capturas lleguen muy
+seguidas. Durante esa espera no envía Ctrl, no recoge ni suma ese tiempo
+como trabajo. Si el panel sigue abierto, puedes cerrarlo a mano.
+
+Dardos vuelve a localizar la mano tras un cambio de plataforma y exige
+movimiento antes de apuntar. Si en una partida acumula 48 segundos viendo
+el rojo sin localizar el dardo, puede intentar EXIT hasta tres veces. Exige
+tablero y botón visibles y revisa el regreso al mapa. Esperar un buen ángulo
+no consume ese tiempo. Los avisos superpuestos al panel de misiones usan
+también las líneas blancas junto al título para distinguir las actividades.
 
 Novedades de la 56
 

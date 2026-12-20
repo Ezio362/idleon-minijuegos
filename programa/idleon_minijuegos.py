@@ -35,7 +35,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.19-56"
+PROGRAMA_VERSION = "2026.12.19-57"
 
 def _ram_proceso_mb():
     return rendimiento.memoria_detalle()
@@ -928,7 +928,7 @@ def _tasas_mineria(stats, ahora):
     el tiempo SOLO minando como denominador de las tasas."""
     tiempo = float(stats.get("tiempo_minando_s", 0.0))
     if stats.get("minando_desde"):
-        tiempo += max(0.0, ahora - stats["minando_desde"])
+        tiempo += max(0.0, (stats.get("en_espera_desde") or ahora) - stats["minando_desde"])
     horas = tiempo / 3600.0
     # Jose 03:44: la fuente buena es el aviso abajo a la
     # izquierda (+N EXP / +N GOLD ORE), no contar drops: un drop
@@ -6515,6 +6515,8 @@ class App:
             # suma otra partida al criterio 40Y4 ni duplica el
             # historial. Antes, con aciertos/fallos, recontaba.
             return pa
+        if modo=="darts":
+            self._perdida_mano=None
         pa["en_curso"] = False
         if hasattr(self, "_banner_ilegible_veces"):
             self._banner_ilegible_veces[modo] = 0
@@ -7910,6 +7912,7 @@ class App:
         self._ultimo_toggle_t = ahora_t
         self.running = not self.running
         entrada.cancelar(self)
+        self._perdida_mano=None
         if self.running and fuente in ("F8","boton"):
             self._dev_cfg()["emergencia_f9"]=False
             self._pausa_manual_en_corrida=False
@@ -8315,6 +8318,8 @@ class App:
         self._ultima_plataforma = None
         self._ultima_aro = None
         self._prev_por_modo = {}
+        self._validar_mano=None
+        self._perdida_mano=None
         self._angulos_recientes = []
         self._angulo_min_obs = None
         self._objetivo_ef_prev = None
@@ -9127,6 +9132,7 @@ class App:
             ajustes["sonda"]=sonda_res
             ajustes["recogidas_v55"]=getattr(self,"_recogida_eventos",[])
             ajustes["tramos_mineria_v56"]=getattr(self,"_tramos_mineria",[])
+            ajustes["dardo_pendiente_v57"]=getattr(self,"_perdida_mano",None)
             ajustes["rendimiento_v55"]=getattr(self,"_carga_serie",[])
             ajustes["estadisticas_v55"]=getattr(self,"_medidas_v55",{})
             descartado.update(sonda_omitido)
@@ -9925,6 +9931,62 @@ class App:
             self._recop_progreso_guardar(forzar=True)
         return dict(self._recop_tiempos)
 
+    def _vigilar_mano(self,det,ahora,imagen):
+        """Cuenta tiempo observado sin mano, incluso si vuelve a aprender.
+        Una espera de ángulo, el vuelo o una pausa no son un atasco."""
+        pa=(getattr(self,"_partidas",{}) or {}).get("darts") or {}
+        gen=entrada.token(self)
+        if (not pa.get("en_curso") or getattr(self,"_tiro_pendiente",None)
+                or getattr(self,"_inicio_dardos",False) or not entrada.vigente(self,gen)
+                or det.get("angulo_deg") is not None):
+            self._perdida_mano=None
+            return False
+        estado=getattr(self,"_perdida_mano",None)
+        clave=(pa.get("desde"),gen)
+        if estado and estado["clave"]!=clave:
+            self._perdida_mano=estado=None
+        if estado and estado["intentos"] and imagen is not None and not det.get("red"):
+            if (_detectar_boton_exit(imagen) is None and self._buscar_items(imagen)
+                    and not self._minijuego_en_pantalla(imagen)[0]
+                    and entrada.vigente(self,gen)):
+                self._perdida_mano=None
+                self._partida_cerrar("darts","EXIT confirmado tras perder el dardo")
+                self._terminada_sin_cd=dict(getattr(self,"_terminada_sin_cd",{}) or {},darts=ahora)
+                self._learn={"modo":None,"buenos":0,"muestras":[]}
+                self._set_estado("aprendiendo","salida confirmada tras perder el dardo")
+                self._marcar_avance("salida confirmada de Dardos",forzar=True,reiniciar_nivel=True)
+                log("DARDOS_SALIDA_CONFIRMADA",intentos=estado["intentos"])
+                return True
+        if det.get("razon_no_clic")!="sin_dardo" or det.get("rojo_fuente")!="visto":
+            if estado:
+                estado["ultimo"]=None
+            return False
+        if not estado:
+            estado=self._perdida_mano=dict(clave=clave,segundos=0.,ultimo=None,intentos=0,proximo=0)
+        if estado["ultimo"] is not None:
+            estado["segundos"]+=min(.5,max(0.,ahora-estado["ultimo"]))
+        estado["ultimo"]=ahora
+        det["sin_mano_observado_s"]=round(estado["segundos"],1)
+        if (estado["segundos"]<48 or ahora<estado["proximo"] or imagen is None
+                or estado["intentos"]>=3 or self.estado!="jugando"):
+            return False
+        estado["proximo"]=ahora+2.
+        modo,vista=self._minijuego_en_pantalla(imagen)
+        punto=_detectar_boton_exit(imagen)
+        if (modo!="darts" or not vista.get("tablero") or vista.get("arm")
+                or vista.get("texto_inicio") or vista.get("game_over") or not punto
+                or not self._ventana_enfocada() or not entrada.vigente(self,gen)):
+            self._set_status("Sigo buscando el dardo. No pude verificar la salida.")
+            return False
+        if self._es_prueba() or self._click(punto)[1] is None:
+            return False
+        estado["intentos"]+=1
+        self._exit_atasco_seguidos=estado["intentos"]
+        log("DARDOS_EXIT_VERIFICAR",intento=estado["intentos"],punto=punto,
+            sin_mano_s=round(estado["segundos"],1))
+        self._set_status("Compruebo si EXIT devolvió al personaje al mapa.")
+        return True
+
     def _salir_minijuego_atascado(self, motivo="atasco"):
         """Jose 2026-12-17: atascado dentro del minijuego, solo
         dar EXIT (no parar la corrida ni mandar el archivo por
@@ -9937,6 +9999,9 @@ class App:
             return False
         frame = getattr(self, "_last_full", None)
         if frame is None:
+            return False
+        if act=="darts" and getattr(self,"_perdida_mano",None):
+            # El seguimiento de la mano ya comprueba la salida sobre imágenes nuevas.
             return False
         n = getattr(self, "_exit_atasco_seguidos", 0) + 1
         self._exit_atasco_seguidos = n
@@ -12861,21 +12926,15 @@ class App:
         return drops[0] if drops else None
 
     def _mineria_cerrar_inventario(self, frame, ahora):
-        """Cerrar inventario con ITEMS (toggle) verificando: tras
-        clicar se espera antes de re-clicar para no reabrirlo."""
-        self._mineria_panel_chat=_panel_chat_juego_abierto(frame)
-        if ahora < getattr(self, "_mineria_inv_espera_hasta", 0):
+        """Observar incluso tras agotar los intentos de cierre. ITEMS es un interruptor."""
+        generacion=entrada.token(self)
+        if ahora < getattr(self,"_mineria_inv_espera_hasta",0):
             return
+        self._mineria_panel_chat=_panel_chat_juego_abierto(frame)
         if self._mineria_inv_abierto is False and ahora-getattr(self,"_chequeo_inventario",0)<5:
             return
-        if self._mineria_inv_intentos>=2:
-            if ahora<getattr(self,"_revisar_inv_en",0):
-                return
-            self._revisar_inv_en=ahora+30
-            self._mineria_inv_intentos=0
         self._chequeo_inventario=ahora
-        if self._mineria_inv_intentos >= 2:
-            return
+        self._inv_lecturas=getattr(self,"_inv_lecturas",0)+1
         if self._mineria_panel_chat and ahora - getattr(
                 self, "_mineria_panel_chat_log_t", 0.0) > 60:
             self._mineria_panel_chat_log_t = ahora
@@ -12888,20 +12947,32 @@ class App:
                    or self._buscar_plantilla(frame, "dardos"))
         if not hallado:
             if self._mineria_inv_abierto:
-                log("MINERIA_INVENTARIO_CERRADO",
-                    nota="ya no se ven los items: inventario cerrado")
-            self._mineria_inv_abierto = False
+                log("MINERIA_INVENTARIO_CERRADO",lecturas=self._inv_lecturas,
+                    intentos=self._mineria_inv_intentos)
+                self._set_status("Inventario cerrado. Retomo Minar/Talar.")
+            self._mineria_inv_abierto=False
+            self._mineria_inv_intentos=0
+            self._revisar_inv_en=0
+            self._mineria_inv_espera_hasta=0
             return
-        self._mineria_inv_abierto = True
-        items = self._buscar_items(frame)
+        self._mineria_inv_abierto=True
+        if ahora < getattr(self,"_revisar_inv_en",0):
+            return
+        if self._mineria_inv_intentos>=2:
+            self._mineria_inv_intentos=0
+        items=self._buscar_items(frame)
         if not items:
-            log("MINERIA_INVENTARIO_ABIERTO",
-                nota="no localicé ITEMS para cerrarlo: evito la zona "
-                     "del inventario al clicar minerales")
-            self._mineria_inv_intentos = 2
+            self._revisar_inv_en=ahora+5
+            self._set_status("Inventario abierto. Busco el botón ITEMS para retomar Minar/Talar.")
+            log("MINERIA_INVENTARIO_ABIERTO",nota="ITEMS sin localizar. Espero sin enviar Ctrl.")
+            return
+        if not entrada.vigente(self,generacion) or self.estado!="cooldown":
             return
         cx, cy, conf, _esc = items
         self._mineria_inv_intentos += 1
+        self._inv_intentos_total=getattr(self,"_inv_intentos_total",0)+1
+        if self._mineria_inv_intentos>=2:
+            self._revisar_inv_en=ahora+30
         log("MINERIA_CERRAR_INVENTARIO", pos=[cx, cy],
             intento=self._mineria_inv_intentos,
             nota="clic en ITEMS para cerrar el inventario y minar")
@@ -12910,7 +12981,8 @@ class App:
             if pantalla is None:
                 return
             self._mineria_mouse_esperado = pantalla
-            self._mineria_inv_espera_hasta = ahora + 2.0
+            self._mineria_inv_espera_hasta = max(ahora,time.time()) + 2.0
+            self._set_status("Compruebo el cierre del inventario antes de retomar Minar/Talar.")
 
 
     # ---------- minar/talar: perfiles por lugar+recurso ----------
@@ -14039,6 +14111,11 @@ class App:
               "pulsaciones":self._ctrl_pulsaciones,"clics":self._mineria_clics,
               "max_simultaneos":self._mineria_vistos,"verificados":self._mineria_recogidos,
               "persistentes":self._mineria_no_recogidos}
+        info.update(lecturas_inventario=getattr(self,"_inv_lecturas",0),
+                    intentos_cierre=getattr(self,"_inv_intentos_total",0),
+                    inventario_abierto=self._mineria_inv_abierto,
+                    espera_inventario_s=round(getattr(self,"_inv_espera_s",0.)+
+                       (max(0,info["fin"]-self._inv_desde) if getattr(self,"_inv_desde",None) is not None else 0.),2))
         self._tramos_mineria=(getattr(self,"_tramos_mineria",[])+[info])[-80:]
         log("MINERIA_FIN", razon=razon,
             contexto=getattr(self, "_contexto_clave_actual", None),
@@ -14104,6 +14181,15 @@ class App:
             self._mineria_diag_sin_mineral = False
             self._mineria_inv_intentos = 0
             self._mineria_inv_abierto = None
+            self._inv_lecturas=self._inv_intentos_total=0
+            self._inv_desde=ahora
+            self._inv_espera_s=0.
+            self._inv_leer_en=0.
+            self._revisar_inv_en=0.
+            self._mineria_inv_espera_hasta=0.
+            self._mineria_sin_foco=False
+            self._mineria_pausa_hasta=0.
+            produccion.pausa(self,ahora,True)
             self._mineria_ultimo_scan=0
             self._drop_fondo=None
             self._temporal_spots={}
@@ -14156,22 +14242,50 @@ class App:
                 self._soltar_ctrl()
                 self._drop_fondo=None
                 return True
-        produccion.pausa(self,ahora,getattr(self,"_mineria_sin_foco",False))
+        if getattr(self,"_mineria_sin_foco",False) or (frame is None and getattr(self,"_suspension",None)):
+            return True
         if frame is not None:
             self._last_full = frame
             self._releer_banner_programado(ahora)
             if not vigente():
                 return False
-            if ahora-self._mineria_ultimo_scan>=1.2 and not self._mineria_mouse_movido():
+            # Relojes independientes. Un fotograma de espera nunca retrasa
+            # el próximo examen de ITEMS ni el escaneo de recursos.
+            explorar=ahora-self._mineria_ultimo_scan>=1.2
+            pendiente=self._mineria_inv_abierto is not False
+            revisar=(ahora>=getattr(self,"_inv_leer_en",0) if pendiente else explorar)
+            if revisar and self._mineria_mouse_movido():
+                produccion.pausa(self,ahora,True)
+                self._soltar_ctrl()
+                self._mineria_pausa_hasta = ahora + 5.0
+                self._mineria_mouse_esperado = None
+                log("MINERIA_PAUSA_MOUSE",
+                    nota="Jose movió el mouse: pauso la minería 5 s")
+                self._set_status("Moviste el mouse: pauso la minería "
+                                 "unos segundos y sigo solo.")
+                return True
+            if revisar:
                 self._mineria_cerrar_inventario(frame,ahora)
                 if not vigente():
                     return False
-            if self._mineria_inv_abierto:
-                self._mineria_ultimo_scan=ahora
-                self._drop_fondo=None
-                self._zona_actividad=None
-                self._soltar_ctrl()
-                return True
+                if self._mineria_inv_abierto is not False:
+                    self._inv_leer_en=max(ahora+1.2,getattr(self,"_mineria_inv_espera_hasta",0))
+                    if getattr(self,"_inv_desde",None) is None:
+                        self._inv_desde=ahora
+                    if ahora-self._inv_desde>=6:
+                        self._set_status("Minar/Talar en espera. El inventario sigue abierto.")
+                    self._drop_fondo=None
+                    self._zona_actividad=None
+                    recogida.cancelar(self,ahora,"inventario")
+                    self._soltar_ctrl()
+                elif getattr(self,"_inv_desde",None) is not None:
+                    self._inv_espera_s+=max(0,ahora-self._inv_desde)
+                    self._inv_desde=None
+                    self._mineria_sin_mineral_desde=ahora
+            produccion.pausa(self,ahora,self._mineria_inv_abierto is not False)
+        if self._mineria_inv_abierto is not False:
+            return True
+        if frame is not None:
             t0_min = time.perf_counter()
             if not self._mineria_inv_abierto and ahora-getattr(self,"_avisos_ultimo",0)>=.4:
                 self._contexto_actualizar(frame,ahora=ahora)
@@ -14187,16 +14301,6 @@ class App:
             self._mineria_cal_observar(frame, ahora)
         if frame is not None and ahora - self._mineria_ultimo_scan >= 1.2:
             self._mineria_ultimo_scan = ahora
-            if self._mineria_mouse_movido():
-                produccion.pausa(self,ahora,True)
-                self._soltar_ctrl()
-                self._mineria_pausa_hasta = ahora + 5.0
-                self._mineria_mouse_esperado = None
-                log("MINERIA_PAUSA_MOUSE",
-                    nota="Jose movió el mouse: pauso la minería 5 s")
-                self._set_status("Moviste el mouse: pauso la minería "
-                                 "unos segundos y sigo solo.")
-                return True
             self._mineria_observar_respuesta(frame, ahora)
             self._actualizar_xp(frame, ahora)
             drops = self._detectar_minerales(frame)
@@ -14237,7 +14341,7 @@ class App:
                     log("MINERIA_SIN_MINERAL_DIAG",
                         nota="60 s minando sin detectar minerales: "
                              "captura y diagnóstico para calibrar")
-        if not vigente() or self._mineria_inv_abierto:
+        if not vigente() or self._mineria_inv_abierto is not False:
             return False
         if ahora >= self._ctrl_proximo:
             self._mineria_sin_foco = (
@@ -15191,6 +15295,30 @@ try {
                  "guardado para leer más rápido")
         return True
 
+    @staticmethod
+    def _titulo_entre_lineas(blanco):
+        """Ancho del texto entre los dos trazos blancos que enmarcan el título.
+        La caja azul puede estar unida al panel de misiones a la derecha."""
+        h,w=blanco.shape
+        medidas=set()
+        for fila in blanco[:max(1,round(h*.32))]:
+            if np.count_nonzero(fila)<w*.4:
+                continue
+            bordes=np.flatnonzero(np.diff(np.r_[False,fila>0,False]))
+            trazos=[(a,b) for a,b in zip(bordes[::2],bordes[1::2]) if b-a>=w*.18]
+            if len(trazos)!=2:
+                continue
+            (a,b),(c,d)=trazos
+            if (abs((b-a)-(d-c))>w*.045 or (d-a)<w*.70 or a>w*.13
+                    or np.count_nonzero(fila[b:c])<max(3,.015*w)):
+                continue
+            proporcion=(c-b)/(d-a)
+            if .155<=proporcion<=.23:
+                medidas.add("darts")
+            elif .285<=proporcion<=.37:
+                medidas.add("hoops")
+        return medidas.pop() if len(medidas)==1 else None
+
     def _segmentar_banner(self, blanco, rect):
         """Glifos del número y actividad desde el título, por
         segmentación de componentes blancos dentro del banner.
@@ -15323,12 +15451,18 @@ try {
                 "palabras_espera": len(palabras),
                 "motivo": "banner_parcial_5_palabras"}
             return None, [], actividad
+        entre_lineas=None
+        if _fusionado and len(palabras)>=6 and patron and actividad is None:
+            entre_lineas=self._titulo_entre_lineas(sub)
+            if entre_lineas:
+                actividad=entre_lineas
         # Evidencia de actividad: ¿el título era Darts o
         # Basketball? (diag-63da: lectura 232 vs esperado 735,
         # pudo ser el banner de la otra actividad).
         self._banner_segmentacion = {
             "actividad_por_titulo": actividad,
             "ratio_titulo": round(ratio_titulo, 3),
+            "titulo_entre_lineas":entre_lineas,
             "ancho_titulo_px": int(ancho_titulo),
             "ancho_banner_px": int(w),
             "rect": [int(x), int(y), int(w), int(h)],
@@ -15960,26 +16094,102 @@ try {
         return None, {"platform": plat, "rim": rim, "red": red}
 
     def _detectar_dardo(self, frame_half, full):
-        """Dardo/dardo probando la mano aprendida y las geometrías
-        conocidas: izquierda (pantalla completa) y centro (ventana
-        chica, personaje en x~0.42W según captura real)."""
-        W, H = full
-        pistas = []
-        mano = self.cfg.get("darts_hand")
-        if mano and 0 <= mano[0] < W and 0 <= mano[1] < H:
-            pistas.append(mano)
-        # En partida el personaje está más a la izquierda que en la
-        # pantalla inicial (diag-unico: mano ~x0.38W,y0.58H; con las
-        # pistas viejas el dardo se detectó 19/487 frames y nunca
-        # disparó en partida).
-        pistas += [[W * fx, H * fy] for fx, fy in
-                   ((0.38, 0.58), (0.42, 0.5), (0.35, 0.58),
-                    (0.22, 0.5), (0.5, 0.5))]
-        for pista in pistas:
-            arm = detect_dart_angle(frame_half, pista, (0, 0), 0.5, full)
+        arm,_=self._buscar_dardo(frame_half,(0,0),.5,full,())
+        return arm
+
+    def _buscar_dardo(self, frame, origin, esc, full, excluidos):
+        """La clasificación y la partida comparten pistas y validación del vástago."""
+        W,H=full
+        sj=_escala_juego(W)
+        def pistas():
+            yield "reciente",(getattr(self,"_last_seen",{}) or {}).get("hand")
+            yield "aprendida",self.cfg.get("darts_hand")
+            for x,y in ((.38,.58),(.42,.50),(.22,.50),(.30,.50),(.30,.62),
+                        (.38,.44),(.46,.58),(.24,.56),(.46,.44),(.35,.58),(.50,.50)):
+                yield "referencia",[x*W,y*H]
+            # El personaje puede quedar entre dos referencias. Limitar la
+            # búsqueda de colas a la zona de juego, lejos del HUD y tablero.
+            y0,y1=_banda_contenido_y(W,H,0)
+            x0=max(0,int((.08*W-origin[0])*esc))
+            x1=min(frame.shape[1],int((.58*W-origin[0])*esc))
+            top=max(0,int((y0+(y1-y0)*.16-origin[1])*esc))
+            fin=min(frame.shape[0],int((y0+(y1-y0)*.87-origin[1])*esc))
+            if x1<=x0 or fin<=top:
+                return
+            hsv=cv2.cvtColor(frame[top:fin,x0:x1],cv2.COLOR_RGB2HSV)
+            mask=cv2.inRange(hsv,(18,120,140),(38,255,255))
+            n,_,stats,centros=cv2.connectedComponentsWithStats(mask,8)
+            candidatos=[]
+            for j in range(1,n):
+                _,_,w,h,area=stats[j]
+                if area>=20*(esc*sj)**2 and max(w,h)<=45*esc*sj:
+                    cx,cy=centros[j]
+                    candidatos.append((abs(area-120*(esc*sj)**2),
+                        [float((cx+x0)/esc+origin[0]),float((cy+top)/esc+origin[1])]))
+            for _,p in sorted(candidatos)[:6]:
+                yield "cola",p
+        vistas=[]
+        mejor={}
+        for fuente,p in pistas():
+            if not p or not (0<=p[0]<W and 0<=p[1]<H):
+                continue
+            if any(math.dist(p,q)<3*sj for q in vistas):
+                continue
+            vistas.append(p)
+            arm,info=detect_dart_angle_detalle(frame,p,origin,esc,full,excluir_deg=excluidos)
+            info.update(pista=fuente,centro=[round(float(v),1) for v in p])
             if arm is not None:
-                return arm
-        return None
+                info["intentos"]=len(vistas)
+                return arm,info
+            if not mejor or info.get("candidatos"):
+                mejor=info
+        mejor["intentos"]=len(vistas)
+        return None,mejor
+
+    def _nueva_mano(self, mano):
+        """Una plataforma distinta empieza con velocidad y cruces independientes."""
+        self._last_seen["hand"]=list(mano)
+        for clave in ("darts","darts_mano"):
+            getattr(self,"_prev_por_modo",{}).pop(clave,None)
+        self.prev=None
+        self._angulo_fase=None
+        self._darts_angulos_hist=[]
+        self._darts_angulos_excluidos=[]
+        self._hist_jugando=[]
+        self._esperando_rojo=None
+        self._validar_mano=[]
+
+    def _mano_confirmada(self,arm,red,fuente,full,info):
+        ahora=time.time()
+        antes=self._last_seen.get("hand")
+        angulo,p=arm
+        sj=_escala_juego(full[0])
+        salto=antes is None or math.dist(p,antes)>max(58*sj,.06*full[0])
+        if salto or (getattr(self,"_lost_frames",0)>=2 and getattr(self,"_validar_mano",None) is None):
+            self._nueva_mano(p)
+            log("DARDOS_REUBICADO",anterior=antes,mano=list(p),pista=info.get("pista","local"))
+        self._last_seen["hand"]=list(p)
+        self._darts_registrar_angulo(math.degrees(angulo))
+        muestras=getattr(self,"_validar_mano",None)
+        if muestras is None:
+            return True
+        # Seguir la nueva mano en los recortes, pero exigir que oscile y
+        # volver a ver el rojo. Una cola en vuelo o estática no autoriza un tiro.
+        if muestras and (ahora-muestras[-1][0]>.6 or math.dist(p,muestras[-1][1])>30*sj
+                         or abs(angulo-muestras[-1][2])>.6):
+            muestras.clear()
+        muestras.append((ahora,list(p),angulo))
+        muestras[:]=[q for q in muestras[-24:] if ahora-q[0]<=1.2]
+        if not red or fuente!="visto" or len(muestras)<3 or ahora-muestras[0][0]<.06:
+            return False
+        angulos=[q[2] for q in muestras]
+        if max(angulos)-min(angulos)<.045:
+            return False
+        self._validar_mano=None
+        log("DARDOS_MANO_CONFIRMADA",mano=list(p),muestras=len(muestras),
+            oscilacion_deg=round(math.degrees(max(angulos)-min(angulos)),1))
+        return True
+
 
     def _preparar_inicio_dardos(self, det, origen):
         """Pantalla inicial de dardos («Hit the board to start»): el
@@ -16039,8 +16249,10 @@ try {
         self._sin_clic_avisos = 0
         if det.get("red"):
             self.cfg["darts_red"] = [float(det["red"]["cx"]), float(det["red"]["cy"])]
+            self._last_seen["red"]=list(self.cfg["darts_red"])
         if det.get("arm"):
             self.cfg["darts_hand"] = [float(det["arm"][1][0]), float(det["arm"][1][1])]
+            self._nueva_mano(self.cfg["darts_hand"])
         self._persistir()
         log("PANTALLA_INICIAL_DARDOS", origen=origen,
             tablero_bbox=self._inicio_bbox,
@@ -16189,10 +16401,12 @@ try {
         else:
             self.cfg["darts_red"] = [float(np.median([d["red"]["cx"] for d in m])),
                                      float(np.median([d["red"]["cy"] for d in m]))]
+            self._last_seen["red"]=list(self.cfg["darts_red"])
             manos = [d["arm"][1] for d in m if d.get("arm")]
             if manos:
                 self.cfg["darts_hand"] = [float(np.median([p[0] for p in manos])),
                                           float(np.median([p[1] for p in manos]))]
+                self._nueva_mano(self.cfg["darts_hand"])
             apr["darts"] = {"rojo": self.cfg["darts_red"],
                             "mano": self.cfg.get("darts_hand"),
                             "cuando": datetime.datetime.now().isoformat(timespec="seconds")}
@@ -19289,7 +19503,7 @@ try {
                     continue
                 a, b = self._roi_centers(mode)
                 chequeo_texto = (t_frame - self._ultimo_chequeo_texto > 1.0)
-                amplio = (a is None or b is None or self._lost_frames > 15
+                amplio = (a is None or b is None or self._lost_frames >= (2 if mode=="darts" else 16)
                           or t_frame - self._last_wide > 10.0 or chequeo_texto)
                 if amplio:
                     self._last_wide = t_frame
@@ -19379,7 +19593,7 @@ try {
                                              "diagnóstico generado")
                             continue
                     if mode == "darts":
-                        msg, fire, det = self._step_darts(frame, (0, 0), 0.5, full, sct, mon)
+                        msg, fire, det = self._step_darts(frame, (0, 0), 0.5, full, sct, mon, self._last_full)
                     else:
                         msg, fire, det = self._step_hoops(frame, (0, 0), 0.5, full, sct, mon)
                     if a is not None and b is not None and fire:
@@ -19407,6 +19621,8 @@ try {
                         s[contador] = s.get(contador, 0) + 1
                 self._lost_frames = 0 if completo else self._lost_frames + 1
                 now = time.time()
+                if mode=="darts" and self._vigilar_mano(det,now,self._last_full if amplio else None):
+                    continue
                 if completo:
                     self._last_complete = now
                     self._diag_episodio = False
@@ -19424,9 +19640,10 @@ try {
                         intentos=self.intentos.get(mode),
                         nota="re-detecto estado: cooldown, menú o reiniciar")
                     self._perdida_reciente_t = now
-                    self._marcar_avance(
-                        f"actividad terminada o perdida detectada ({mode})",
-                        forzar=True, reiniciar_nivel=True)
+                    if mode!="darts" or not det.get("red"):
+                        self._marcar_avance(
+                            f"actividad terminada o perdida detectada ({mode})",
+                            forzar=True, reiniciar_nivel=True)
                     self._learn = {"modo": None, "buenos": 0, "muestras": []}
                     self._set_estado("aprendiendo", "detección perdida, re-busco")
                     continue
@@ -19485,6 +19702,7 @@ try {
                         "vidas_est",
                         "razon_no_clic", "deteccion_cruda",
                         "rojo_cache_edad_s", "rojo_fuente",
+                        "sin_mano_observado_s",
                         "modelo_confianza") if k in det}})
                 _lf_t = getattr(self, "_last_full_t", None)
                 if (now - getattr(self, "_recop_frame_ultimo", 0)
@@ -19819,7 +20037,7 @@ try {
         if now - self._sin_clic_desde < SIN_CLIC_AVISO_S:
             return
         self._sin_clic_avisos += 1
-        if mode == "darts" and not self._inicio_dardos:
+        if mode == "darts" and not self._inicio_dardos and st["con_deteccion"]>0:
             self._tol_extra_dardos = min(6.0, self._tol_extra_dardos * 1.5)
         log("SIN_CLIC_JUGANDO", actividad=mode, aviso=self._sin_clic_avisos,
             segundos=round(now - self._sin_clic_desde, 1),
@@ -19915,7 +20133,7 @@ try {
             prevs = self._prev_por_modo = {}
         vel = 0.0
         prev = prevs.get(modo)
-        if prev is None and getattr(self, "prev", None):
+        if prev is None and not prevs and getattr(self, "prev", None):
             prev = (self.prev[0], self.prev[1], 0.0)  # semilla legacy
         if prev and now - prev[0] <= 0.5:
             # dt nominal mínimo: frames muy seguidos no anulan la
@@ -20017,15 +20235,15 @@ try {
                 return centro
         return None
 
-    def _step_darts(self, frame, origin, esc, full, sct, mon):
+    def _step_darts(self, frame, origin, esc, full, sct, mon, original=None):
         t0_fase = time.perf_counter()
         try:
             return self._step_darts_real(
-                frame, origin, esc, full, sct, mon)
+                frame, origin, esc, full, sct, mon, original)
         finally:
             self._recop_fase("step_dardos", t0_fase)
 
-    def _step_darts_real(self, frame, origin, esc, full, sct, mon):
+    def _step_darts_real(self, frame, origin, esc, full, sct, mon, original=None):
         cfg = self.cfg
         W, H = full
         if frame is not None:
@@ -20034,11 +20252,6 @@ try {
             self._viento_refrescar(frame)
         excluidos = self._darts_excluidos_vigentes()
         det_info = {}
-        # diag-33: la pista de mano en cfg era de la pantalla
-        # inicial y el ROI no veía el dardo 23 s; la última mano
-        # vista manda sobre la guardada.
-        mano_pista = (getattr(self, "_last_seen", {}) or {}).get(
-            "hand") or cfg.get("darts_hand")
         rojo_pista = (getattr(self, "_last_seen", {}) or {}).get(
             "red") or cfg.get("darts_red")
         if frame is not None:  # búsqueda amplia: frame reducido completo
@@ -20055,23 +20268,19 @@ try {
                     frame, origin, esc, full)
                 if tablero is not None:
                     red = tablero["red"]
-            arm, det_info = detect_dart_angle_detalle(
-                frame, mano_pista, origin, esc, full,
-                excluir_deg=excluidos)
-            if arm is None:
-                # diag-f8732837: la plataforma se reubica tras
-                # cada tiro y la cola queda fuera del radio de
-                # la pista y de los 2 puntos fijos viejos.
-                # Rejilla de pistas solo cuando no se ve.
-                for fx, fy in ((0.38, 0.58), (0.42, 0.5),
-                               (0.30, 0.50), (0.30, 0.62),
-                               (0.38, 0.44), (0.46, 0.58),
-                               (0.24, 0.56), (0.46, 0.44)):
-                    arm, det_info = detect_dart_angle_detalle(
-                        frame, [W * fx, H * fy], origin, esc, full,
-                        excluir_deg=excluidos)
-                    if arm is not None:
-                        break
+            arm,det_info=self._buscar_dardo(frame,origin,esc,full,excluidos)
+            # Al reducir a la mitad dos picos pueden empatar. Comprobar
+            # el mismo eje a resolución nativa sin relajar el margen.
+            if (arm is None and red is not None and original is not None
+                    and original.shape[:2]==(H,W) and det_info.get("cola")
+                    and any(q.get("motivo")=="sin_margen_sobre_segundo_pico"
+                            for q in det_info.get("rechazados",[]))):
+                arm,fino=detect_dart_angle_detalle(original,det_info["cola"],(0,0),1.,full,
+                                                   excluir_deg=excluidos)
+                if arm is not None:
+                    fino.update(pista="resolucion_original",centro=det_info["cola"],
+                                margen_reducido=det_info.get("margen"))
+                    det_info=fino
         else:  # ROI: franja del tablero + caja de la mano
             hand_c, red_c = self._roi_centers("darts")
             _by0, _by1 = _banda_contenido_y(W, H)
@@ -20084,13 +20293,7 @@ try {
             arm, det_info = detect_dart_angle_detalle(
                 f_arm, hand_c, o_arm, 1.0, full,
                 excluir_deg=excluidos)
-            if arm is None:
-                for fx, fy in ((0.38, 0.58), (0.42, 0.5)):
-                    arm, det_info = detect_dart_angle_detalle(
-                        f_arm, [W * fx, H * fy], o_arm, 1.0, full,
-                        excluir_deg=excluidos)
-                    if arm is not None:
-                        break
+            det_info.update(pista="local",centro=hand_c)
         rojo_cache_edad = None
         rojo_fuente = "visto"
         if red is not None:
@@ -20109,16 +20312,14 @@ try {
                     "rojo": [red["cx"], red["cy"]]})
             else:
                 rojo_fuente = None
-        if arm is not None:
-            self._last_seen["hand"] = [arm[1][0], arm[1][1]]
-            self._darts_registrar_angulo(math.degrees(arm[0]))
+        confirmada=arm is not None and self._mano_confirmada(arm,red,rojo_fuente,full,det_info)
         if red is None:
             return ("Dardos: no veo el segmento rojo; re-busco solo.", False,
                     {"red": False, "arm": arm is not None,
                      "deteccion_cruda": det_info,
                      "razon_no_clic": "sin_rojo"})
         if arm is None:
-            return (f"Dardos: rojo en y={red['cy']:.0f}, no veo el dardo/dardo; re-busco solo.",
+            return (f"Dardos: rojo en y={red['cy']:.0f}, buscando la nueva posición del dardo.",
                     False,
                     {"red": True, "arm": False, "rojo_cx": round(red["cx"], 1),
                      "rojo_cy": round(red["cy"], 1),
@@ -20137,6 +20338,11 @@ try {
                     {"red": True, "arm": False,
                      "angulo_crudo_deg": round(math.degrees(angle), 1),
                      "razon_no_clic": "angulo_fuera_de_rango"})
+        if not confirmada:
+            return ("Dardos: confirmando el movimiento de la mano.",False,
+                    {"red":True,"arm":True,"mano":list(hand),"rojo_cx":red["cx"],"rojo_cy":red["cy"],
+                     "rojo_fuente":rojo_fuente,"deteccion_cruda":det_info,
+                     "razon_no_clic":"confirmando_mano"})
         omega = self._velocity(angle, "darts")
         mano_vy = self._velocity(hand[1], "darts_mano")
         # Latencia medida en clics reales (EMA); asumir 105 ms

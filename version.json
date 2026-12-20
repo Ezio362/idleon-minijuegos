@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.19-56",
-  "fecha": "2026-12-19T16:26:17Z",
-  "notas": "Minar/Talar respeta el intervalo manual, permite verificar objetos durante la calibración y guarda decisiones. Cierre único con F9, viento actualizado, avisos parciales, capturas y RAM de Windows.",
+  "version": "2026.12.19-57",
+  "fecha": "2026-12-19T23:59:58Z",
+  "notas": "Minar/Talar vuelve a comprobar el inventario y reanuda Ctrl tras el cierre. Dardos sigue la mano al cambiar de plataforma y verifica el movimiento. Mejora la distinción de avisos superpuestos.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "b75049e6fa85a0867888f0e9eb8c94fc5dbafe43ef88f34e31f535f7f5863865"
+      "sha256": "6a1ad5b3793e8eea52fed2fb71c36e4657c429dfc60932ad71ba657ac7079604"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
@@ -31,7 +31,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "6fc3e71c0cef55469615b734550155e288e61b37d53823234c8e8c7c9258e364"
+      "sha256": "4aade88e162b1d84f8fa78123ce7c8a03053aaf67390518ef4ab6c10e012b61f"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -271,7 +271,7 @@
     {
       "ruta_repo": "programa/produccion.py",
       "destino": "produccion.py",
-      "sha256": "604b75dfc370daadf74a5e045acc4d3e8ced014c983881ba4a0143519c73f3c0"
+      "sha256": "dd54597152c2ddddf8d1bce779d9a5380d555cf8ecdeea6ae54037cc274baa2d"
     },
     {
       "ruta_repo": "programa/recogida.py",

@@ -871,5 +871,277 @@ class Ciclo56(unittest.TestCase):
             self.assertEqual(detalle["vidas_despues"],4 if confirmada else 3)
 
 
+class Continuidad(unittest.TestCase):
+    """Reloj controlado, capturas simuladas y mandos desconectados."""
+    def minero(self,cerrar=1):
+        s=app()
+        s.cfg["mineria_ctrl_manual_s"]=.45
+        s._mineria_activa=False
+        s._debe_minar=lambda t:True
+        s._actividades_permitidas=lambda:[]
+        s._activar_ventana_juego=s._releer_banner_programado=Mock()
+        s._mineria_observar_respuesta=s._actualizar_xp=s._recop_fase=Mock()
+        s._actualizar_avisos=s._contexto_actualizar=s._soltar_ctrl=s._auto_diag=Mock()
+        s._presionar_ctrl_derecho=Mock(return_value=True)
+        s._detectar_minerales=Mock(return_value=[])
+        s._buscar_plantilla=Mock(side_effect=lambda f,n:s._click.call_count<cerrar)
+        s._buscar_items=Mock(return_value=(860,550,.99,1.))
+        return s
+
+    def secuencia(self,s,instantes):
+        img=np.zeros((600,960,3),np.uint8)
+        with patch.object(m,"log"),patch.object(recogida,"descarte"):
+            for t in instantes:
+                with patch.object(m.time,"time",return_value=t):
+                    s._paso_mineria(img,t)
+                    s._paso_mineria(None,t+.01)
+
+    def test_espera_inicial_sin_imagen_no_teclea(self):
+        s=self.minero()
+        with patch.object(m,"log"):
+            s._paso_mineria(None,1000)
+        s._presionar_ctrl_derecho.assert_not_called()
+
+    def test_cierre_a_frecuencia_normal_y_rapida(self):
+        for dt in (.45,.06):
+            for intentos in (1,2):
+                with self.subTest(dt=dt,intentos=intentos):
+                    s=self.minero(intentos)
+                    self.secuencia(s,[1000+dt*i for i in range(int(7/dt))])
+                    self.assertIs(s._mineria_inv_abierto,False)
+                    self.assertEqual(s._click.call_count,intentos)
+                    t=s._presionar_ctrl_derecho.call_args_list[0].args[0]
+                    self.assertGreaterEqual(t,1000+2*intentos)
+                    self.assertLess(t,1000+2*intentos+1)
+                    self.assertAlmostEqual(t,s._stats_mineria["minando_desde"],places=2)
+                    self.assertTrue(s._detectar_minerales.called)
+
+    def test_inventario_persistente_admite_cierre_manual(self):
+        s=self.minero(100)
+        self.secuencia(s,[1000+.45*i for i in range(34)])
+        s._presionar_ctrl_derecho.assert_not_called()
+        s._detectar_minerales.assert_not_called()
+        self.assertEqual(s._click.call_count,2)
+        s._buscar_plantilla.side_effect=lambda f,n:False
+        self.secuencia(s,[1016,1016.45,1016.9,1017.35])
+        self.assertTrue(s._presionar_ctrl_derecho.called)
+        self.assertEqual(s._click.call_count,2)
+
+    def test_inventario_sin_items_no_adivina(self):
+        s=self.minero()
+        s._buscar_items.return_value=None
+        self.secuencia(s,[1000+.45*i for i in range(12)])
+        s._presionar_ctrl_derecho.assert_not_called()
+        s._click.assert_not_called()
+        s._buscar_plantilla.side_effect=lambda f,n:False
+        self.secuencia(s,[1006,1006.45,1006.9,1007.35])
+        self.assertTrue(s._presionar_ctrl_derecho.called)
+        s._click.assert_not_called()
+
+    def test_movimiento_de_mouse_entre_comprobaciones(self):
+        s=self.minero()
+        s._mineria_mouse_movido=lambda:s._mineria_mouse_esperado is not None
+        self.secuencia(s,[1000+.45*i for i in range(12)])
+        s._presionar_ctrl_derecho.assert_not_called()
+        self.secuencia(s,[1006+.45*i for i in range(12)])
+        self.assertEqual(s._click.call_count,1)
+        self.assertTrue(s._presionar_ctrl_derecho.called)
+
+    def lanzador(self):
+        s=app()
+        s._ventana=(0,0,960,1040)
+        s._last_seen={"hand":[340.,562.],"red":[890,532]}
+        s.cfg.update(darts_hand=[340.,562.],darts_red=[890,532])
+        s._learn={"modo":None}
+        s._es_rechazado=lambda *args:False
+        s._modo_actual=lambda:"darts"
+        s._marcar_avance=s._set_estado=s._viento_refrescar=s._recop_registrar=Mock()
+        s._tablero_ultimo_t=1000
+        return s
+
+    def dardo(self,x,y,angulo=-28,full=(960,1040),esc=.5):
+        w,h=full
+        k=w/960
+        a=np.radians(angulo)
+        imagen=np.full((h,w,3),(150,65,32),np.uint8)
+        cv2.line(imagen,(x,y),(x+round(62*k*np.cos(a)),y+round(62*k*np.sin(a))),
+                 (190,194,196),max(2,round(3*k)))
+        cv2.circle(imagen,(x,y),round(7*k),(250,202,17),-1)
+        return cv2.resize(imagen,(round(w*esc),round(h*esc)))
+
+    def test_aprendizaje_corrige_recorte_en_memoria(self):
+        s=self.lanzador()
+        s._prev_por_modo={"hoops":(998,300,0),"darts":(999,1,0),"darts_mano":(999,561,3)}
+        for i in range(6):
+            det={"red":{"cx":925,"cy":559},"arm":(-.5+.03*i,[208+i%3,498])}
+            with patch.object(m.time,"time",return_value=1000+.23*i),patch.object(m,"log"):
+                listo=s._aprender("darts",det,(960,1040))
+        self.assertTrue(listo)
+        self.assertEqual(s._roi_centers("darts"),([209,498],[925,559]))
+        self.assertEqual(set(s._prev_por_modo),{"hoops"})
+
+    def test_cambio_de_plataforma_tambien_en_partida(self):
+        for usar_cfg in (True,False):
+            s=self.lanzador()
+            f=self.dardo(208,498)
+            if usar_cfg:
+                s.cfg["darts_hand"]=[209,500]
+            self.assertIsNotNone(s._detectar_dardo(f,(960,1040)))
+            with patch.object(m,"detect_red",return_value={"cx":925,"cy":559}), \
+                 patch.object(m.time,"time",return_value=1000),patch.object(m,"log"):
+                _,fuego,d=s._step_darts_real(f,(0,0),.5,(960,1040),None,None)
+            self.assertFalse(fuego)
+            self.assertTrue(d["arm"],d)
+            self.assertAlmostEqual(s._last_seen["hand"][0],208,delta=2)
+            self.assertAlmostEqual(s._last_seen["hand"][1],498,delta=2)
+            s._click.assert_not_called()
+
+    def test_reducido_ambiguo_se_verifica_sobre_el_original(self):
+        s=self.lanzador()
+        full=(960,1040)
+        imagen=self.dardo(204,497,esc=1.)
+        mitad=cv2.resize(imagen,(480,520))
+        with patch.object(m,"detect_red",return_value={"cx":920,"cy":552,"h":50}), \
+             patch.object(m.time,"time",return_value=1000),patch.object(m,"log"):
+            _,fire,d=s._step_darts_real(mitad,(0,0),.5,full,None,None,imagen)
+        self.assertTrue(d["arm"])
+        self.assertFalse(fire)
+        self.assertAlmostEqual(s._last_seen["hand"][0],204,delta=2)
+        s._click.assert_not_called()
+
+    def test_terreno_fuera_de_referencias_y_dos_resoluciones(self):
+        for w,h in ((960,1040),(1440,860)):
+            s=self.lanzador()
+            x,y=round(.14*w),round(.47*h)
+            f=self.dardo(x,y,-32,(w,h))
+            arm,info=s._buscar_dardo(f,(0,0),.5,(w,h),[])
+            self.assertIsNotNone(arm,info)
+            self.assertEqual(info["pista"],"cola")
+            self.assertAlmostEqual(arm[1][0],x,delta=3)
+            self.assertAlmostEqual(arm[1][1],y,delta=3)
+
+    def test_reubicacion_hasta_una_decision_con_margen(self):
+        s=self.lanzador()
+        s.cfg.update(m.DEFAULTS)
+        s._sin_clic_desde=996
+        s._darts_vidas_est=1
+        full=(960,1040)
+        rojo={"cx":925,"cy":550,"h":48}
+        decisiones=[]
+        for i,ang in enumerate((-33,-28,-23,-18,-13,-8,-10,-14,-18,-22,-27,-31,-34)):
+            original=self.dardo(208,498,ang,full,esc=1.)
+            def recorte(sct,mon,x0,y0,x1,y1):
+                x,y=max(0,int(x0)),max(0,int(y0))
+                return original[y:int(y1),x:int(x1)],(x,y)
+            s._grab_roi=recorte
+            with patch.object(m,"detect_red",return_value=rojo),patch.object(m,"log"), \
+                 patch.object(m.time,"time",return_value=1000+.07*i):
+                if not i:
+                    _,fire,d=s._step_darts_real(cv2.resize(original,(480,520)),(0,0),.5,
+                                                 full,None,None,original)
+                else:
+                    _,fire,d=s._step_darts_real(None,None,1.,full,None,None)
+            if i<2:
+                self.assertFalse(fire)
+            if fire:
+                decisiones.append(d)
+                self.assertLessEqual(abs(d["prediccion_error_px"]),d["compuerta_rojo_px"]+.1)
+                break
+        self.assertTrue(decisiones)
+        self.assertFalse(s._click.called)
+
+    def test_inmovil_o_rojo_de_cache_no_confirman(self):
+        s=self.lanzador()
+        for i in range(18):
+            with patch.object(m.time,"time",return_value=1000+.07*i),patch.object(m,"log"):
+                v=s._mano_confirmada((-.4 if i<10 else -.4+.03*(i-10),[214,490]),
+                      {"cx":925,"cy":550},"visto" if i<10 else "cache",(960,1040),{})
+            self.assertFalse(v)
+
+    def test_perdida_acumulada_solo_con_exit_visible_y_confirmado(self):
+        s=self.lanzador()
+        s._partidas={"darts":{"en_curso":True,"desde":999}}
+        s.estado="jugando"
+        s.actividad="darts"
+        s._partida_cerrar=Mock()
+        s._buscar_items=Mock(return_value=None)
+        s._minijuego_en_pantalla=Mock(return_value=("darts",{"tablero":{"red":True}}))
+        img=np.zeros((1040,960,3),np.uint8)
+        d={"razon_no_clic":"sin_dardo","red":True,"rojo_fuente":"visto"}
+        with patch.object(m,"log"):
+            for i in range(107):
+                if i in (40,80):
+                    s._last_complete=1000+.5*i
+                s._vigilar_mano(d,1000+.5*i,img)
+            s._click.assert_not_called()
+            cv2.rectangle(img,(898,765),(950,782),(214,173,112),-1)
+            for i in range(12):
+                s._vigilar_mano(d,1056.+i,img)
+            self.assertEqual(s._click.call_count,3)
+            s._partida_cerrar.assert_not_called()
+            s._minijuego_en_pantalla.return_value=(None,{})
+            s._buscar_items.return_value=(610,775,.97,1.)
+            self.assertTrue(s._vigilar_mano({"red":False},1069.,np.zeros_like(img)))
+            s._partida_cerrar.assert_called_once()
+            self.assertIsNone(s._perdida_mano)
+
+    def test_angulo_pausa_y_vuelo_cortan_el_reloj(self):
+        s=self.lanzador()
+        s.estado="jugando"
+        s._partidas={"darts":{"en_curso":True,"desde":999}}
+        perdido=dict(red=True,razon_no_clic="sin_dardo",rojo_fuente="visto")
+        for i in range(3):
+            self.assertFalse(s._vigilar_mano(perdido,1000+i,None))
+            self.assertIsNotNone(s._perdida_mano)
+            s._tiro_pendiente={"t":1000} if i==1 else None
+            if i==2:
+                entrada.cancelar(s,True)
+            nuevo={"angulo_deg":-31,"razon_no_clic":"angulo_aun_no_llega_al_objetivo"} if not i else perdido
+            self.assertFalse(s._vigilar_mano(nuevo,1100+i,None))
+            self.assertIsNone(s._perdida_mano)
+            s._tiro_pendiente=None
+        s._click.assert_not_called()
+
+    def test_titulo_con_panel_lateral_y_actividad_previa(self):
+        s=app()
+        s.estado="aviso"
+        s._asegurar_cd()
+        s._ultimo_intento_actividad="darts"
+        s._ultimo_intento_t=1000.
+        s._banner_base={"actividad":"hoops","segundos":165}
+        for hueco,esperada in ((36,"darts"),(60,"hoops"),(48,None)):
+            f=np.zeros((60,250),np.uint8)
+            f[10:12,10:104-hueco//2]=255
+            f[10:12,104+hueco//2:198]=255
+            f[8:16,90:119:4]=255
+            f[10:16,215:239:3]=255
+            leida=s._titulo_entre_lineas(f)
+            self.assertEqual(leida,esperada)
+            self.assertEqual(s._banner_confirma(leida,13,1004),"darts" if esperada=="darts" else None)
+        self.assertIsNone(s._titulo_entre_lineas(np.zeros_like(f)))
+
+    def test_f9_durante_comprobacion_inventario(self):
+        s=self.minero()
+        def detener(f,n):
+            entrada.cancelar(s,True)
+            return False
+        s._buscar_plantilla.side_effect=detener
+        self.secuencia(s,[1000,1000.45])
+        s._presionar_ctrl_derecho.assert_not_called()
+        s._click.assert_not_called()
+
+    def test_espera_completa_no_se_cuenta_como_trabajo(self):
+        s=self.minero(5)
+        self.secuencia(s,[1000+i*.45 for i in range(12)])
+        with patch.object(m,"log"),patch.object(m.time,"time",return_value=1006):
+            t=m._tasas_mineria(s._stats_mineria,1006)
+            s._terminar_mineria("prueba")
+        self.assertEqual(t["tiempo_minando_s"],0)
+        self.assertEqual(s._stats_mineria["tiempo_minando_s"],0)
+        self.assertEqual(s._tramos_mineria[-1]["espera_inventario_s"],6.)
+        self.assertEqual(s._tramos_mineria[-1]["intentos_cierre"],2)
+        self.assertGreater(s._tramos_mineria[-1]["lecturas_inventario"],2)
+
+
 if __name__=="__main__":
     unittest.main()

@@ -32,12 +32,14 @@ def pausa(app,t,detener):
     tramo(app,t)
     if detener:
         app._suspension=t
+        app._stats_mineria["en_espera_desde"]=t
     else:
         dt=max(0,t-inicio)
         app._segmento_desde+=dt
         if app._stats_mineria.get("minando_desde"):
             app._stats_mineria["minando_desde"]+=dt
         app._suspension=None
+        app._stats_mineria.pop("en_espera_desde",None)
 
 def identificar(app,p,actividades):
     app._recurso_actual=p.get("recurso")
