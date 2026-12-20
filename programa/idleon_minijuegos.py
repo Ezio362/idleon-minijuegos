@@ -35,7 +35,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.19-57"
+PROGRAMA_VERSION = "2026.12.19-58"
 
 def _ram_proceso_mb():
     return rendimiento.memoria_detalle()
@@ -521,10 +521,16 @@ def _motivo_zona_prohibida_mineria(x, y, W, H, inv_abierto=False,
         return "sin_geometria"
     esc = 960.0 / W
     xn, yn, hn = x * esc, y * esc, H * esc
+    contenido=min(573.,hn)
+    superior=(hn-contenido)*.5
+    if yn>=superior+.84*contenido or yn<superior+.08*contenido:
+        return "hud"
     if xn < 44 and yn > hn * 0.55:
         return "icono_chat_avisos"
     if xn < 24 or xn > 936:
         return "borde_portal"
+    if xn<170 and yn>=superior+.61*contenido:
+        return "avisos_de_recursos"
     if yn < hn * 0.09 or yn > hn * 0.84:
         return "hud"
     if inv_abierto and xn > 960 * 0.55:
@@ -2680,12 +2686,14 @@ def _parsear_barra_dardos_ocr(texto):
     if not texto:
         return out
     t = texto.lower()
-    m = re.search(r"(\d{1,2})\s*mph", t)
-    if m:
-        mph = int(m.group(1))
-        if 0 <= mph <= 30:
-            out["viento_mph"] = mph
-    elif "wind" in t and re.search(r"\bnone\b", t):
+    # Rechazar números truncados y lecturas contradictorias. Nunca
+    # concatenar la última cifra del marcador con mph en otra línea.
+    lecturas=re.findall(r"(?<![\d.])(\d{1,2})[ \t]*mph\b",t)
+    if lecturas:
+        valores={int(n) for n in lecturas}
+        if len(valores)==1 and max(valores)<=30:
+            out["viento_mph"]=valores.pop()
+    elif "mph" not in t and "wind" in t and re.search(r"\bnone\b", t):
         out["viento_mph"] = 0
     out["banner_viento"] = bool(
         re.search(r"wind\s+has\s+changed|wind.*\bchanged\b", t))
@@ -3757,6 +3765,11 @@ def save_cfg(cfg):
 def _components(mask, origin=(0, 0), esc=1.0):
     n, lab, stats, cent = cv2.connectedComponentsWithStats(mask, 8)
     ox, oy = origin
+    if esc in (1.,.5) and isinstance(ox,int) and isinstance(oy,int):
+        k=1 if esc==1 else 2
+        return [dict(x=ox+x*k,y=oy+y*k,w=w*k,h=h*k,area=area*k*k,
+                     cx=ox+cx*k,cy=oy+cy*k)
+                for (x,y,w,h,area),(cx,cy) in zip(stats[1:].tolist(),cent[1:].tolist())]
     out = []
     for i in range(1, n):
         x, y, w, h, area = stats[i]
@@ -9136,6 +9149,8 @@ class App:
             ajustes["rendimiento_v55"]=getattr(self,"_carga_serie",[])
             ajustes["estadisticas_v55"]=getattr(self,"_medidas_v55",{})
             descartado.update(sonda_omitido)
+            ajustes["totales_tiros_v58"]={"sesion":getattr(self,"_sesion_datos",None),
+                                      "por_actividad":copy.deepcopy(getattr(self,"_totales_tiros",{}))}
             ajustes["resultados_recientes"]={k:v[-40:] for k,v in self.cfg.get("resultados_v55",{}).items()}
             ajustes["sombra_v55"]=self.cfg.get("sombra_v55",{})
             ajustes["evidencia_actividades"]=self.cfg.get("aperturas_v55",{})
@@ -11760,6 +11775,9 @@ class App:
     def _prioridad_minijuego_visible(self, frame, origen):
         """Si hay minijuego en pantalla, salir de cooldown/esperando/
         buscando_item a jugarlo de inmediato. True si tomó el control."""
+        if origen=="cooldown" and recogida.panel_talentos(frame):
+            self._visible_sospecha=None
+            return False
         modo, det = self._minijuego_en_pantalla(frame)
         if not modo:
             return False
@@ -12691,7 +12709,9 @@ class App:
             self._drop_fondo_t=time.time()
             self._temporal_spots={}
             return []
-        dif=cv2.absdiff(norm,base).max(axis=2)
+        delta=cv2.absdiff(norm,base)
+        canales=cv2.split(delta)
+        dif=cv2.max(cv2.max(canales[0],canales[1]),canales[2])
         if float((dif>35).mean())>0.18:
             self._drop_fondo=norm.copy();self._drop_fondo_t=time.time();return []
         if time.time()-getattr(self,'_drop_fondo_t',0)>45:
@@ -12738,6 +12758,8 @@ class App:
         Respaldo si el contorno no ve nada: plantilla de bordes
         oro/gris con el clic desplazado al centro real del icono
         (la plantilla incluye la pila y su centro cae arriba)."""
+        if recogida.panel_talentos(frame):
+            return []
         self._asegurar_mineria()
         H, W = frame.shape[:2]
         if W != 960:
@@ -12749,10 +12771,13 @@ class App:
         Hn, Wn = norm.shape[:2]
         esc_x, esc_y = W / Wn, H / Hn
         drops = []
-        negro = (norm.max(axis=2) < 45).astype(np.uint8)
+        negro=cv2.inRange(norm,(0,0,0),(44,44,44))//255
         n, _lab, stats, _cents = cv2.connectedComponentsWithStats(
             negro, 8)
-        for i in range(1, n):
+        indices=np.flatnonzero((stats[:,2]>=10)&(stats[:,2]<=90)&(stats[:,3]>=12)
+                               &(stats[:,3]<=36)&(stats[:,4]>=30))
+        indices=indices[indices>0]
+        for i in indices:
             x, y, w, h, a = (int(v) for v in stats[i])
             if _motivo_zona_prohibida_mineria(
                     x + w / 2, y + h / 2, Wn, Hn,
@@ -12816,7 +12841,7 @@ class App:
         if estables is None:
             estables = self._drops_candidatos = {}
         vistos_ahora = set()
-        for i in range(1, n):
+        for i in indices:
             x, y, w, h, a = (int(v) for v in stats[i])
             if not (12 <= h <= 36 and 10 <= w <= 90 and a >= 30):
                 continue
@@ -12875,6 +12900,14 @@ class App:
         for _td in self._drops_temporales(norm,drops):
             _td['x']*=(W/Wn);_td['y']*=(H/Hn)
             drops.append(_td)
+        oros=recogida.oros_del_suelo(self,norm,esc_x,esc_y,time.time(),
+                                      _descriptor_drop,_motivo_zona_prohibida_mineria)
+        if oros:
+            # Un objeto por posición. La coincidencia local tiene prioridad
+            # sobre el contorno incompleto de dos unidades apiladas.
+            drops=[d for d in drops if not any(abs(d["x"]-o["x"])<8*esc_x and
+                  abs(d["y"]-o["y"])<11*esc_y for o in oros)]
+            drops.extend(oros)
         if drops:
             self._mineria_mejor_conf = max(d["confianza"]
                                            for d in drops)
@@ -12931,7 +12964,8 @@ class App:
         if ahora < getattr(self,"_mineria_inv_espera_hasta",0):
             return
         self._mineria_panel_chat=_panel_chat_juego_abierto(frame)
-        if self._mineria_inv_abierto is False and ahora-getattr(self,"_chequeo_inventario",0)<5:
+        if self._mineria_inv_abierto is False and recogida.mapa_sin_cambios(self,frame,ahora):
+            self._inv_sin_cambios=getattr(self,"_inv_sin_cambios",0)+1
             return
         self._chequeo_inventario=ahora
         self._inv_lecturas=getattr(self,"_inv_lecturas",0)+1
@@ -12950,11 +12984,13 @@ class App:
                 log("MINERIA_INVENTARIO_CERRADO",lecturas=self._inv_lecturas,
                     intentos=self._mineria_inv_intentos)
                 self._set_status("Inventario cerrado. Retomo Minar/Talar.")
+            self._inv_mapa=recogida.franja_inventario(frame) if isinstance(frame,np.ndarray) else None
             self._mineria_inv_abierto=False
             self._mineria_inv_intentos=0
             self._revisar_inv_en=0
             self._mineria_inv_espera_hasta=0
             return
+        self._inv_mapa=None
         self._mineria_inv_abierto=True
         if ahora < getattr(self,"_revisar_inv_en",0):
             return
@@ -13028,6 +13064,7 @@ class App:
         self._temporal_spots={}
         self._drop_fondo=None
         self._racha_objetos={}
+        self._oros_vistos=[]
         self._zona_actividad=None
         self._movimiento_golpe=0
         self._mineria_ultimos_drops=[]
@@ -14111,6 +14148,8 @@ class App:
               "pulsaciones":self._ctrl_pulsaciones,"clics":self._mineria_clics,
               "max_simultaneos":self._mineria_vistos,"verificados":self._mineria_recogidos,
               "persistentes":self._mineria_no_recogidos}
+        info.update(pausas_talentos=getattr(self,"_talentos_veces",0),
+                    inventario_estable=getattr(self,"_inv_sin_cambios",0))
         info.update(lecturas_inventario=getattr(self,"_inv_lecturas",0),
                     intentos_cierre=getattr(self,"_inv_intentos_total",0),
                     inventario_abierto=self._mineria_inv_abierto,
@@ -14187,6 +14226,10 @@ class App:
             self._inv_leer_en=0.
             self._revisar_inv_en=0.
             self._mineria_inv_espera_hasta=0.
+            self._oros_vistos=[]
+            self._talentos_abierto=False
+            self._talentos_veces=self._inv_sin_cambios=0
+            self._inv_mapa=None
             self._mineria_sin_foco=False
             self._mineria_pausa_hasta=0.
             produccion.pausa(self,ahora,True)
@@ -14246,6 +14289,9 @@ class App:
             return True
         if frame is not None:
             self._last_full = frame
+            if recogida.suspender_panel(self,frame,ahora):
+                produccion.pausa(self,ahora,True)
+                return True
             self._releer_banner_programado(ahora)
             if not vigente():
                 return False
@@ -14837,6 +14883,11 @@ class App:
         actual, total = lectura["actual"], lectura["total"]
         stats["xp_lecturas"] += 1
         if stats["xp_inicial"] is None:
+            # Si F8 conserva el perfil, no siempre hay un cambio de contexto
+            # al iniciar el primer tramo. Vincular la barra desde la primera XP.
+            familia=(self._perfil_actual() or {}).get("familia")
+            if familia:
+                self._familia_xp_barra=familia
             stats["xp_inicial"] = actual
             stats["xp_ganada_barra"] = 0
         elif total != stats["xp_total_nivel"] \
@@ -15066,6 +15117,7 @@ class App:
         if not forzar and ahora - self._ocr_windows_ultimo < 2.0:
             return estado.get("ultimo_texto")  # caché corta anti-spam
         self._ocr_windows_ultimo = ahora
+        ruta=None
         try:
             from PIL import Image
             gris = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
@@ -15074,7 +15126,9 @@ class App:
                             interpolation=cv2.INTER_CUBIC)
             bw = cv2.copyMakeBorder(bw, 24, 24, 24, 24,
                                     cv2.BORDER_CONSTANT, value=255)
-            ruta = os.path.join(DATA_DIR, "ocr-banner.png")
+            import tempfile
+            with tempfile.NamedTemporaryFile(dir=DATA_DIR,suffix=".png",prefix="lectura-",delete=False) as archivo:
+                ruta=archivo.name
             Image.fromarray(bw).save(ruta)
             # diag-0305: en la PC de Jose el OCR falló con excepción
             # en Wait (motor del idioma del perfil sin paquete OCR,
@@ -15157,6 +15211,12 @@ try {
                 log("OCR_WINDOWS_NO_DISPONIBLE", motivo=estado["motivo"],
                     nota="sigo con plantillas de dígitos y espera corta")
             return None
+        finally:
+            if ruta:
+                try:
+                    os.unlink(ruta)
+                except OSError:
+                    pass
 
 
     def _cargar_glifos(self, tipo):
@@ -16608,6 +16668,10 @@ try {
             recogida.cancelar(self,ahora,"fin_espera")
             self._ores_previos_hecho=True
             return False
+        if recogida.panel_talentos(frame):
+            recogida.cancelar(self,ahora,"panel_talentos")
+            self._ores_previos_hecho=True
+            return False
         # Inventario abierto (tipico dardos -> canastas): los
         # drops quedan tapados. Antes se omitia y el flujo
         # entraba directo al siguiente minijuego sin recoger.
@@ -16677,6 +16741,14 @@ try {
         self._contexto_actualizar(frame,ahora=ahora)
         self._actualizar_avisos(frame,ahora)
         drops=self._detectar_minerales(frame) or []
+        if (not self._mineria_pendiente and not any(d.get("clicable") for d in drops)
+                and any(d.get("fuente")=="icono_oro" and not d.get("estable")
+                        and d.get("motivo")=="aparición sin confirmar" for d in drops)):
+            if getattr(self,"_oro_entrada",None)!=self._previa_hasta:
+                self._oro_entrada=self._previa_hasta
+                self._oro_esperar_hasta=min(ahora+.65,self._previa_hasta)
+            if ahora<self._oro_esperar_hasta:
+                return True
         espera=recogida.ciclo(self,frame,drops,ahora,modo,_huella_escena,_distancia_huella,
                               _motivo_zona_prohibida_mineria)
         self._ores_previos_hecho=not espera
@@ -17775,7 +17847,7 @@ try {
             self._persistir()
         return estado
 
-    def _viento_refrescar(self, frame, forzar=False):
+    def _viento_refrescar(self, frame, forzar=False,original=None):
         """Refresco sin bajar fps: chequeo barato (flecha
         cian + banner gris + corazones) como mucho cada
         0,4 s sobre el frame amplio ya capturado, y OCR de
@@ -17850,6 +17922,10 @@ try {
         copia = frame[y_top:y_bot,
                       int(W * 0.02):int(W * 0.92)].copy()
         barra = frame[y_top:y_bot, :int(W * 0.85)].copy()
+        if (original is not None and original.shape[1]<=1440
+                and abs(original.shape[0]-2*H)<=1 and abs(original.shape[1]-2*W)<=1):
+            ancho=original.shape[1]
+            copia=original[2*y_top:2*y_bot,int(ancho*.02):int(ancho*.92)].copy()
         def _hilo():
             try:
                 texto = self._ocr_windows(copia, forzar=True)
@@ -20249,7 +20325,7 @@ try {
         if frame is not None:
             # barra superior (viento/Bust/Life/corazones):
             # chequeo barato + OCR en hilo, sin bajar fps
-            self._viento_refrescar(frame)
+            self._viento_refrescar(frame,original=original)
         excluidos = self._darts_excluidos_vigentes()
         det_info = {}
         rojo_pista = (getattr(self, "_last_seen", {}) or {}).get(

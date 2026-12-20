@@ -1,4 +1,4 @@
-IdleOn minijuegos 2026.12.19-57
+IdleOn minijuegos 2026.12.19-58
 Guía para Windows
 
 Para iniciar, extrae todo el ZIP y abre iniciar.bat dentro de programa.
@@ -17,6 +17,23 @@ Al mover el ratón, Minar/Talar espera para no disputar el control.
 Con las tres actividades disponibles, Canastas tiene prioridad sobre Dardos.
 Minar/Talar usa la espera entre partidas. Sitúa al personaje en el nodo
 y empieza a minar o talar. El programa no busca árboles a ciegas.
+
+Novedades de la 58
+
+Minar/Talar excluye la barra de botones y los avisos de recursos de la
+zona de recogida. Si reconoce Talentos, pausa los golpes y la calibración.
+Cierra el panel a mano y deja al personaje trabajando. El programa volverá
+a comprobar el mapa antes de continuar. La XP de la barra se conserva al
+volver a un perfil de la misma actividad.
+
+Con un perfil de GOLD ORE confirmado, también busca oro que ya estaba en el
+suelo al comenzar. Comprueba el icono, la actividad y la posición antes de
+pulsar. Un clic no aumenta el contador de objetos recogidos por sí solo.
+
+Dardos aprovecha la resolución original para leer el viento en ventanas
+compatibles. Los lectores de texto usan imágenes temporales separadas. El
+diagnóstico guarda totales por sesión de Canastas y Dardos aunque el
+historial detallado supere las 400 entradas de cada juego.
 
 Novedades de la 57
 

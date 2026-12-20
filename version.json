@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.19-57",
-  "fecha": "2026-12-19T23:59:58Z",
-  "notas": "Minar/Talar vuelve a comprobar el inventario y reanuda Ctrl tras el cierre. Dardos sigue la mano al cambiar de plataforma y verifica el movimiento. Mejora la distinción de avisos superpuestos.",
+  "version": "2026.12.19-58",
+  "fecha": "2026-12-20T06:01:10Z",
+  "notas": "Minar/Talar protege los botones y avisos, pausa ante Talentos y revisa el oro presente en el suelo. Conserva la XP al volver al perfil. Lectura de viento, detección más rápida y totales de tiros de la sesión.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "6a1ad5b3793e8eea52fed2fb71c36e4657c429dfc60932ad71ba657ac7079604"
+      "sha256": "ef8f1fab2f1e65599d8ccb269d6f97ac30c008de6016d34b67cce593517ff9c3"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
@@ -31,7 +31,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "4aade88e162b1d84f8fa78123ce7c8a03053aaf67390518ef4ab6c10e012b61f"
+      "sha256": "2dc0a6ed005e3c599fb783d0ae77f2b1a8c4db9cbea3b0e0713fd4ef26437ad4"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -276,7 +276,7 @@
     {
       "ruta_repo": "programa/recogida.py",
       "destino": "recogida.py",
-      "sha256": "9742f3a9cc890485ca9182c1e7c5366ac7a3005a5df0def79a0eb590c698e704"
+      "sha256": "a9cb71b0ee8d53c3c3bed62f9afafd2561a35682677d4ced7ecffba1c5dba83f"
     },
     {
       "ruta_repo": "programa/relevo.py",
@@ -286,7 +286,7 @@
     {
       "ruta_repo": "programa/rendimiento.py",
       "destino": "rendimiento.py",
-      "sha256": "693a4a7b2aeb66fdb1d085be4feef68b3ff351c14886691910747af2fb5daa9d"
+      "sha256": "fb443b994aa22efdbfb3eb9dce3ac910f79b9c52ef34ec5dcf9b1998feea1e92"
     },
     {
       "ruta_repo": "programa/requirements.txt",

@@ -1143,5 +1143,250 @@ class Continuidad(unittest.TestCase):
         self.assertGreater(s._tramos_mineria[-1]["lecturas_inventario"],2)
 
 
+class ProteccionDelMapa(unittest.TestCase):
+    def mapa(self):
+        s=app()
+        s._ventana=(20,30,960,1040)
+        fondo=np.random.default_rng(80).integers(66,91,(1040,960,3),dtype=np.uint8)
+        s._contexto_clave_actual="mina"
+        s._recurso_actual="GOLD ORE"
+        s._perfiles_minar_talar()["mina"]=dict(recurso="GOLD ORE",familia="minar",
+                                            huella=m._huella_escena(fondo),cal={})
+        s._impacto_xp=(1000,"mina")
+        return s,fondo
+
+    def poner_oro(self,fondo,x=305,y=580):
+        plantilla=cv2.imread(str(RUTA/"plantillas"/"mineral-oro.png"))
+        f=fondo.copy()
+        f[y-8:y+9,x-9:x+9]=plantilla[11:28,:18,::-1]
+        return f
+
+    def talentos(self,fondo):
+        f=fondo.copy()
+        f[319:727,585:950]=[181,145,91]
+        for y in (424,493,562):
+            for x in range(611,908,65):
+                f[y:y+48,x:x+48]=[150,167,180]
+        return f
+
+    def test_barra_fuera_del_suelo_en_ventana_alta(self):
+        for escala in (.75,1,1.25,1.5,2):
+            for x in (145,473,585,663,874):
+                self.assertTrue(m._motivo_zona_prohibida_mineria(
+                         x*escala,756*escala,960*escala,1040*escala))
+            self.assertIsNone(m._motivo_zona_prohibida_mineria(
+                         280*escala,555*escala,960*escala,1040*escala))
+
+    def test_ambas_rutas_bloquean_objeto_sobre_botones(self):
+        for via in ("rutina","hoops","darts"):
+            s,fondo=self.mapa()
+            d=dict(clicable=True,x=650,y=755,tipo="desconocido",fuente="temporal_nuevo",
+                   confianza=.91)
+            paso(s,fondo,1002,[d],via)
+            s._click.assert_not_called()
+            s._validacion_objeto=(fondo,(650,755),"mina",s._ventana,m._motivo_zona_prohibida_mineria)
+            s._grab=lambda:(fondo,None)
+            self.assertFalse(recogida.comprobar_punto(s,(650,755)))
+
+    def test_oro_inicial_oscilando_se_revalida_antes_del_clic(self):
+        s,fondo=self.mapa()
+        for i in range(3):
+            f=self.poner_oro(fondo,y=580+2*i)
+            objetos=buscar(s,f,1000+i)
+            if i<2:
+                self.assertFalse(any(d["clicable"] for d in objetos))
+        validos=[d for d in objetos if d["clicable"]]
+        self.assertEqual(len(validos),1,objetos)
+        pos=tuple(round(validos[0][k]) for k in ("x","y"))
+        self.assertAlmostEqual(pos[1],584,delta=2)
+        grabado=self.poner_oro(fondo,y=580)
+        def clic(p,**kwargs):
+            s._grab=lambda:(grabado,None)
+            self.assertTrue(recogida.comprobar_punto(s,p))
+            s._grab=lambda:(fondo,None)
+            self.assertFalse(recogida.comprobar_punto(s,p))
+            return p,p
+        s._click.side_effect=clic
+        with patch.object(m.time,"time",return_value=1002):
+            self.assertTrue(paso(s,f,1002,objetos))
+        self.assertEqual(s._mineria_recogidos,0)
+        s._ultimo_recurso=(1003,"GOLD ORE","mina")
+        s._impacto_xp=(1003,"mina")
+        paso(s,fondo,1004,[])
+        self.assertEqual(s._mineria_recogidos,1)
+
+    def test_oro_sin_actividad_o_en_otro_perfil(self):
+        for nombre in ("GOLD ORE","OAK LOG","COPPER ORE"):
+            s,fondo=self.mapa()
+            s._perfil_actual().update(recurso=nombre,familia=m._familia_recurso(nombre))
+            s._recurso_actual=nombre
+            if nombre=="GOLD ORE":
+                s._impacto_xp=(0,None)
+            for i in range(5):
+                self.assertFalse(any(o["clicable"] for o in buscar(s,self.poner_oro(fondo),1000+i)))
+
+    def test_talentos_pausa_y_conserva_el_perfil_y_el_intervalo(self):
+        s,fondo=self.mapa()
+        s.cfg["minar_talar_manual_s"]={"minar":.45}
+        s._mineria_activa=False
+        s._debe_minar=lambda t:True
+        s._actividades_permitidas=lambda:[]
+        s._activar_ventana_juego=s._releer_banner_programado=s._soltar_ctrl=Mock()
+        s._mineria_observar_respuesta=s._actualizar_xp=s._recop_fase=s._actualizar_avisos=Mock()
+        s._contexto_actualizar=Mock()
+        s._detectar_minerales=Mock(return_value=[])
+        s._presionar_ctrl_derecho=Mock(return_value=True)
+        s._mineria_cal_iniciar=Mock()
+        s._buscar_plantilla=Mock(return_value=None)
+        abierto=self.talentos(fondo)
+        with patch.object(m,"log"):
+            for t in (1000,1002,1004,1006):
+                s._paso_mineria(abierto,t)
+                s._paso_mineria(None,t+.2)
+            s._contexto_actualizar.assert_not_called()
+            s._mineria_cal_iniciar.assert_not_called()
+            s._presionar_ctrl_derecho.assert_not_called()
+            s._click.assert_not_called()
+            for t in (1008,1008.45,1009.1,1010):
+                s._paso_mineria(fondo,t)
+        self.assertTrue(s._presionar_ctrl_derecho.called)
+        self.assertEqual(s._ctrl_intervalo,.45)
+        s._mineria_cal_iniciar.assert_not_called()
+
+    def test_barra_misma_familia_no_pierde_la_primera_parte(self):
+        s,_=self.mapa()
+        def leer(n):
+            s._aplicar_lectura_xp(dict(actual=n,total=10000,texto=str(n)))
+        with patch.object(m,"log"):
+            leer(540)
+            leer(700)
+            s._perfiles_minar_talar()["otra"]=dict(s._perfil_actual())
+            s._contexto_cambiar("otra",1001,"prueba")
+            leer(765)
+        self.assertEqual(s._stats_mineria["xp_ganada_barra"],225)
+
+    def test_avisos_y_botones_protegidos_con_bandas_y_sin_bandas(self):
+        for alto in (573,1040):
+            for k in (.75,1,1.25,1.5):
+                tope=(alto-573)/2.
+                def zona(x,y):
+                    return m._motivo_zona_prohibida_mineria(x*k,(y+tope)*k,960*k,alto*k)
+                self.assertEqual(zona(75,467),"avisos_de_recursos")
+                self.assertEqual(zona(675,516),"hud")
+                self.assertIsNone(zona(235,328))
+
+    def test_inventario_relee_si_cambia_el_panel_o_pasan_30_s(self):
+        s,f=self.mapa()
+        s._inv_mapa=recogida.franja_inventario(f)
+        s._chequeo_inventario=1000
+        self.assertTrue(recogida.mapa_sin_cambios(s,f,1029))
+        self.assertFalse(recogida.mapa_sin_cambios(s,self.talentos(f),1001))
+        self.assertFalse(recogida.mapa_sin_cambios(s,f,1030))
+        self.assertFalse(recogida.mapa_sin_cambios(s,None,1003))
+
+    def test_totales_de_sesion_mas_alla_de_la_ventana(self):
+        s=app()
+        for i in range(425):
+            d=dict(confirmado=i<420,error_medido=True,error_y=-3,segmento="rojo",viento_mph=0)
+            rendimiento.resultado(s,"darts","acierto" if i<420 else "no_observable",d,i)
+        rendimiento.resultado(s,"hoops","corto",dict(confirmado=True),500)
+        self.assertEqual(len(s.cfg["resultados_v55"]["darts"]),400)
+        self.assertEqual(s._totales_tiros["darts"],dict(total=425,aciertos=420,fallos=0,
+                         no_observables=5,con_color=420,rojos=420,errores_medidos=420,
+                         suma_error_abs_norm=1260.,con_viento_leido=425))
+        self.assertEqual(s._totales_tiros["hoops"]["fallos"],1)
+
+    def test_componentes_conservan_geometria_y_centros(self):
+        mascara=np.zeros((100,160),np.uint8)
+        mascara[34:42,15:21]=255
+        mascara[72:80,60:66]=255
+        for esc in (1.,.5,.75):
+            valores=m._components(mascara,(13,17),esc)
+            for v,(x,y) in zip(valores,((15,34),(60,72))):
+                self.assertEqual(v,dict(x=round(13+x/esc),y=round(17+y/esc),
+                    w=round(6/esc),h=round(8/esc),area=round(48/esc**2),
+                    cx=13+(x+2.5)/esc,cy=17+(y+3.5)/esc))
+            self.assertEqual(len(valores),2)
+
+    def test_viento_no_une_lineas_ni_admite_valores_distintos(self):
+        for texto,valor in (("Wind 8 mph",8),("7 MPH 7mph",7),("Wind None",0),
+                            ("Score 3\nmph",None),("103mph",None),("31 mph",None),
+                            ("8 mph 3mph",None),("1.5 mph",None),("Wind",None)):
+            self.assertEqual(m._parsear_barra_dardos_ocr(texto)["viento_mph"],valor,texto)
+
+    def test_viento_lee_el_recorte_nativo_sin_duplicar_la_solicitud(self):
+        s=app()
+        f=np.zeros((520,480,3),np.uint8)
+        original=np.full((1040,960,3),88,np.uint8)
+        s._ocr_windows=Mock(return_value="3 mph")
+        s._aplicar_barra_dardos=Mock()
+        with patch.object(m,"log_error") as errores:
+            hilo=s._viento_refrescar(f,forzar=True,original=original)
+            self.assertIsNotNone(hilo)
+            hilo.join(timeout=3)
+            errores.assert_not_called()
+        s._ocr_windows.assert_called_once()
+        recorte=s._ocr_windows.call_args.args[0]
+        self.assertEqual(recorte.shape[1],864)
+        self.assertTrue((recorte==88).all())
+        s._aplicar_barra_dardos.assert_called_once()
+        self.assertEqual(s._aplicar_barra_dardos.call_args.args[0]["viento_mph"],3)
+
+    def test_ocr_no_comparte_archivos_y_limpia_tras_un_error(self):
+        s=app()
+        f=np.zeros((24,120,3),np.uint8)
+        rutas=[]
+        def ejecutar(*args,**kw):
+            ruta=Path(kw["env"]["IDLEON_OCR_RUTA"])
+            rutas.append(ruta)
+            if not ruta.is_file():
+                raise RuntimeError("El OCR no tiene imagen")
+            if len(rutas)==2:
+                raise OSError("lectura interrumpida")
+            return SimpleNamespace(stdout="7 mph",returncode=0)
+        with tempfile.TemporaryDirectory() as carpeta,patch.object(m,"DATA_DIR",carpeta), \
+                patch.object(m,"os",SimpleNamespace(name="nt",environ=os.environ,unlink=os.unlink)), \
+                patch.object(m.subprocess,"run",side_effect=ejecutar),patch.object(m,"log"):
+            self.assertEqual(s._ocr_windows(f,forzar=True),"7 mph")
+            self.assertIsNone(s._ocr_windows(f,forzar=True))
+            self.assertEqual(len(set(rutas)),2)
+            self.assertFalse(any(ruta.exists() for ruta in rutas))
+
+    def test_oro_antes_del_juego_da_tiempo_para_confirmar_y_no_duplica(self):
+        for modo in ("darts","hoops"):
+            s,base=self.mapa()
+            f=self.poner_oro(base)
+            buscar(s,base,1000)
+            s._buscar_plantilla=lambda *a:None
+            s._actualizar_avisos=s._contexto_actualizar=Mock()
+            for i in range(5):
+                with patch.object(m.time,"time",return_value=1001+i*.1):
+                    self.assertTrue(s._recoger_ores_antes_minijuego(f,modo))
+                    if i<3:
+                        s._click.assert_not_called()
+            self.assertEqual(s._click.call_count,1)
+            s._ultimo_recurso=(1002,"GOLD ORE","mina")
+            s._impacto_xp=(1002,"mina")
+            with patch.object(m.time,"time",return_value=1003):
+                self.assertFalse(s._recoger_ores_antes_minijuego(base,modo))
+            self.assertEqual(s._mineria_recogidos,1)
+
+    def test_un_oro_oscilando_no_cuenta_como_dos_puntos_fallidos(self):
+        s,f=self.mapa()
+        def candidato(y):
+            return [dict(clicable=True,x=235,y=y,tipo="oro",fuente="icono_oro",confianza=.85)]
+        self.assertTrue(paso(s,f,1001,candidato(559)))
+        s._impacto_xp=(1004,"mina")
+        paso(s,f,1005,candidato(561))
+        self.assertEqual(s._mineria_no_recogidos,1)
+        self.assertFalse(paso(s,f,1009,candidato(561)))
+        self.assertEqual(s._click.call_count,1)
+        self.assertTrue(paso(s,f,1111,candidato(561)))
+        s._impacto_xp=(1112,"mina")
+        paso(s,f,1115,candidato(558))
+        self.assertEqual(len(s._mineria_sitios_no_recogidos),1)
+        self.assertLess(s._mineria_recogida_pausa_hasta,1115)
+
+
 if __name__=="__main__":
     unittest.main()

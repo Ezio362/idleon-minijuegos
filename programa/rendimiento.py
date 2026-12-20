@@ -156,6 +156,22 @@ def resultado(app,modo,res,d,t):
     fila.append(h)
     if len(fila)>400:
         del fila[:-400]
+    acumulado=getattr(app,"_totales_tiros",None)
+    if acumulado is None:
+        acumulado=app._totales_tiros={}
+    fila_s=acumulado.setdefault(modo,dict(total=0,aciertos=0,fallos=0,no_observables=0,
+                    con_color=0,rojos=0,errores_medidos=0,suma_error_abs_norm=0.,
+                    con_viento_leido=0))
+    fila_s["total"]+=1
+    fila_s["no_observables" if not ok else "aciertos" if res=="acierto" else "fallos"]+=1
+    if modo=="darts":
+        if ok and h.get("segmento"):
+            fila_s["con_color"]+=1
+            fila_s["rojos"]+=int(h["segmento"]=="rojo")
+        fila_s["con_viento_leido"]+=int(h.get("viento_mph") is not None)
+    if medido:
+        fila_s["errores_medidos"]+=1
+        fila_s["suma_error_abs_norm"]=round(fila_s["suma_error_abs_norm"]+abs(h["error_norm"]),3)
     if medido and d.get("prediccion_error_px") is not None:
         base=app.cfg.setdefault("referencia_v55",{}).setdefault(modo,[])
         if len(base)<20:
