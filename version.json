@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.19-58",
-  "fecha": "2026-12-20T06:01:10Z",
-  "notas": "Minar/Talar protege los botones y avisos, pausa ante Talentos y revisa el oro presente en el suelo. Conserva la XP al volver al perfil. Lectura de viento, detección más rápida y totales de tiros de la sesión.",
+  "version": "2026.12.19-59",
+  "fecha": "2026-12-20T06:16:30Z",
+  "notas": "Minar/Talar te avisa cuando necesita un ejemplo. Pulsa Enseñar para señalar una mena o un árbol y mostrar dos recogidas. Las marcas se conservan por lugar y recurso. Las acciones automáticas se pausan mientras enseñas.",
   "archivos": [
     {
       "ruta_repo": "programa/LEEME.txt",
       "destino": "LEEME.txt",
-      "sha256": "ef8f1fab2f1e65599d8ccb269d6f97ac30c008de6016d34b67cce593517ff9c3"
+      "sha256": "16e61721cd5bae36162a27b79379c5bf2fbb33190c371e65e951aa7b7f4c3304"
     },
     {
       "ruta_repo": "programa/desarrollo.py",
@@ -17,6 +17,11 @@
       "ruta_repo": "programa/diagnostico.py",
       "destino": "diagnostico.py",
       "sha256": "a4d9ef913743ffbf8935db8d6316c66902eb68a48b573ec13da87a85cf622286"
+    },
+    {
+      "ruta_repo": "programa/ensenanza.py",
+      "destino": "ensenanza.py",
+      "sha256": "f3f6d17908f10f1f2bf9aa1c82fb867b17d212433d18d2681ce7ea233eaa6728"
     },
     {
       "ruta_repo": "programa/entrada.py",
@@ -31,7 +36,7 @@
     {
       "ruta_repo": "programa/idleon_minijuegos.py",
       "destino": "idleon_minijuegos.py",
-      "sha256": "2dc0a6ed005e3c599fb783d0ae77f2b1a8c4db9cbea3b0e0713fd4ef26437ad4"
+      "sha256": "2b19c8d031d6e82938b72716c695c955944eeef503fb5b0f3eafd08f104aaf42"
     },
     {
       "ruta_repo": "programa/iniciar.bat",
@@ -276,7 +281,7 @@
     {
       "ruta_repo": "programa/recogida.py",
       "destino": "recogida.py",
-      "sha256": "a9cb71b0ee8d53c3c3bed62f9afafd2561a35682677d4ced7ecffba1c5dba83f"
+      "sha256": "2d6fc7e083a00e7a11138ccadeab6845c234040e9330611a5520d025e33e4d81"
     },
     {
       "ruta_repo": "programa/relevo.py",

@@ -88,9 +88,9 @@ def cargar(ruta):
     seleccion = []
     import sys
     sys.path.insert(0,str(ruta.resolve().parent))
-    import entrada,produccion,recogida,rendimiento,entregas
+    import entrada,produccion,recogida,rendimiento,entregas,ensenanza
     entorno = {
-        "entrada":entrada,"produccion":produccion,"recogida":recogida,"rendimiento":rendimiento,"entregas":entregas,
+        "entrada":entrada,"ensenanza":ensenanza,"produccion":produccion,"recogida":recogida,"rendimiento":rendimiento,"entregas":entregas,
         "__builtins__": {**vars(builtins), "__import__": importar_simulado},
         "time": RELOJ, "np": np, "cv2": cv2, "math": math, "os": SimpleNamespace(name="posix"),
         "re": re, "datetime": datetime, "_estado_lock": threading.RLock(),

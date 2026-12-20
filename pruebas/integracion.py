@@ -1388,5 +1388,294 @@ class ProteccionDelMapa(unittest.TestCase):
         self.assertLess(s._mineria_recogida_pausa_hasta,1115)
 
 
+class EnsenanzaPorClic(unittest.TestCase):
+    def setUp(self):
+        self.e=m.ensenanza
+        self.s=app()
+        self.s._buscar_plantilla=lambda *a:None
+        self.s._minijuego_en_pantalla=lambda f:(None,{})
+        self.s._leer_avisos=lambda f:([],[],[])
+        self.base,self.con=escena(self.s)
+        self.huella=self.s._ultima_huella
+        self.pos=(428,362)
+
+    def marca(self):
+        return self.e.marcar(self.s,self.huella,"talar","OAK LOG",(390,311))
+
+    def ejemplo(self,p):
+        return self.e.comparar(self.s,m,p,(self.con,self.base,self.base),self.pos)[0]
+
+    def dos(self):
+        p=self.marca()
+        for i in range(2):
+            self.e.guardar(self.s,p,self.ejemplo(p),"OAK LOG","usuario")
+        return p
+
+    def test_aviso_visible_cambia_con_el_aprendizaje(self):
+        s=self.s
+        self.assertIn("árbol",self.e.aviso(s))
+        s._fila_actividades=Mock()
+        s._aviso_ensenanza=Mock()
+        self.e.actualizar_aviso(s)
+        self.e.actualizar_aviso(s)
+        s._aviso_ensenanza.pack.assert_called_once()
+        p=self.marca()
+        self.assertIn("0/2",self.e.aviso(s))
+        self.e.guardar(s,p,self.ejemplo(p),"OAK LOG","usuario")
+        self.assertIn("1/2",self.e.aviso(s))
+        self.e.guardar(s,p,self.ejemplo(p),"OAK LOG","usuario")
+        self.assertEqual(self.e.aviso(s),"")
+        self.e.actualizar_aviso(s)
+        s._aviso_ensenanza.pack_forget.assert_called_once()
+        self.assertEqual(self.e.resumen(s)["listos"],1)
+        s._ultima_huella=[0]*432
+        self.assertIn("árbol",self.e.aviso(s))
+
+    def test_no_solicitar_clic_fuera_de_mineria(self):
+        s=self.s
+        for campo,valor in (("running",False),("estado","jugando"),("_mineria_inv_abierto",True),
+                           ("_talentos_abierto",True),("_contexto_candidato",{"t":1}),
+                           ("_dev_enviando",True),("_mineria_activa",False)):
+            with patch.object(s,campo,valor,create=True):
+                self.assertFalse(self.e.aviso(s))
+        s._hacer=lambda:{"minar":False}
+        self.assertFalse(self.e.aviso(s))
+
+    def test_aprender_dos_troncos_reconocer_y_revalidar(self):
+        p=self.dos()
+        s=self.s
+        s.cfg=json.loads(json.dumps(s.cfg))
+        self.assertEqual(self.e.vigente(s),p)
+        for t in (1000,1001,1002):
+            objetos=buscar(s,self.con,t)
+            if t<1002:
+                self.assertFalse(any(d["clicable"] for d in objetos))
+        self.assertTrue(any(d["clicable"] for d in objetos),objetos)
+        self.assertEqual(objetos[0]["fuente"],"demostracion")
+        def clic(pos,**kw):
+            s._grab=lambda:(self.con,None)
+            self.assertTrue(recogida.comprobar_punto(s,pos))
+            s._grab=lambda:(self.base,None)
+            self.assertFalse(recogida.comprobar_punto(s,pos))
+            return pos,pos
+        s._click.side_effect=clic
+        with patch.object(m.time,"time",return_value=1002):
+            self.assertTrue(paso(s,self.con,1002,objetos))
+        self.assertEqual(s._mineria_recogidos,0)
+        s._impacto_xp=(1003,"perfil")
+        s._ultimo_recurso=(1003,"OAK LOG","perfil")
+        paso(s,self.base,1004)
+        self.assertEqual(s._mineria_recogidos,1)
+
+    def test_marca_o_un_solo_ejemplo_no_son_autorizacion_de_clic(self):
+        p=self.marca()
+        for t in range(1000,1006):
+            if t==1003:
+                self.e.guardar(self.s,p,self.ejemplo(p),"OAK LOG","usuario")
+            paso(self.s,self.con,t)
+        self.s._click.assert_not_called()
+
+    def test_misma_mena_dos_veces_solo_una_marca(self):
+        p=self.marca()
+        self.marca()
+        self.assertEqual(len(p["marcas"]),1)
+        self.assertEqual(len(self.e.perfiles(self.s)),1)
+        self.assertIsNone(self.e.ficha(self.s,self.huella,"GOLD ORE"))
+        self.assertIsNone(self.e.ficha(self.s,[0]*432))
+        self.assertNotIn("gris",str(self.e.resumen(self.s)))
+        self.assertNotIn("huella",str(self.e.resumen(self.s)))
+
+    def test_objeto_no_desaparecio_y_panel_no_ensenan(self):
+        p=self.marca()
+        for despues,tarde in ((self.con,self.con),(self.base,self.con),
+                                (np.zeros_like(self.con),self.base)):
+            with self.assertRaises(ValueError):
+                self.e.comparar(self.s,m,p,(self.con,despues,tarde),self.pos)
+        with self.assertRaises(ValueError):
+            self.e.validar(self.s,m,self.con,(640,550))
+        self.s._buscar_plantilla=lambda *a:(430,360)
+        with self.assertRaises(ValueError):
+            self.e.validar(self.s,m,self.con,self.pos)
+        self.assertFalse(p["ejemplos"])
+
+    def test_madera_confirmada_por_aviso_nuevo_no_por_xp(self):
+        p=self.marca()
+        for etiqueta,esperado in (("EXP",""),("OAK LOG","OAK LOG"),("GOLD ORE",None)):
+            self.s._leer_avisos=lambda f:([dict(tipo=etiqueta,cantidad=1)] if f is self.base else [],[],[])
+            if esperado is None:
+                with self.assertRaises(ValueError):
+                    self.e.comparar(self.s,m,p,(self.con,self.base,self.base),self.pos)
+            else:
+                self.assertEqual(self.e.comparar(self.s,m,p,(self.con,self.base,self.base),self.pos)[1],esperado)
+        self.s._leer_avisos=lambda f:([dict(tipo="OAK LOG",cantidad=1)],[],[])
+        self.assertEqual(self.e.aviso_nuevo(self.s,m,self.con,self.base,self.base,"talar","OAK LOG"),"")
+
+    def test_nombre_de_ore_o_log_normalizado(self):
+        self.assertEqual(self.e.nombre("oak logs","talar",m),"OAK LOG")
+        self.assertEqual(self.e.nombre("gold","minar",m),"GOLD ORE")
+        with self.assertRaises(ValueError):
+            self.e.nombre("GOLD ORE","talar",m)
+
+    def test_el_aviso_se_detiene_si_se_pierde_foco_o_se_cancela(self):
+        s=self.s
+        s.running=False
+        a=self.e.Sesion.__new__(self.e.Sesion)
+        s._ensenando=a
+        a.app,a.gen=s,entrada.token(s)
+        a.vista,a.panel,a.confirmar=Mock(),Mock(),Mock()
+        a.vista.click.side_effect=ValueError("foco perdido")
+        a.limite=float("inf")
+        a.indicar=Mock()
+        a.paso()
+        self.assertIsNone(a.vista)
+        self.assertIsNone(a.tarea)
+        self.assertIsNone(a.previa)
+        entrada.cancelar(s,True)
+        self.assertFalse(a.activa())
+        a.paso()
+        a.panel.destroy.assert_called_once()
+        s._click.assert_not_called()
+
+    def test_clic_real_simulado_con_reloj_y_una_sola_confirmacion(self):
+        s=self.s
+        s.running=False
+        a=self.e.Sesion.__new__(self.e.Sesion)
+        s._ensenando=a
+        a.app,a.api,a.gen=s,m,entrada.token(s)
+        a.vista,a.panel,a.confirmar,a.final=Mock(),Mock(),Mock(),Mock()
+        a.tarea=a.pendiente=a.previa=a.posterior=None
+        a.limite=1100
+        a.campo=Mock()
+        a.campo.get.return_value="OAK LOG"
+        a.indicar=Mock()
+        a.pos=None
+        a.pulsado=False
+        a.ficha=self.marca()
+        a.modo="objeto"
+        a.previa=self.con
+        a.t_previa=1000
+        a.vista.foto.side_effect=[self.base,self.base]
+        a.vista.click.side_effect=[self.pos,self.pos,None,None,None]
+        with patch.object(self.e.time,"monotonic",side_effect=[1000.1,1000.15,1000.3,1000.75,1001.4]):
+            for _ in range(5):
+                a.paso()
+        self.assertIsNotNone(a.pendiente,a.indicar.call_args)
+        self.assertFalse(a.ficha["ejemplos"])
+        a.aceptar()
+        a.aceptar()
+        self.assertEqual(len(a.ficha["ejemplos"]),1)
+        s._click.assert_not_called()
+        self.assertFalse(s.running)
+
+    def test_la_marca_se_guarda_sin_orden_de_clic(self):
+        s=self.s
+        s.running=False
+        a=self.e.Sesion.__new__(self.e.Sesion)
+        s._ensenando=a
+        a.app,a.api,a.gen=s,m,entrada.token(s)
+        a.panel,a.confirmar,a.vista=Mock(),Mock(),Mock()
+        a.previa=self.base
+        a.pos=(390,324)
+        a.modo,a.recurso="talar","OAK LOG"
+        a.tarea=None
+        a.indicar=Mock()
+        a.anotar()
+        self.assertEqual(a.ficha["marcas"],[[390,310]])
+        self.assertEqual(a.ficha["ejemplos"],[])
+        self.assertIsNone(a.vista)
+        s._click.assert_not_called()
+
+    def test_cambio_de_tamano_y_de_lugar(self):
+        p=self.dos()
+        for w in (960,1200,1440):
+            f=cv2.resize(self.con,(w,round(w*600/960)))
+            candidatos=self.e.detectar(self.s,f,1,1,1004,m._huella_escena,
+                                     m._descriptor_drop,m._motivo_zona_prohibida_mineria)
+            self.assertTrue(candidatos,w)
+        self.assertIsNone(self.e.detectar(self.s,np.zeros_like(self.con),1,1,1005,
+                           m._huella_escena,m._descriptor_drop,m._motivo_zona_prohibida_mineria))
+        with self.assertRaises(ValueError):
+            self.e.comparar(self.s,m,p,[self.con,self.base,f],self.pos)
+
+    def test_cancelar_y_reanudar_nunca_deja_la_captura_armada(self):
+        a=self.e.Sesion.__new__(self.e.Sesion)
+        s=self.s
+        s._ensenando=a
+        a.app=s
+        a.panel,a.confirmar,a.vista=Mock(),Mock(),Mock()
+        vista=a.vista
+        a.tarea=19
+        a.previa=self.base
+        self.e.cerrar(s)
+        self.assertIsNone(s._ensenando)
+        a.panel.after_cancel.assert_called_once_with(19)
+        vista.cerrar.assert_called_once()
+        self.assertIsNone(a.previa)
+
+    def test_la_lectura_solo_acepta_el_boton_dentro_del_juego(self):
+        v=self.e.VentanaJuego.__new__(self.e.VentanaJuego)
+        v.comprobar=Mock()
+        v.rect=(960,0,960,1040)
+        v.hwnd=17
+        v.u=Mock()
+        def cursor(pos):
+            def situar(r):
+                r._obj.x,r._obj.y=pos
+                return True
+            return situar
+        v.u.GetCursorPos.side_effect=cursor((20,300))
+        self.assertIsNone(v.click())
+        v.u.GetCursorPos.side_effect=cursor((1160,405))
+        v.u.GetAncestor.return_value=18
+        self.assertIsNone(v.click())
+        v.u.GetAsyncKeyState.assert_not_called()
+        v.u.GetAncestor.return_value=17
+        v.u.GetAsyncKeyState.return_value=0x8000
+        self.assertEqual(v.click(),(200,405))
+        v.u.GetAsyncKeyState.assert_called_once_with(1)
+
+    def test_ventana_de_ensenanza_y_espera_maxima(self):
+        s=self.s
+        s.running=False
+        s.root=Mock()
+        s.root.winfo_width.return_value=960
+        s.root.winfo_rootx.return_value=0
+        s.root.winfo_rooty.return_value=0
+        with patch.multiple(m.tk,**{k:Mock() for k in
+                ("Toplevel","Frame","Label","Entry","StringVar","Button")}):
+            self.e.abrir(s,m)
+            a=s._ensenando
+            self.assertTrue(a.activa())
+            self.assertFalse(s.running)
+            a.vista=Mock()
+            a.limite=0
+            a.paso()
+            self.assertIsNone(a.vista)
+            self.assertIsNone(a.tarea)
+            s._click.assert_not_called()
+            a.cerrar()
+            self.assertIsNone(s._ensenando)
+
+    def test_pieza_de_oro_en_la_mena_y_movimiento_sin_recogida(self):
+        aux=ProteccionDelMapa()
+        s,base=aux.mapa()
+        s._buscar_plantilla=lambda *args:None
+        s._minijuego_en_pantalla=lambda f:(None,{})
+        s._leer_avisos=lambda f:([],[],[])
+        p=self.e.marcar(s,m._huella_escena(base),"minar","GOLD ORE",(305,346))
+        con=aux.poner_oro(base)
+        movido=aux.poner_oro(base,y=584)
+        with self.assertRaises(ValueError):
+            self.e.comparar(s,m,p,(con,movido,movido),(305,580))
+        for im,y in ((con,580),(movido,584)):
+            e,n=self.e.comparar(s,m,p,(im,base,base),(305,y))
+            self.assertTrue(e["oro"])
+            self.e.guardar(s,p,e,"GOLD ORE","usuario")
+        for t,im in enumerate((con,movido,con)):
+            objetos=buscar(s,im,1000+t)
+        self.assertTrue(any(o["clicable"] for o in objetos))
+        self.assertFalse(buscar(s,base,1004))
+
+
 if __name__=="__main__":
     unittest.main()

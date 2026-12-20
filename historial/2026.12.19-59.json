@@ -1,0 +1,25 @@
+{
+  "version": "2026.12.19-59",
+  "anterior": "2026.12.19-58",
+  "fecha_utc": "2026-12-20T06:16:30Z",
+  "archivos_programa": 61,
+  "archivos_modificados": [
+    {
+      "archivo": "LEEME.txt",
+      "sha256": "16e61721cd5bae36162a27b79379c5bf2fbb33190c371e65e951aa7b7f4c3304"
+    },
+    {
+      "archivo": "ensenanza.py",
+      "sha256": "f3f6d17908f10f1f2bf9aa1c82fb867b17d212433d18d2681ce7ea233eaa6728"
+    },
+    {
+      "archivo": "idleon_minijuegos.py",
+      "sha256": "2b19c8d031d6e82938b72716c695c955944eeef503fb5b0f3eafd08f104aaf42"
+    },
+    {
+      "archivo": "recogida.py",
+      "sha256": "2d6fc7e083a00e7a11138ccadeab6845c234040e9330611a5520d025e33e4d81"
+    }
+  ],
+  "manifest_sha256": "4ac59391dc96a2cd27f59f4b34ad38267dcd9fc2914d5b0e082da6b87465c2f6"
+}

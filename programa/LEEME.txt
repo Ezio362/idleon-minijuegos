@@ -1,4 +1,4 @@
-IdleOn minijuegos 2026.12.19-58
+IdleOn minijuegos 2026.12.19-59
 Guía para Windows
 
 Para iniciar, extrae todo el ZIP y abre iniciar.bat dentro de programa.
@@ -17,6 +17,41 @@ Al mover el ratón, Minar/Talar espera para no disputar el control.
 Con las tres actividades disponibles, Canastas tiene prioridad sobre Dardos.
 Minar/Talar usa la espera entre partidas. Sitúa al personaje en el nodo
 y empieza a minar o talar. El programa no busca árboles a ciegas.
+
+Novedades de la 59
+
+Cómo enseñar a Minar/Talar
+
+1. Cuando estés en el mapa, pulsa Enseñar en Minar/Talar o el aviso
+   amarillo. El aviso es opcional. Al abrir la enseñanza se pausa el
+   control automático. Deja el juego visible y cierra ITEMS y Talentos.
+2. Revisa el nombre del recurso. Si el programa no lo sabe, escribe el
+   nombre en inglés que muestra el juego, por ejemplo GOLD ORE u OAK LOG.
+   El aviso de recogida del juego también puede aportar ese nombre.
+3. Pulsa Mena o Árbol. Al ver el aviso de que necesita tu clic, haz clic
+   en el juego sobre el lugar de trabajo. Puedes señalar otros puntos de
+   la misma zona. El programa no hace clic para volver a esas marcas.
+4. Espera a que caiga un objeto. Pulsa Recoger y, al ver el aviso, haz
+   un clic en el centro del objeto del suelo. Espera al resultado. Si el
+   juego no mostró el nombre, confirma con Sí, lo recogí solo si ocurrió.
+   Si tienes dudas, pulsa Descartar. Repite con un segundo objeto igual.
+5. Tras ver 2/2, deja al personaje trabajando y pulsa F8. Terminar en pausa
+   cierra la enseñanza sin iniciar el programa. F9 cancela la lectura
+   pendiente y mantiene la parada. Las marcas ya guardadas se conservan.
+
+La demostración espera un clic como máximo dos minutos por cada pulsación
+de Mena, Árbol o Recoger. Solo funciona en Windows con IdleOn enfocado.
+Si cambia la ventana o se pierde el foco, vuelve a elegir la acción.
+El aviso inicial no detiene los demás módulos. Si marcas una zona y la
+dejas incompleta, la recogida guiada espera a tener dos ejemplos. Puedes
+seguir dando golpes y jugar. Borrar este lugar quita solo las marcas y
+ejemplos del recurso mostrado tras pedirte confirmación.
+
+El aprendizaje se guarda en calibracion.json. Guarda referencias pequeñas de
+los objetos y del fondo, su posición en el mapa y la apariencia de la zona.
+Los fotogramas completos de enseñanza se descartan. El diagnóstico incorpora
+los totales de enseñanza y omite estas plantillas y marcas. Las capturas de
+la partida normal conservan su tratamiento habitual.
 
 Novedades de la 58
 

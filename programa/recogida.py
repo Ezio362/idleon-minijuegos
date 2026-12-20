@@ -1,5 +1,6 @@
 """Detección, emisión y verificación compartidas por ambas rutas."""
 import time
+import ensenanza
 from functools import lru_cache
 from pathlib import Path
 import math
@@ -223,6 +224,7 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
                 and t-getattr(app,"_camara_movida",0)>2.4)
     vistos={}
     provisionales=[]
+    guiados=[]
     for d in drops:
         d["clicable"]=False
         d["motivo"]="evidencia insuficiente"
@@ -263,7 +265,7 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
                     d["motivo"]="color incompatible con oro"
                     continue
                 d["tipo"]="oro"
-        if d.get("fuente")!="icono_oro" and not forma(roi,p.get("familia")):
+        if d.get("fuente") not in ("icono_oro","demostracion") and not forma(roi,p.get("familia")):
             d["motivo"]="forma incompatible con la familia"
             continue
         spot=round(cx/10),round(cy/10)
@@ -279,6 +281,16 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
                              or 0<=t-getattr(app,"_movimiento_golpe",0)<3)
         d["motivo"]="sin actividad reciente" if not actividad_reciente else "aparición sin confirmar"
         # Nunca usar el color o la mera persistencia para autorizar.
+        if d["fuente"]=="demostracion":
+            firma=app._contexto_clave_actual
+            previos=getattr(app,"_posiciones_guiadas",[])
+            anterior=next((t0 for ctx0,x0,y0,t0 in previos if ctx0==firma
+                     and abs(x0-cx)<=4 and abs(y0-cy)<=8 and 0<=t-t0<4),None)
+            d["estable"]=anterior is not None and t-anterior>=.30
+            if d["estable"] and actividad_reciente:
+                d.update(clicable=True,motivo="dos ejemplos del usuario, dos lecturas y actividad")
+            guiados.append((firma,cx,cy,t if anterior is None or d["estable"] else anterior))
+            continue
         if d["fuente"]=="icono_oro":
             if d.get("estable") and actividad_reciente:
                 d.update(clicable=True,motivo="icono y borde confirmados en dos lecturas con actividad")
@@ -295,6 +307,7 @@ def filtrar(app,norm,drops,sx,sy,t,zona,dist):
                 d.update(clicable=True,familia_provisional=fam,motivo="par de objetos nuevos, XP y golpe",
                          tipo="log" if fam=="talar" else d["tipo"])
                 break
+    app._posiciones_guiadas=guiados
     app._racha_objetos=vistos
     return sorted(drops,key=lambda d:(not d["clicable"],d["fuente"]!="icono_oro",-d["confianza"]))
 
@@ -325,6 +338,11 @@ def comprobar_punto(app,pos):
         if math.dist((x,y),punto)>2 or zona(x,y,w,h,inv_abierto=app._mineria_inv_abierto,
                                             panel_chat=chat):
             return False
+        if fuente=="demostracion":
+            if len(guard)<7:
+                return False
+            return bool(ensenanza.detectar(app,nueva,1.,1.,time.time(),guard[6],
+                            lambda *args:None,zona,punto=(x,y)))
         if fuente=="icono_oro":
             # El icono sube y baja sobre la veta. Exigir el mismo icono
             # en el punto actualizado en vez de aceptar cualquier cambio.
@@ -528,7 +546,7 @@ def ciclo(app,frame,drops,t,via,huella,dist,zona):
                fuente=obj.get("fuente"),confianza=obj.get("confianza"),
                provisional=obj.get("familia_provisional"))
         if not app._es_prueba():
-            app._validacion_objeto=(frame,(x,y),ctx,ventana,zona,obj.get("fuente"))
+            app._validacion_objeto=(frame,(x,y),ctx,ventana,zona,obj.get("fuente"),huella)
             try:
                 _,pantalla=app._click((x,y),espera_mouse=.12,duracion=.09)
             finally:

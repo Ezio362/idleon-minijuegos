@@ -7,7 +7,7 @@ Sin botones ni sliders de ajuste para Jose.
 import copy, datetime, importlib, re, importlib.util, json, math, os, platform, socket, struct, subprocess, sys, threading, time, traceback
 import tkinter as tk
 from tkinter import ttk, messagebox
-import entrada, produccion, recogida, rendimiento, entregas
+import entrada, produccion, recogida, rendimiento, entregas, ensenanza
 
 try:
     import cv2
@@ -35,7 +35,7 @@ DIAGNOSTICO_NOMBRE = "diagnostico-natalia.zip"
 # Versión del programa: Natalia sube la nueva al repo privado y
 # version.json la anuncia; en modo desarrollo el programa se
 # actualiza solo comparando contra esta.
-PROGRAMA_VERSION = "2026.12.19-58"
+PROGRAMA_VERSION = "2026.12.19-59"
 
 def _ram_proceso_mb():
     return rendimiento.memoria_detalle()
@@ -6416,6 +6416,7 @@ class App:
         global _cerrando
         if getattr(self, "_cerrado", False):
             return
+        ensenanza.cerrar(self)
         self._cerrado = True
         entrada.cancelar(self,True)
         self.running = False
@@ -6832,6 +6833,10 @@ class App:
         # status interno (no sale en mockup: va a Funcionamiento)
         self._etiquetas_wrap.append(lab(f,var=self.status,size=1,color=BG))
         opc=tarjeta(f); opc.pack(fill="x",pady=(4,0))
+        self._fila_actividades=opc
+        self._aviso_ensenanza=tk.Button(f,bg="#facc15",fg="#171200",activebackground="#fee096",
+            activeforeground="#171200",relief="flat",font=("Segoe UI",11,"bold"),wraplength=640,
+            justify="left",anchor="w",padx=10,pady=6,command=lambda:ensenanza.abrir(self,sys.modules[__name__]))
         fila1=tk.Frame(opc,bg=CARD); fila1.pack(fill="x",padx=10,pady=6)
         for valor,texto in CHECKS_HACER.items():
             ttk.Checkbutton(fila1,text=texto,
@@ -6969,6 +6974,10 @@ class App:
             if titulo=="MINAR/TALAR AHORA":
                 fila_v=tk.Frame(card,bg="#121e30")
                 fila_v.pack(side="right",anchor="e",padx=12,pady=(0,4))
+                tk.Button(fila_v,text="Enseñar",font=("Segoe UI",10,"bold"),bg="#146053",
+                    activebackground="#197667",fg="white",activeforeground="white",relief="flat",
+                    padx=8,pady=4,command=lambda:ensenanza.abrir(self,sys.modules[__name__])
+                    ).pack(side="left",padx=(0,10))
                 estilo_v=dict(bg="#232b38",fg="#7dd3fc",
                     activebackground="#2d3a4d",
                     activeforeground="#7dd3fc",relief="solid",
@@ -7087,6 +7096,7 @@ class App:
         Recopilacion sigue en segundo plano (criterio intacto);
         solo dejo de mostrarla como porcentaje."""
         try:
+            ensenanza.actualizar_aviso(self)
             indicadores=self._indicadores_actuales()
             self._indicadores_cache=indicadores
             if ahora-getattr(self,"_indicadores_snapshot_t",0)>=60:
@@ -7908,6 +7918,10 @@ class App:
             pass
 
     def toggle(self, fuente="boton"):
+        if getattr(self,"_ensenando",None) is not None:
+            if fuente not in ("F8","boton"):
+                return
+            ensenanza.cerrar(self)
         if self._dev_cfg().get("emergencia_f9") and fuente not in ("F8","boton"):
             return
         if self._enviando():
@@ -8010,6 +8024,7 @@ class App:
 
     def stop(self, fuente="boton"):
         entrada.cancelar(self,True)
+        ensenanza.cerrar(self)
         recogida.cancelar(self,time.time(),"detenido")
         self._parada_info=None
         self._tiro_pendiente=None
@@ -9119,7 +9134,7 @@ class App:
                                ).manifiesto(),
                            "nota": "completa en recopilacion.json; "
                                    "no duplicada aqui"},
-                       "cfg": self.cfg, "resumen": self._summary_dict(),
+                       "cfg": {k:v for k,v in self.cfg.items() if k!=ensenanza.CLAVE}, "resumen": self._summary_dict(),
                        "python": sys.version.split()[0], "plataforma": platform.platform(),
                        "log": os.path.basename(LOG_PATH)}
             # Jose 03:47: optimizar lo que se manda. Fuera lo
@@ -9128,7 +9143,8 @@ class App:
             # que se descarto/resumio con conteos.
             descartado = {}
             try:
-                cfg_diag = copy.deepcopy(self.cfg)
+                cfg_diag = copy.deepcopy(ajustes["cfg"])
+                ajustes["ensenanza_v59"]=ensenanza.resumen(self)
                 dev_diag = cfg_diag.get("desarrollo") or {}
                 if dev_diag.get("envio_intentos"):
                     descartado["envio_intentos_omitidos"] = max(
@@ -9548,6 +9564,8 @@ class App:
         aunque hubiera pausa manual de antes de cerrar; esa
         pausa previa se limpia aquí. Una pausa que Jose haga
         durante esta corrida sí manda hasta reabrir)."""
+        if getattr(self,"_ensenando",None) is not None:
+            return
         tras_actualizar = (origen == "actualizacion")
         contexto = ("tras actualizar" if tras_actualizar
                     else "al abrir en modo desarrollo")
@@ -10218,6 +10236,7 @@ class App:
         abierta), con verificación; el paso del fallo queda en
         Salida. No espera recopilación ni datos nuevos y no
         pasa a solo-minar con IdleOn al frente (Jose)."""
+        ensenanza.cerrar(self)
         if getattr(self, "_dev_enviando", False):
             self._set_status("Ya hay un envío en curso; espera a "
                              "que termine.")
@@ -10658,6 +10677,7 @@ class App:
             self._set_status("Mandando el diagnóstico: la "
                              "actualización espera a que salga.")
             return
+        ensenanza.cerrar(self)
         self._actualizando_manual = True
         self._dev_estado = "Buscando actualización…"
         self._dev_reflejar()
@@ -12900,6 +12920,12 @@ class App:
         for _td in self._drops_temporales(norm,drops):
             _td['x']*=(W/Wn);_td['y']*=(H/Hn)
             drops.append(_td)
+        aprendidos=ensenanza.detectar(self,norm,esc_x,esc_y,time.time(),_huella_escena,
+                                         _descriptor_drop,_motivo_zona_prohibida_mineria)
+        if aprendidos is not None:
+            # Un lugar en enseñanza queda protegido mientras falten ejemplos.
+            return recogida.filtrar(self,norm,aprendidos,esc_x,esc_y,time.time(),
+                                    _motivo_zona_prohibida_mineria,_distancia_descriptor)
         oros=recogida.oros_del_suelo(self,norm,esc_x,esc_y,time.time(),
                                       _descriptor_drop,_motivo_zona_prohibida_mineria)
         if oros:
@@ -13108,6 +13134,7 @@ class App:
             self._clics_spot_contextos[vieja] = dict(
                 self._mineria_clics_spot or {})
         self._contexto_clave_actual = clave
+        self._posiciones_guiadas=[]
         perfil = self._perfil_actual() or {}
         perfil["sesiones"] = int(perfil.get("sesiones", 0)) + 1
         perfil["ultimo_uso"] = ahora
@@ -13153,6 +13180,13 @@ class App:
             return self._contexto_clave_actual
         perfiles = self._perfiles_minar_talar()
         actual = self._perfil_actual()
+        if recurso is None and frame is not None and ensenanza.perfiles(self):
+            guiado=ensenanza.ficha(self,huella)
+            # Preservar un aviso real reciente aunque coincida el mapa.
+            aviso_t,nombre_aviso,_=getattr(self,"_ultimo_recurso",(0,None,None))
+            if guiado and guiado["recurso"] and (not nombre_aviso or ahora-aviso_t>12
+                    or nombre_aviso==guiado["recurso"]):
+                recurso=guiado["recurso"]
         fresco = recurso is not None
         if fresco:
             recurso = _normalizar_tipo_recurso(recurso)
@@ -16742,7 +16776,7 @@ try {
         self._actualizar_avisos(frame,ahora)
         drops=self._detectar_minerales(frame) or []
         if (not self._mineria_pendiente and not any(d.get("clicable") for d in drops)
-                and any(d.get("fuente")=="icono_oro" and not d.get("estable")
+                and any(d.get("fuente") in ("icono_oro","demostracion") and not d.get("estable")
                         and d.get("motivo")=="aparición sin confirmar" for d in drops)):
             if getattr(self,"_oro_entrada",None)!=self._previa_hasta:
                 self._oro_entrada=self._previa_hasta
